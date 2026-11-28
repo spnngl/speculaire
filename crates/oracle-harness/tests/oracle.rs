@@ -234,10 +234,12 @@ fn the_raw_mode_stalls_conn_2_while_it_answers_on_conn_1() {
         response[4..8].copy_from_slice(&message[4..8]);
         response[8] = 2;
         plugin.write_all(&frame(1, &response)).unwrap();
-        message
+        // The plugin stays connected: an EOF behind the response closes the oracle's ttrpc client, whose call then
+        // picks the response or `ttrpc: closed` at random (`client.go:546-559` at ttrpc v1.2.9).
+        (message, plugin)
     });
     assert_eq!(runtime.create(&create()).unwrap(), Verdict::Allowed);
-    let request = answerer.join().unwrap();
+    let (request, _plugin) = answerer.join().unwrap();
     let method = b"CreateContainer";
     assert!(request.windows(method.len()).any(|w| w == method));
     let stall = runtime.report().unwrap().stalled.unwrap();
