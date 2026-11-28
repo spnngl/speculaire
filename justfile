@@ -42,7 +42,7 @@ kubectl_version := "1.37.2"
 # renovate: datasource=github-releases depName=helm/helm
 helm_version := "4.3.2"
 # The commit of spnngl/charts' main whose `charts/speculaire` an e2e cluster in DaemonSet mode installs (D208).
-chart_rev := "2d2d13e907d12e3a07fde6cb7625e7ed5312b574"
+chart_rev := "235b8e5077ba83d1e98d48da96f069af2fb274b8"
 # The reflectors' load balancer of an e2e cluster (D94): the Envoy release kind v0.33.0 runs in front of its API servers.
 # renovate: datasource=docker depName=docker.io/envoyproxy/envoy
 envoy := "v1.36.2@sha256:4972515dd9a069b44beb43cebba7851596e72a8c61cd7a7c33d8f48efc5280ba"
