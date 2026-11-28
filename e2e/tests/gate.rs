@@ -1389,7 +1389,7 @@ fn mismatch(worker: &Worker, a: &str, b: &str) {
         r#"{{"metadata":{{"name":"mismatch"}},"image":{{"image":"{id}","user_specified_image":"{a}"}},"command":["sleep","3600"],"linux":{{}}}}"#
     );
     let sandbox = worker.sh(&format!(
-        "crictl pods -q --name speculaire-e2e-mismatch | xargs -r -n1 crictl rmp -f >/dev/null && mkdir -p {dir} && \
+        "crictl pods -q --name speculaire-e2e-mismatch | xargs -r -n1 crictl rmp -f >/dev/null 2>&1; mkdir -p {dir} && \
          printf '%s' '{pod}' > {dir}/pod.json && printf '%s' '{container}' > {dir}/container.json && \
          crictl runp {dir}/pod.json && ctr -n k8s.io images tag --force {b} {a} >/dev/null"
     ));
@@ -1409,8 +1409,12 @@ fn mismatch(worker: &Worker, a: &str, b: &str) {
         }
         std::thread::sleep(Duration::from_millis(200));
     };
+    // Cleanup only: the CNI plugin may fail to tear the sandbox network down at once ("failed to delete \"eth0\": no
+    // such device", run 46178911838), so removal is retried and a sandbox left behind fails nothing; the next run
+    // removes it by name.
     worker.sh(&format!(
-        "crictl rmp -f {sandbox} >/dev/null && rm -rf {dir}"
+        "rm -rf {dir}; for _ in 1 2 3 4 5; do crictl rmp -f {sandbox} >/dev/null 2>&1 && exit 0; sleep 1; done; \
+         echo \"sandbox {sandbox} left behind\" >&2"
     ));
     assert!(refused.contains(MISMATCH), "{refused}");
     assert!(remove(worker, id) && remove(worker, b));
