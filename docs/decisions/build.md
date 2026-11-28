@@ -844,7 +844,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** the kubelet runs image collection on demand, or CI's per-leg limit rises above 25 minutes.
 
 
-## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199)
+## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213)
 
 - **Decision:**
   - `image.yml`, formerly `release.yml`, runs on a `workflow_dispatch` from any branch. It builds the index of D157 and pushes it as `ghcr.io/spnngl/speculaire:dev-<commit sha>`, for development and tests only.
@@ -927,3 +927,18 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - After step 05's pod twins (#284, run 46074321053), jobs including setup: DaemonSet containerd 2.4 x86_64 19, CRI-O 1.37 x86_64 22, past 21; CRI-O's leg moved to `main`.
 - **Cost:** one job per pull request and four per push to `main`; the nightly run's 14 runner jobs. A pull request's containerd DaemonSet leg has 21 min against the unit's 18. A pull request no longer checks the chart on CRI-O: the auth-file mount and the `registries.conf.d` reload are checked only after merge. A chart change reaches e2e only when `chart_rev` moves.
 - **Revisit when:** the CRI-O DaemonSet leg fits 18 min again (then it comes back to pull requests), or the containerd one passes 21 min.
+
+## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194)
+
+- **Decision:**
+  - Users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts builds, signs and publishes; this repository publishes no chart. `docs/operations.md` § Install points there, and to the chart's README for its values.
+  - The chart's `image.repository` is `ghcr.io/spnngl/images/speculaire`. An empty `image.tag` runs `appVersion`, pinned by the digest in the `artifacthub.io/images` annotation of the chart's `Chart.yaml` (`templates/_helpers.tpl`, `speculaire.image`).
+  - A new image reaches users through two hand-merged Renovate pull requests. spnngl/images moves its pinned commit of this repository's `main` weekly and tags the image with the commit's first 8 characters; spnngl/charts then moves `appVersion`, the tag and the digest together, and publishes a chart version. Nothing here bumps either; after speculaire's first release the tag is its version (spnngl/images's `containers/speculaire/AGENTS.md`).
+  - spnngl/images's `containers/speculaire/policy.yaml` (D199) is the policy users check the chart's image with.
+- **Because:** each repository publishes what it builds, so the chart and the image each have one source (D194). A digest in the chart fixes what every node runs for one chart version.
+- **Cost:**
+  - A change merged here reaches chart users after two hand merges, up to a week apart.
+  - A chart's templates can call a subcommand its pinned image does not have yet. The charts pull request that needs a newer binary waits for spnngl/images's bump, or sets `appVersion` and the digest by hand.
+  - Whoever publishes a chart version picks the image every node runs; the agents' own pods start with no gate on their node (`docs/security.md`).
+- **Measured:** on 2026-11-28, with no Helm registry config and no Docker credentials, Helm 4.3.2 pulled chart 0.3.1: `appVersion` `3e1010cf`, image `ghcr.io/spnngl/images/speculaire:3e1010cf@sha256:f16749f3f1fba446250a319d16d06ec1c51ac4b614cd242a13116b20d5b02199`. `speculaire verify` from that image on that digest, as spnngl/images's `containers/speculaire/verify.sh` runs it, under its `policy.yaml`, printed `allow`: authority `build-apps` (`build-apps.yml@refs/heads/main`), provenance and SBOM (232 packages) passed. Commit `3e1010cf` predates D201, D204 and D212: the chart's CRI-O `configure` init container runs `systemctl`, and its uninstall hook runs `wait-daemonset` and `sleep`, which that image's `--help` does not list, until the image moves to a commit from `3dd98cb3` on.
+- **Revisit when:** speculaire has its first release, or spnngl/charts or spnngl/images stops publishing it.
