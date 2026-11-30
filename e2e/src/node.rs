@@ -19,6 +19,10 @@ use crate::registry::{docker, fail};
 use crate::upstream::Digest;
 use crate::{Cluster, Failure, Install, Runtime};
 
+/// The agent's config, where the package installs it.
+pub const CONFIG: &str = "/etc/speculaire/config.toml";
+/// The peer API's port when `peer.address` is `"auto"` (D36).
+pub const PEER_PORT: u16 = 7481;
 /// The verification policy the agent reads by default (D8).
 pub const POLICY: &str = "/etc/speculaire/policy.yaml";
 /// The trusted root each node pins: the one recorded with the Sigstore fixtures (D141).
@@ -87,17 +91,22 @@ impl Cluster {
     ///
     /// When `docker inspect` or `iptables` fails.
     pub fn reject(&self, node: &str, host: &str) -> Result<Rules<'_>, Failure> {
-        self.reject_to(node, host, None)
+        Rules::insert(self, node, rejections(&addresses(host)?, None))
     }
 
-    /// Resets every TCP connection the node opens to `port` of `host`, a container on kind's network, until the guard
-    /// drops.
+    /// Resets every TCP connection the node opens to another node's peer API until the guard drops: no peer serves it.
     ///
     /// # Errors
     ///
-    /// When `docker inspect` or `iptables` fails.
-    pub fn reject_port(&self, node: &str, host: &str, port: u16) -> Result<Rules<'_>, Failure> {
-        self.reject_to(node, host, Some(port))
+    /// When `kubectl`, `docker inspect` or `iptables` fails.
+    pub fn reject_peers(&self, node: &str) -> Result<Rules<'_>, Failure> {
+        let mut peers = Vec::new();
+        for other in self.nodes()? {
+            if other.name != node {
+                peers.extend(addresses(&other.name)?);
+            }
+        }
+        Rules::insert(self, node, rejections(&peers, Some(PEER_PORT)))
     }
 
     /// Resets every TCP connection the node opens off loopback to port 80 or 443 until the guard drops: no upstream,
@@ -116,26 +125,6 @@ impl Cluster {
                     );
                     (tables, rule)
                 })
-            })
-            .collect();
-        Rules::insert(self, node, rules)
-    }
-
-    fn reject_to(&self, node: &str, host: &str, port: Option<u16>) -> Result<Rules<'_>, Failure> {
-        let port = port
-            .map(|port| format!(" --dport {port}"))
-            .unwrap_or_default();
-        let rules = addresses(host)?
-            .into_iter()
-            .map(|address| {
-                let tables = if address.is_ipv6() {
-                    "ip6tables"
-                } else {
-                    "iptables"
-                };
-                let rule =
-                    format!("OUTPUT -d {address} -p tcp{port} -j REJECT --reject-with tcp-reset");
-                (tables, rule)
             })
             .collect();
         Rules::insert(self, node, rules)
@@ -915,6 +904,26 @@ pub fn addresses(container: &str) -> Result<Vec<IpAddr>, Failure> {
         })
     })
     .collect()
+}
+
+/// The rules that reset every TCP connection to `addresses`, on `port` alone when there is one.
+fn rejections(addresses: &[IpAddr], port: Option<u16>) -> Vec<(&'static str, String)> {
+    let port = port
+        .map(|port| format!(" --dport {port}"))
+        .unwrap_or_default();
+    addresses
+        .iter()
+        .map(|address| {
+            let tables = if address.is_ipv6() {
+                "ip6tables"
+            } else {
+                "iptables"
+            };
+            let rule =
+                format!("OUTPUT -d {address} -p tcp{port} -j REJECT --reject-with tcp-reset");
+            (tables, rule)
+        })
+        .collect()
 }
 
 /// What [`Cluster::histogram`] and [`families`] read of a `MetricFamily` of Prometheus' `metrics.proto`.

@@ -14,13 +14,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::Cluster;
 use e2e::balancer::PORT;
-use e2e::node::addresses;
+use e2e::node::{CONFIG, PEER_PORT, addresses};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Kind, SIGNED, Upstream};
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 const PEER: &str = r#"speculaire_tag_lookups_total{result="peer"}"#;
 const MISS: &str = r#"speculaire_tag_lookups_total{result="miss"}"#;
 

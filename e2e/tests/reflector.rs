@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 
 use e2e::Cluster;
 use e2e::balancer::PORT;
+use e2e::node::CONFIG;
 use e2e::reflector::{Answer, KUBELET};
-
-const CONFIG: &str = "/etc/speculaire/config.toml";
 
 fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()

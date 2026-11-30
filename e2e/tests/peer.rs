@@ -11,12 +11,10 @@
 use std::net::SocketAddr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use e2e::node::PEER_PORT;
 use e2e::reflector::KUBELET;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, Output};
-
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 
 /// The node `suffix` names: `-worker` or `-worker2`.
 fn node(cluster: &Cluster, suffix: &str) -> String {

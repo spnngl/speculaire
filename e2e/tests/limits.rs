@@ -11,15 +11,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime};
 
 use e2e::logs::tail;
-use e2e::node::Rules;
 use e2e::registry::Proxy;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, Upstream};
 use e2e::{Cluster, IpFamily, Runtime};
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
-
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 
 /// The proxy in front of the plain upstream, which the worker's runtime config names.
 const HOST: &str = "limited.e2e.test";
@@ -232,23 +228,6 @@ impl Worker {
         self.undo.push(self.rmi(images));
     }
 
-    /// Cuts the worker off from the other nodes' peer APIs while the rules live: peers that hold the artifacts would
-    /// serve them, and discovery would not ask upstream (D126).
-    fn alone(&self) -> Vec<Rules<'_>> {
-        self.cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .filter(|name| *name != self.name)
-            .map(|other| {
-                self.cluster
-                    .reject_port(&self.name, &other, PEER_PORT)
-                    .unwrap()
-            })
-            .collect()
-    }
-
     /// Waits until the agent's logs since `since` have a message holding `line`, 10 s at most.
     fn logs(&self, since: SystemTime, line: &str) {
         let start = Instant::now();
@@ -316,7 +295,8 @@ fn a_429_to_discovery_pauses_its_host_for_every_image_until_retry_after() {
     worker.name_host();
     worker.forget(&[&signed, &limited]);
     let since = worker.cluster.clock(&worker.name).unwrap();
-    let _alone = worker.alone();
+    // Peers that hold the artifacts would serve them, and discovery would not ask upstream (D126).
+    let _alone = worker.cluster.reject_peers(&worker.name).unwrap();
     proxy.throttle("/referrers/", WINDOW, Some(1)).unwrap();
 
     worker.sh(&format!("crictl pull {HOST}/{SIGNED}"));

@@ -12,13 +12,11 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
+use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, IpFamily, Runtime};
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 /// How often containerd's content is listed again (D99), plus the time a listing and a lookup take.
 const RECONCILE: Duration = Duration::from_secs(75);
 

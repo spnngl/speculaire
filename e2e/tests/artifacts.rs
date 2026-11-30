@@ -15,13 +15,12 @@ use std::time::{Duration, Instant};
 use e2e::Cluster;
 use e2e::balancer::PORT;
 use e2e::logs::tail;
-use e2e::node::Rules;
+use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
 use serde_json::Value;
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
 const STORE: &str = "/var/lib/speculaire/artifacts";
 
 /// The repository of [`SIGNED`].
@@ -38,9 +37,6 @@ const ANNOUNCED_WITHIN: Duration = Duration::from_secs(2);
 
 /// How long after a pull the store must hold the image's artifacts.
 const WITHIN: Duration = Duration::from_secs(10);
-
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 
 /// The predicate types of the bundles of [`SIGNED`]: its signature, its SLSA provenance and its SPDX document.
 const PREDICATES: [&str; 3] = [
@@ -217,7 +213,8 @@ impl Worker {
     /// Pulls the signed image from `upstream`, and waits until the store holds every artifact of `expected`: how
     /// long that took after the pull.
     fn pull(&self, upstream: &Upstream, expected: &Expected) -> Duration {
-        let _alone = self.alone();
+        // Discovery asks upstream once peers list nothing (D126).
+        let _alone = self.cluster.reject_peers(&self.name).unwrap();
         self.sh(&format!("crictl pull {}/{SIGNED}", upstream.address()));
         holds(&self.cluster, &self.name, expected, Instant::now())
     }
@@ -241,23 +238,6 @@ impl Worker {
             );
             sleep(Duration::from_millis(100));
         }
-    }
-
-    /// Cuts the worker off from the other nodes' peer APIs while the rules live: discovery asks upstream once peers
-    /// list nothing (D126).
-    fn alone(&self) -> Vec<Rules<'_>> {
-        self.cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .filter(|name| *name != self.name)
-            .map(|other| {
-                self.cluster
-                    .reject_port(&self.name, &other, PEER_PORT)
-                    .unwrap()
-            })
-            .collect()
     }
 
     /// The digests of `expected` the worker's store holds.
@@ -598,7 +578,7 @@ fn the_tags_of_an_unsigned_image_get_a_head_and_never_a_get() {
     worker.cluster.start_agent(&worker.name).unwrap();
     let seen = plain.requests().unwrap().len();
 
-    let alone = worker.alone();
+    let alone = worker.cluster.reject_peers(&worker.name).unwrap();
     worker.sh(&format!("crictl pull {image}"));
     let fallback = format!("/v2/e2e/unsigned/manifests/sha256-{}", root.hex());
     let sig = format!("{fallback}.sig");

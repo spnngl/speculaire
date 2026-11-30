@@ -14,13 +14,11 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
+use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, Output, Runtime};
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
 const P2P: &str = "speculaire_p2p_enabled";
 /// Where test 4 points A's certificate: a file that exists only while the test links it to kubelet's, so kubelet

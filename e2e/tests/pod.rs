@@ -38,14 +38,13 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use e2e::logs::Level;
+use e2e::node::CONFIG;
 use e2e::upstream::Kind;
 use e2e::{Cluster, Runtime};
 use serde_json::Value;
 
 /// The namespace `just e2e-up` installs the chart in.
 const NAMESPACE: &str = "speculaire";
-/// The node's config, which the chart's pods read (`config.source: host`).
-const CONFIG: &str = "/etc/speculaire/config.toml";
 /// The node label on which the chart's `DaemonSet`s drop the node's pod.
 const OPT_OUT: &str = "speculaire.spnngl.github.io/disabled";
 const MIRROR: &str = "https://127.0.0.1:7480";

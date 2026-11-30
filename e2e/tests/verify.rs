@@ -12,7 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::logs::{Entry, Level, tail};
-use e2e::node::{POLICY, Rules, TRUSTED_ROOT};
+use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, UNSIGNED, Upstream, runnable_policy};
 use e2e::{Cluster, IpFamily, Runtime};
 use serde_json::Value;
@@ -21,9 +21,6 @@ use speculaire_artifacts::testing::{self, Layout};
 use speculaire_oci::platform::Host;
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
-
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 
 /// How long after its pull a fixture's record may take.
 const WITHIN: Duration = Duration::from_secs(30);
@@ -160,22 +157,6 @@ impl Worker {
             files.join(" ")
         ));
         self.cluster.start_agent(&self.name).unwrap();
-    }
-
-    /// Cuts the worker off from the other nodes' peer APIs while the rules live: discovery asks upstream (D126).
-    fn alone(&self) -> Vec<Rules<'_>> {
-        self.cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .filter(|name| *name != self.name)
-            .map(|other| {
-                self.cluster
-                    .reject_port(&self.name, &other, PEER_PORT)
-                    .unwrap()
-            })
-            .collect()
     }
 
     /// Waits until the store has recorded `case`'s root, and returns the record.
@@ -341,7 +322,8 @@ fn discovery_records_every_fixture_from_zot_and_from_the_plain_upstreams_fallbac
     for kind in [Kind::Referrers, Kind::Plain] {
         let host = worker.cluster.upstream(kind).address().to_owned();
         worker.forget(&cases);
-        let _alone = worker.alone();
+        // Cut off from peers, discovery asks upstream (D126).
+        let _alone = worker.cluster.reject_peers(&worker.name).unwrap();
         let start = Instant::now();
         let pulls: Vec<String> = cases
             .iter()
@@ -564,9 +546,6 @@ fn an_image_whose_artifacts_no_source_serves_is_unverifiable_until_a_peer_discov
 /// The loopback mirror (D14), and the directory of its client certificate.
 const MIRROR: &str = "https://127.0.0.1:7480";
 const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
-
-/// The worker's agent config.
-const CONFIG: &str = "/etc/speculaire/config.toml";
 
 /// Sets the worker's `artifacts.grace` to `secs` while it lives, the agent restarted by the caller: dropping it sets
 /// the default back, for the [`Worker`] dropped after it to restart the agent.
