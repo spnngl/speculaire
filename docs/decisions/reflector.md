@@ -341,9 +341,9 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Cost:** one copy of an agent's bitmap, about 4 KB, a commit and a delta.
 - **Revisit when:** `roaring` lets a bitmap shrink in place.
 
-## D206: The reflector's memory goal is 384 MiB (amends D33)
+## D206: The reflector's memory goal is 384 MiB (amends D33; amended by D217)
 
-- **Decision:** D33's RSS goal for one reflector at its load is 384 MiB, with D46's secure mimalloc kept. The 1 GiB target is unchanged. The rustls rewrite that drops its per-connection read buffer is done only if the reflector must fit 256 MiB.
+- **Decision:** D33's RSS goal for one reflector at its load is 384 MiB. It was set with D46's secure mimalloc; plain mimalloc (D217) brings the peak to 305–318 MiB. The 1 GiB target is unchanged. The rustls rewrite that drops its per-connection read buffer is done only if the reflector must fit 256 MiB.
 - **Because:**
   - `docs/research/reflector-memory.md`: with D202 and D203 the peak is 363–368 MiB, of which about 239 MB is heap. Secure mode costs about 90 MiB of it, rustls's 4 KiB read buffer per connection about 50 MiB, `Key` inline in the index about 16 MB.
   - musl's mallocng reaches 275–279 MiB, but its resync took 91.7 s, beyond D33's 60 s, in one of two runs, and its lookup p99 rose to 158 µs on aarch64.

@@ -1,6 +1,6 @@
 # Agent memory in the bench
 
-Why `just bench` measures the agent's `anon` at 115–122 MiB against Spegel's 21–23 MiB (D114), measured on 2026-11-30. It backs the open question on D46 in `docs/TODECIDE.md`.
+Why `just bench` measures the agent's `anon` at 115–122 MiB against Spegel's 21–23 MiB (D114), measured on 2026-11-30. It backs D217, which drops secure mode.
 
 ## Method
 

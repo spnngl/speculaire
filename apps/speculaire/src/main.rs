@@ -1,6 +1,6 @@
 //! `speculaire`: the agent and its admin commands (ARCHITECTURE.md § Layout).
 
-// D46: on musl, mimalloc in its secure mode replaces musl's allocator.
+// D46, D217: on musl, plain mimalloc replaces musl's allocator.
 #[cfg(target_env = "musl")]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
