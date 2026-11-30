@@ -813,6 +813,7 @@ mod tests {
         ] {
             assert_eq!(s.parse::<ByteSize>().unwrap().to_string(), s);
         }
+        assert_eq!("1024KiB".parse::<ByteSize>().unwrap().to_string(), "1MiB");
         for s in ["127.0.0.1:7480", "[::1]:7480"] {
             assert_eq!(s.parse::<Loopback>().unwrap().to_string(), s);
         }
