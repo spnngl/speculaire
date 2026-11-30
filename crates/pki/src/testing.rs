@@ -105,10 +105,13 @@ pub struct Handshake {
 /// # Errors
 ///
 /// The first error of either side: in TLS 1.3, the server refuses the client's certificate after the client finished.
-pub fn handshake(server: ServerConfig, client: ClientConfig) -> Result<Handshake, rustls::Error> {
+pub fn handshake(
+    server: impl Into<Arc<ServerConfig>>,
+    client: impl Into<Arc<ClientConfig>>,
+) -> Result<Handshake, rustls::Error> {
     let name = ServerName::try_from("peer.speculaire.invalid").expect("a valid server name");
-    let mut client = Connection::Client(ClientConnection::new(Arc::new(client), name)?);
-    let mut server = Connection::Server(ServerConnection::new(Arc::new(server))?);
+    let mut client = Connection::Client(ClientConnection::new(client.into(), name)?);
+    let mut server = Connection::Server(ServerConnection::new(server.into())?);
     // Both directions every round: `|` does not stop at the first that moved bytes.
     while transfer(&mut client, &mut server)? | transfer(&mut server, &mut client)? {}
     let presented = |by: &Connection| {

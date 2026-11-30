@@ -10,8 +10,8 @@ use std::time::SystemTime;
 use std::{fmt, io};
 
 use arc_swap::ArcSwapOption;
-use rustls::client::ResolvesClientCert;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::{ResolvesClientCert, Resumption};
 use rustls::crypto::{self, CryptoProvider, WebPkiSupportedAlgorithms, aws_lc_rs};
 use rustls::pki_types::pem::{self, PemObject as _};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
@@ -308,18 +308,21 @@ impl Credentials {
         self.identity.load().is_some() && self.authority.load().is_some()
     }
 
-    /// The server side of a peer link: TLS 1.3, presenting this node's identity, requiring a node certificate.
+    /// The server side of a peer link: TLS 1.3, presenting this node's identity, requiring a node certificate. It
+    /// sends no session ticket (D215).
     ///
     /// # Panics
     ///
     /// Never: aws-lc-rs supports TLS 1.3.
     #[must_use]
     pub fn server(self: &Arc<Self>) -> ServerConfig {
-        ServerConfig::builder_with_provider(Arc::clone(&self.provider))
+        let mut config = ServerConfig::builder_with_provider(Arc::clone(&self.provider))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .expect("aws-lc-rs supports TLS 1.3")
             .with_client_cert_verifier(Arc::new(self.verifier(None)))
-            .with_cert_resolver(Arc::<Self>::clone(self))
+            .with_cert_resolver(Arc::<Self>::clone(self));
+        config.send_tls13_tickets = 0;
+        config
     }
 
     /// The client side of a peer link to `node`: TLS 1.3, presenting this node's identity, requiring `node`'s
@@ -344,13 +347,16 @@ impl Credentials {
         self.client_of(None)
     }
 
+    /// Keeps no session to resume (D215).
     fn client_of(self: &Arc<Self>, node: Option<String>) -> ClientConfig {
-        ClientConfig::builder_with_provider(Arc::clone(&self.provider))
+        let mut config = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .expect("aws-lc-rs supports TLS 1.3")
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(self.verifier(node)))
-            .with_client_cert_resolver(Arc::<Self>::clone(self))
+            .with_client_cert_resolver(Arc::<Self>::clone(self));
+        config.resumption = Resumption::disabled();
+        config
     }
 
     fn verifier(self: &Arc<Self>, expected: Option<String>) -> Verifier {
@@ -780,6 +786,34 @@ mod tests {
         let stranger = Node::new(&stranger, &stranger.kubelet("b"));
         let err = handshake(stranger.credentials.server(), a.credentials.client_any()).unwrap_err();
         assert_eq!(err, CertificateError::UnknownIssuer.into());
+    }
+
+    #[test]
+    fn every_handshake_checks_the_peer_as_neither_side_resumes_a_session() {
+        let cluster = Cluster::new("kubernetes");
+        let a = Node::new(&cluster, &cluster.kubelet("a"));
+        let b = Node::new(&cluster, &cluster.kubelet("b"));
+        // Each pair has one side on rustls' defaults, which would resume with a side on rustls' defaults too.
+        let mut ticketing = a.credentials.server();
+        ticketing.send_tls13_tickets = 2;
+        let mut keeping = b.credentials.client("a");
+        keeping.resumption = Resumption::default();
+        let pairs = [
+            (Arc::new(a.credentials.server()), Arc::new(keeping)),
+            (Arc::new(ticketing), Arc::new(b.credentials.client("a"))),
+        ];
+        for (server, client) in &pairs {
+            handshake(Arc::clone(server), Arc::clone(client)).unwrap();
+        }
+        let stranger = Cluster::new("other");
+        fs::write(b.ca(), stranger.ca()).unwrap();
+        b.credentials.load_authority(&b.ca()).unwrap();
+        for (server, client) in pairs {
+            assert_eq!(
+                handshake(server, client).unwrap_err(),
+                CertificateError::UnknownIssuer.into()
+            );
+        }
     }
 
     #[test]
