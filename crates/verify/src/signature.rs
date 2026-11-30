@@ -135,11 +135,11 @@ impl std::error::Error for Unmet {}
 
 /// A bundle that attests the image by an authority's signer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attested {
+pub(crate) struct Attested {
     /// Who signed it.
-    pub signed: Signed,
+    pub(crate) signed: Signed,
     /// The bundle, in the artifact store: [`Statement::of`] reads its statement.
-    pub bundle: Digest,
+    pub(crate) bundle: Digest,
 }
 
 /// Why no check ran: no trust root, or a bundle the artifact store cannot give. Retried, never final (D20).
@@ -278,27 +278,6 @@ impl Signatures {
         })
     }
 
-    /// The first bundle among `artifacts` whose target is `target` that attests `predicate_type` by `signer`, verified
-    /// against `root`: how step 07 finds an SBOM (D12). A cosign signature attests nothing (D149).
-    ///
-    /// # Errors
-    ///
-    /// When the store cannot give a bundle it was not asked before. The inner error is the reason of the bundle
-    /// attesting `predicate_type` that came closest, [`Failure::Missing`] when none does.
-    pub async fn attested(
-        &self,
-        store: &Store,
-        target: &Digest,
-        artifacts: &[Artifact],
-        signer: &Signer,
-        root: &TrustRoot,
-        predicate_type: &str,
-    ) -> Result<Result<Attested, Failure>, Unverifiable> {
-        let sources = sources(target, artifacts);
-        self.attests(store, root, target, &sources, signer, predicate_type)
-            .await
-    }
-
     /// The first of `sources` whose signature satisfies `signer`, else the reason of the one that came closest.
     pub(crate) async fn signature(
         &self,
@@ -321,9 +300,10 @@ impl Signatures {
         Ok(Err(closest))
     }
 
-    /// The first bundle of `sources` that attests `predicate_type` by `signer`, else the reason of the bundle attesting
-    /// it that came closest.
-    async fn attests(
+    /// The first bundle of `sources` that attests `predicate_type` by `signer`, verified against `root`, else the reason
+    /// of the bundle attesting it that came closest, [`Failure::Missing`] when none does. A cosign signature attests
+    /// nothing (D149).
+    pub(crate) async fn attests(
         &self,
         store: &Store,
         root: &TrustRoot,
