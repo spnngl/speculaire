@@ -48,16 +48,6 @@ while (my @ready = $select->can_read) {
 }
 "#;
 
-fn worker(cluster: &Cluster) -> String {
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| name.ends_with("-worker"))
-        .expect("a worker")
-}
-
 /// A socket on this host that reaches containerd's on `node`, until dropped.
 struct Relay {
     dir: tempfile::TempDir,
@@ -143,7 +133,7 @@ async fn the_image_store_and_the_chain_ids_match_containerds() {
     if cluster.runtime() != Runtime::Containerd {
         return;
     }
-    let node = worker(&cluster);
+    let node = cluster.first_worker();
     let relay = Relay::start(&node);
     let dir = tempfile::tempdir().unwrap();
     let containerd = std::sync::Arc::new(Containerd::new(
@@ -228,14 +218,7 @@ impl Worker {
         if cluster.ip_family() == IpFamily::Dual {
             return None;
         }
-        let reflectors = cluster.reflectors();
-        let node = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| !name.contains("control-plane") && !reflectors.contains(name))
-            .unwrap();
+        let node = cluster.second_worker();
         // A suite run first, right after the cluster came up, may find the agent not yet registered.
         cluster.wait_ready(&node).unwrap();
         Some(Self { cluster, node })

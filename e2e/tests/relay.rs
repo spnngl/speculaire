@@ -44,13 +44,7 @@ impl Worker {
         {
             return None;
         }
-        let name = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| name.ends_with("-worker"))
-            .expect("a worker");
+        let name = cluster.first_worker();
         let mut worker = Self {
             cluster,
             name,

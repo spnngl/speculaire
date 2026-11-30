@@ -265,14 +265,7 @@ fn the_agents_take_a_policy_edit_live_and_a_restart_key_at_a_rollout_restart() {
     if cluster.has_unit() {
         return;
     }
-    let reflectors = cluster.reflectors();
-    let node = cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|node| node.name)
-        .find(|name| !reflectors.contains(name))
-        .expect("a node of the agents' DaemonSet");
+    let node = cluster.second_worker();
     // The node's config, enforcing with the chart's namespace and `kube-system` exempt, and the trusted root it pins.
     let toml = cluster
         .exec(&node, &["cat", "/etc/speculaire/config.toml"])

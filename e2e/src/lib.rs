@@ -172,10 +172,26 @@ impl Cluster {
     /// The nodes whose agents are reflectors: the control plane and the first worker (D94).
     #[must_use]
     pub fn reflectors(&self) -> [String; 2] {
-        [
-            format!("{}-control-plane", self.name),
-            format!("{}-worker", self.name),
-        ]
+        [self.control_plane(), self.first_worker()]
+    }
+
+    /// The control-plane node, a reflector (D94).
+    #[must_use]
+    pub fn control_plane(&self) -> String {
+        format!("{}-control-plane", self.name)
+    }
+
+    /// The first worker, a reflector (D94).
+    #[must_use]
+    pub fn first_worker(&self) -> String {
+        format!("{}-worker", self.name)
+    }
+
+    /// The second worker, the first node no reflector runs on (D94): a test that stops or breaks its agent leaves the
+    /// reflectors alone.
+    #[must_use]
+    pub fn second_worker(&self) -> String {
+        format!("{}-worker2", self.name)
     }
 
     /// The runtime release the node image runs, such as `2.4.2` or `1.37.2`.

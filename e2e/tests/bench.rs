@@ -40,13 +40,7 @@ fn a_node_left_with_a_mirror_entry_and_a_bench_blob_fails_the_check_naming_the_n
     if cluster.runtime() != Runtime::Containerd || cluster.ip_family() == IpFamily::Dual {
         return;
     }
-    let node = cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| name.ends_with("-worker2"))
-        .expect("a second worker");
+    let node = cluster.second_worker();
     // `just e2e-up` configured the node: its agent's mirror entry is in every hosts.toml. The blob labelled is one
     // with no `ghcr.io` source, so that unlabelling it restores it.
     let digest = cluster

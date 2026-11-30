@@ -236,13 +236,7 @@ fn the_operations_guide_from_install_to_break_glass_gives_each_stated_result() {
     if cluster.ip_family() == IpFamily::Dual {
         return;
     }
-    let name = cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| name.ends_with("-control-plane"))
-        .expect("a control-plane node");
+    let name = cluster.control_plane();
     let images: serde_json::Value = serde_json::from_str(
         &cluster
             .exec(&name, &["crictl", "images", "-o", "json"])

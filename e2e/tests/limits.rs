@@ -130,14 +130,7 @@ struct Worker {
 
 impl Worker {
     fn new(cluster: Cluster) -> Self {
-        let reflectors = cluster.reflectors();
-        let name = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| !reflectors.contains(name))
-            .expect("a node no reflector runs on");
+        let name = cluster.second_worker();
         Self {
             cluster,
             name,

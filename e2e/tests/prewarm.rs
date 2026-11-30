@@ -401,16 +401,6 @@ fn a_seed_that_reaches_neither_upstream_nor_peers_holds_its_round_until_seed_tim
     assert_eq!(prewarmed(&cluster, &blocked, reference), 1);
 }
 
-/// The node that is no reflector: a case removes its images, and its agent pins as any other.
-fn worker(cluster: &Cluster, nodes: &[String]) -> String {
-    let reflectors = cluster.reflectors();
-    nodes
-        .iter()
-        .find(|node| !reflectors.contains(node))
-        .unwrap()
-        .clone()
-}
-
 /// Waits until whether the runtime of `node` pins `reference` is `pinned`, at most `within`.
 fn pins(cluster: &Cluster, node: &str, reference: &str, pinned: bool, within: Duration) {
     let what = || {
@@ -433,7 +423,7 @@ fn on_containerd_a_prewarmed_image_is_pinned_through_image_collection_and_unpinn
         return;
     }
     let begun = Instant::now();
-    let node = worker(&cluster, &nodes);
+    let node = cluster.second_worker();
     let upstream = cluster.upstream(Kind::Plain);
     let prewarm = cluster.prewarm().unwrap();
     let image = upstream
@@ -544,7 +534,7 @@ fn on_crio_a_prewarmed_image_is_not_pinned_and_once_removed_its_pod_starts_with_
         return;
     }
     let begun = Instant::now();
-    let node = worker(&cluster, &nodes);
+    let node = cluster.second_worker();
     let upstream = cluster.upstream(Kind::Plain);
     let prewarm = cluster.prewarm().unwrap();
     let image = upstream
@@ -585,7 +575,7 @@ fn on_containerd_a_seed_that_holds_the_layers_of_an_image_without_their_blobs_re
         return;
     }
     let begun = Instant::now();
-    let node = worker(&cluster, &nodes);
+    let node = cluster.second_worker();
     let upstream = cluster.upstream(Kind::Plain);
     let prewarm = cluster.prewarm().unwrap();
     let repository = repository(&upstream, "refetched", &nodes, |seeds| {

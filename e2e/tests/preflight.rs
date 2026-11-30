@@ -11,16 +11,6 @@ use std::time::{Duration, Instant};
 
 use e2e::{Cluster, Runtime};
 
-fn worker(cluster: &Cluster) -> String {
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| name.ends_with("-worker"))
-        .expect("a worker")
-}
-
 /// Writes `config` at `/tmp/<name>.toml` on the node, and returns that path.
 fn put(cluster: &Cluster, node: &str, name: &str, config: &str) -> String {
     let path = format!("/tmp/{name}.toml");
@@ -55,7 +45,7 @@ fn refused(cluster: &Cluster, node: &str, name: &str, config: &str) -> String {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_agent_refuses_to_start_without_the_mirror_certificates() {
     let cluster = Cluster::from_env();
-    let node = worker(&cluster);
+    let node = cluster.first_worker();
     let stderr = refused(
         &cluster,
         &node,
@@ -74,7 +64,7 @@ fn the_agent_refuses_to_start_without_the_mirror_certificates() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_agent_refuses_to_start_when_the_runtime_is_not_the_one_the_config_names() {
     let cluster = Cluster::from_env();
-    let node = worker(&cluster);
+    let node = cluster.first_worker();
     // A socket that nothing listens on stands for the runtime: detection reports both sockets.
     let stderr = refused(
         &cluster,
@@ -96,7 +86,7 @@ fn containerd_with_nri_off_in_its_config_is_refused_naming_the_key() {
     if cluster.runtime() != Runtime::Containerd {
         return;
     }
-    let node = worker(&cluster);
+    let node = cluster.first_worker();
     cluster
         .exec(
             &node,
@@ -128,7 +118,7 @@ fn containerd_refuses_a_gate_wait_at_half_of_its_request_timeout() {
     if cluster.runtime() != Runtime::Containerd {
         return;
     }
-    let node = worker(&cluster);
+    let node = cluster.first_worker();
     let containerd = put(
         &cluster,
         &node,

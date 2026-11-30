@@ -36,20 +36,11 @@ struct Nodes {
 impl Nodes {
     fn new() -> Self {
         let cluster = Cluster::from_env();
-        let names: Vec<String> = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .collect();
-        let find = |suffix: &str| {
-            names
-                .iter()
-                .find(|name| name.ends_with(suffix))
-                .expect("a node of each name")
-                .clone()
-        };
-        let (a, b, c) = (find("-worker2"), find("-worker"), find("-control-plane"));
+        let (a, b, c) = (
+            cluster.second_worker(),
+            cluster.first_worker(),
+            cluster.control_plane(),
+        );
         Self { cluster, a, b, c }
     }
 
