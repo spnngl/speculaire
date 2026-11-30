@@ -295,13 +295,11 @@ async fn serve(
     info!("stopping");
     // The runtime's followers end as the teardown cuts them, without a warning.
     node.stop();
-    // D39, step 6 after steps 2 to 5.
-    gate.stop_after(async {
-        shut_down(&config, mirror, sharing, reflector).await;
-        // D39, step 5.
-        saver.stop().await;
-    })
-    .await;
+    shut_down(&config, mirror, sharing, reflector).await;
+    // D39, step 5.
+    saver.stop().await;
+    // D39, step 6: NRI goes last, so that a container created while the agent stops still gets its verdict.
+    gate.stop().await;
     // An error means the server already ended; its result says why.
     let _ = stop.send(());
     server
@@ -320,20 +318,18 @@ async fn shut_down(
 ) {
     mirror.uploads.stop();
     let mirror = mirror.stop();
-    let (client, peers, prewarm) = match sharing {
+    let peers = match sharing {
         Some(Sharing {
             client,
             peers,
             prewarm,
-        }) => (Some(client), Some(peers), Some(prewarm)),
-        None => (None, None, None),
+        }) => {
+            prewarm.stop().await;
+            client.stop().await;
+            Some(peers)
+        }
+        None => None,
     };
-    if let Some(prewarm) = prewarm {
-        prewarm.stop().await;
-    }
-    if let Some(client) = client {
-        client.stop().await;
-    }
     if let Some(reflector) = reflector {
         reflector.stop().await;
     }
