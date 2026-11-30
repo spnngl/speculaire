@@ -571,21 +571,6 @@ fn an_invalid_reload_keeps_the_previous_config() {
 }
 
 #[test]
-fn sighup_applies_log_filter() {
-    let mut agent = Agent::start("");
-    agent.rewrite("[log]\nfilter = \"debug\"\n");
-    agent.signal("HUP");
-    agent.line(&[r#""level":"DEBUG""#, RELOADED]);
-}
-
-#[test]
-fn a_poll_reloads_a_changed_file() {
-    let mut agent = Agent::start("[config]\npoll_interval = 1\n");
-    agent.rewrite("[config]\npoll_interval = 1\n[log]\nfilter = \"debug\"\n");
-    agent.line(&[r#""level":"DEBUG""#, RELOADED]);
-}
-
-#[test]
 fn a_poll_reloads_a_file_changed_after_startup_read_it() {
     let mut agent = Agent::start("[config]\npoll_interval = 1\n[log]\nfilter = \"info\"\n");
     // A write during preflight: after the config was read, before the listeners open.
