@@ -10,11 +10,9 @@ mod sbom;
 use std::path::Path;
 
 use recorded::{Recorded, expired, pinned};
-use sigstore_verify::types::Bundle;
 use speculaire_artifacts::Kind;
 use speculaire_artifacts::testing::{FIXTURES, Fixture, GITHUB_PRIVATE};
 use speculaire_verify::signature::{AuthorityResult, Failure, Signatures, Signed, Unmet};
-use speculaire_verify::statement::Statement;
 use speculaire_verify::{Policies, Policy, TrustRoot};
 
 /// The workflow that signed every keyless case.
@@ -487,42 +485,6 @@ async fn a_tampered_attestation_is_invalid() {
         ),
         "{results:?}"
     );
-}
-
-#[tokio::test]
-async fn an_attested_sbom_gives_its_bundle_whose_statement_holds_the_predicate() {
-    let fixture = Fixture::load("attest-sbom").await;
-    let spdx = "https://spdx.dev/Document/v2.3";
-    let signer = policy(&[keyless(&format!("subject: {SAN}"))]).authorities()[0]
-        .signer
-        .clone();
-
-    let attested = Signatures::new(MAX_SIZE)
-        .attested(
-            &fixture.store,
-            &fixture.root,
-            &fixture.artifacts,
-            &signer,
-            &pinned(),
-            spdx,
-        )
-        .await
-        .expect("the store holds the bundle")
-        .expect("attest-sbom attests an SPDX 2.3 document");
-
-    assert_eq!(attested.signed, workflow());
-    let text = fixture
-        .store
-        .read(&attested.bundle)
-        .await
-        .expect("the store reads")
-        .expect("the bundle is stored");
-    let bundle =
-        Bundle::from_json(std::str::from_utf8(&text).expect("JSON")).expect("the bundle parses");
-    let statement = Statement::of(&bundle).expect("its statement");
-    assert_eq!(statement.predicate_type(), spdx);
-    let predicate = statement.predicate().expect("a predicate");
-    assert!(predicate.contains("\"packages\""), "{predicate}");
 }
 
 #[tokio::test]

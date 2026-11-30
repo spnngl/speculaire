@@ -17,7 +17,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{self, Referrer};
 
 use crate::Policy;
-use crate::signature::{self, Blob, Signatures, Signed, Unverifiable, blob, read, sources};
+use crate::signature::{self, Blob, Signatures, Signed, Source, Unverifiable, blob, read, sources};
 use crate::statement::Statement;
 use crate::trust::TrustRoot;
 
@@ -249,16 +249,17 @@ impl Signatures {
         policy: &Policy,
         root: &TrustRoot,
     ) -> Result<SbomResult, Unverifiable> {
+        let sources = sources(target, artifacts);
         let mut closest = Failure::Missing;
         for authority in policy.authorities() {
             for (predicate_type, format) in PREDICATE_TYPES {
                 let result = match self
-                    .attested(
+                    .attests(
                         store,
-                        target,
-                        artifacts,
-                        &authority.signer,
                         root,
+                        target,
+                        &sources,
+                        &authority.signer,
                         predicate_type,
                     )
                     .await?
@@ -281,7 +282,7 @@ impl Signatures {
         }
         Ok(
             match self
-                .buildkit(store, target, artifacts, policy, root)
+                .buildkit(store, target, artifacts, &sources, policy, root)
                 .await?
             {
                 Ok(listed) => Ok(listed),
@@ -297,6 +298,7 @@ impl Signatures {
         store: &Store,
         target: &Digest,
         artifacts: &[Artifact],
+        sources: &[Source],
         policy: &Policy,
         root: &TrustRoot,
     ) -> Result<SbomResult, Unverifiable> {
@@ -304,11 +306,10 @@ impl Signatures {
         if found == Err(Failure::Missing) {
             return Ok(Err(Failure::Missing));
         }
-        let sources = sources(target, artifacts);
         let mut unsigned = signature::Failure::Missing;
         for authority in policy.authorities() {
             match self
-                .signature(store, root, target, &sources, &authority.signer)
+                .signature(store, root, target, sources, &authority.signer)
                 .await?
             {
                 Ok(signed) => return Ok(found.map(|packages| Listed { signed, packages })),
