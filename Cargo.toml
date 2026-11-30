@@ -171,8 +171,8 @@ hashbrown = { version = "0.17.1", default-features = false }
 # D97, D163: randomised schedules of the reflector's streams and the NRI multiplexer's queues, under `--cfg shuttle`
 # (`just shuttle`).
 shuttle = "0.9.10"
-# D46: the global allocator of the musl binaries, `MI_SECURE=4` (guard pages, randomised and encoded free lists).
-mimalloc = { version = "0.1.52", features = ["secure"] }
+# D46, D217: the global allocator of the musl binaries, plain: no `secure` feature.
+mimalloc = "0.1.52"
 # D203: `PR_SET_THP_DISABLE`, the heap without transparent huge pages; rustix has no such call, and `unsafe_code`
 # stays `deny`.
 nix = { version = "0.32.0", default-features = false, features = ["process"] }

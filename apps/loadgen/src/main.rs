@@ -1,7 +1,7 @@
 //! `speculaire-loadgen`: D33's load scenario against one reflector or two with a prewarm wave (D193), and D116's pulls from a peer, through
 //! `speculaire-load` (D62, D104).
 
-// D46: on musl, mimalloc in its secure mode replaces musl's allocator.
+// D46, D217: on musl, plain mimalloc replaces musl's allocator.
 #[cfg(target_env = "musl")]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;

@@ -17,13 +17,13 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Details: `~/src/github.com/spnngl/agent-skills/skills/kernel/io-uring/`.
 - **Revisit when:** a benchmark shows the agent CPU-bound at serving, at more than 1 core per 10 Gb/s. Then prototype a plaintext-peer `sendfile` path first. Try io_uring only after that, behind a cargo feature with owned buffers, and after reading the io-uring skill.
 
-## D13: Stack and binaries (amended by D34, D46, D57, D105, D107, D116)
+## D13: Stack and binaries (amended by D34, D46, D57, D105, D107, D116, D217)
 
 - **Decision:**
   - **Stack:** Rust edition 2024, tokio (multi-thread), axum/hyper, tonic/prost, `containerd-client` 0.9, `oci-spec`, rustls with the `aws-lc-rs` provider (+ `rcgen` for D14's local certificates), `sd-notify`, `toml`.
   - **Metrics:** the `metrics` 0.24 facade plus `metrics-exporter-prometheus` 0.18 with `default-features = false`. The agent builds the recorder with `build_recorder`, serves `PrometheusHandle::render` from its own axum `/metrics` route, and calls `run_upkeep` on an interval.
   - **Logs:** `tracing` 0.1, `tracing-subscriber` 0.3 (`env-filter`, `json`), `tracing-journald` 0.3.
-  - **Binaries:** static-PIE musl with `mimalloc` in secure mode (D46) and `cargo auditable`. They are built natively per architecture inside a digest-pinned `rust:<channel>-alpine`, with no `cross` or `cargo-zigbuild`, and linked with lld through dedens' `.cargo/lld-cc` wrapper (aarch64 static-PIE).
+  - **Binaries:** static-PIE musl with plain `mimalloc` (D46, D217) and `cargo auditable`. They are built natively per architecture inside a digest-pinned `rust:<channel>-alpine`, with no `cross` or `cargo-zigbuild`, and linked with lld through dedens' `.cargo/lld-cc` wrapper (aarch64 static-PIE).
   - Code follows `~/src/github.com/spnngl/agent-skills/skills/rust/rs-coding/SKILL.md`. Lints follow dedens' `[workspace.lints]` (`unsafe_code = "deny"`, clippy `pedantic` plus selected restriction lints).
 - **Because:**
   - This is the stack Dragonfly's Rust client proved at scale.
@@ -183,9 +183,9 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - One maintained line matches the project's size; backports would double CI.
 - **Revisit when:** a user needs a longer-lived line; then add an LTS branch with its own CI.
 
-## D46: musl binaries use mimalloc in secure mode, always (amends D13; amended by D203)
+## D46: musl binaries use mimalloc, always (amends D13; amended by D203, D217)
 
-- **Decision:** the musl build of `speculaire` uses mimalloc with `MI_SECURE=4` (the `mimalloc` crate's `secure` feature) as its `#[global_allocator]`, through a `[target.'cfg(target_env = "musl")'.dependencies]` entry. Tool builds (Miri, fuzz, mutants) and non-musl builds keep the system allocator. The build image sets `SOURCE_DATE_EPOCH=0`.
+- **Decision:** the musl build of `speculaire` uses plain mimalloc, without the `mimalloc` crate's `secure` feature (D217; `MI_SECURE=4` before), as its `#[global_allocator]`, through a `[target.'cfg(target_env = "musl")'.dependencies]` entry. Tool builds (Miri, fuzz, mutants) and non-musl builds keep the system allocator. The build image sets `SOURCE_DATE_EPOCH=0`.
 - **Because:**
   - dedens measured it (dedens D152, D154): no gain for the attacker in any probe case, at 0.89 of the fastest allocator against mallocng's 0.68. A cargo feature would ship two binaries with different safety, and only one of them tested.
   - mimalloc's `options.c` embeds `__DATE__` and `__TIME__`; without `SOURCE_DATE_EPOCH=0` the reproducible double build (D27) differs.
@@ -412,7 +412,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `just careful [sanitizer] [package]` runs `cargo careful test` on the pinned nightly (`nightly`), with its own target dir `target/careful` and no leak check (`detect_leaks=0`: a leak is no memory error). It names the host target, as `just fuzz` does (dedens D141). Without a package it runs `--workspace --exclude e2e`: every package but `e2e`, which needs a kind cluster. `fuzz/` is not a member; `just check` replays its seeds (D27).
   - `.github/workflows/deep.yml` has the job `careful`, running `just careful address` on `ubuntu-26.04`, on pull requests that change a Rust file, a manifest, `Cargo.lock`, `rust-toolchain.toml`, the justfile or the workflow. It is informational, outside `required`.
   - cargo-careful is pinned in `deep.yml` (`CARGO_CAREFUL_VERSION`, with a renovate depName). `just toolchains` adds `rust-src` to the nightly, for the standard library rebuild.
-  - The musl allocator's `secure` feature (D46) is out of scope: careful builds for the host's glibc target, with no mimalloc.
+  - The musl allocator (D46) is out of scope: careful builds for the host's glibc target, with no mimalloc.
   - It runs on glibc Linux only, and not in `just dev` (D57): the build image is musl, where a sanitized sysroot refuses a static libc (`sanitizer is incompatible with statically linked libc`), and without `crt-static` the ASan runtime (`librustc-nightly_rt.asan.a`) is missing for the musl target. A rebuilt sysroot there lacks the C runtime objects too, with no sanitizer (`cannot open crt1.o`). macOS cannot link the sanitized builds. The image gains no cargo-careful.
 - **Because:**
   - AddressSanitizer sees what the tests of safe code cannot: an out-of-bounds read or use after free behind `unsafe` in a dependency, or the unsafe code D27's `deny(unsafe_code)` will one day allow. The standard library's debug assertions check the preconditions of `unsafe` functions that a release build skips.
@@ -893,9 +893,9 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a suite that needs a new action on the agent adds a helper. A systemd-only suite that stops the agent scrapes by hand.
 - **Revisit when:** the systemd-only suites get pod twins, or a suite needs a journal field that the JSON lines lack.
 
-## D203: speculaire runs without transparent huge pages (amends D46)
+## D203: speculaire runs without transparent huge pages (amends D46; amended by D217)
 
-- **Decision:** first thing in `main`, on Linux, `speculaire` sets `PR_SET_THP_DISABLE` (`nix`), the process's flag, unless its environment names `MIMALLOC_ALLOW_THP`, in any case, as mimalloc reads it: then mimalloc's own handling stands (`0` sets the same flag before `main`, any other value keeps the pages). dedens D154 does the same. mimalloc's secure mode (D46) is unchanged.
+- **Decision:** first thing in `main`, on Linux, `speculaire` sets `PR_SET_THP_DISABLE` (`nix`), the process's flag, unless its environment names `MIMALLOC_ALLOW_THP`, in any case, as mimalloc reads it: then mimalloc's own handling stands (`0` sets the same flag before `main`, any other value keeps the pages). dedens D154 does the same.
 - **Because:**
   - mimalloc v3 `madvise(MADV_HUGEPAGE)`s its arenas (`src/prim/unix/prim.c:412`), and the kernel backs them with 2 MiB pages over memory never touched. At D33's load, with D202, the reflector's peak RSS falls 396 / 392 → 366 / 363 MiB (x86_64 / aarch64; runs 45210322736, 45214012205 by environment; at most 368 / 364 MiB in 45222923734 with this code), lookup p99 79 / 103 → 103 / 103 µs (one bucket, noise), resync 44.1 / 43.3 → 52.2 / 42.9 s (`docs/research/reflector-memory.md`).
   - Rejected: the crate's `no_thp` feature, which only drops mimalloc's `madvise`, so nothing under THP `always` (it measured the same on the runners, whose THP is `madvise`); `mi_option_set` (`unsafe`, and too late: mimalloc reads the option before `main`); `-DMI_DEFAULT_ALLOW_THP=0` in `CFLAGS`, lost to a build that sets its own; rustix, which has no such call.
@@ -951,3 +951,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Most suites change a node, its agent, its runtime or the reflectors, and ten held a `static` lock for it, each with its own copy of the helper. The others only read, and took 4 s or less each in parallel (CI run 46188831160).
   - A new suite that changes a node cannot forget the lock.
 - **Revisit when:** a suite of tests that only read takes over a minute.
+
+## D217: musl binaries use plain mimalloc (amends D13, D46, D203, D206)
+
+- **Decision:** the musl build's `#[global_allocator]` is mimalloc without the crate's `secure` feature. The rest of D46 stands: musl builds only, `SOURCE_DATE_EPOCH=0`, and D203's flag against transparent huge pages. D206's goal stays 384 MiB.
+- **Because:**
+  - Secure mode multiplied the agent's anonymous memory by 3 to 4 for a heap that peaks at 2.4 MB, and put the bench's agent at 4 times Spegel's (D114, `docs/research/agent-memory.md`). Plain mimalloc brings it within 11 MiB of Spegel's, and the reflector about 57 MiB lower, at the same speed (Measured).
+  - D206's goal stays: 320 MiB would sit 2 MiB over the local peak, and 256 MiB still needs the rustls rewrite D206 names.
+- **Cost:** the heap loses secure mode's guard pages, encoded free lists, randomised allocation order and double-free checks, so a heap overflow or use after free in a dependency's `unsafe` or in mimalloc's C is easier to exploit (`docs/security.md`). speculaire's own code has no `unsafe` (`unsafe_code = "deny"`, D13); AddressSanitizer runs the tests (D76), each parser of outside data has a fuzz target, and cargo-vet holds every dependency to an audit (D71).
+- **Measured:** on 2026-12-01, secure (`main` at `bc112724`) against plain (`02eb9a9a`), x86_64 / aarch64 where both ran.
+  - `just bench`, D35's kind tier (runs 46536240646, 46536194318): the agent's peak `anon` falls 86.5 / 81.3 → 31.7 / 30.7 MiB, against Spegel's 20.4–21.9 MiB. CPU seconds per set and pull times stay within the runs' noise.
+  - D33's load on the runners (runs 46536235898, 46536189297): the reflector's peak RSS falls 364 / 363 → 307 / 305 MiB, lookup p99 stays 66.6 / 111.9 µs, resync 33.0 / 45.9 → 44.2 / 45.2 s, under D33's 60 s. Locally on aarch64, 2 runs each: 373–375 → 313–318 MiB, p99 173–188 → 158–173 µs, resync 20 → 18–20 s.
+  - `docs/research/agent-memory.md`'s run, aarch64, 4 runs each: the puller's peak `anon` falls 63–71 → 19–22 MiB, the holder's 16–27 → 8–10 MiB, with the time to last byte unchanged, p50 67–70 ms.
+  - Two clean `cargo auditable` builds of the aarch64 binary give the same SHA-256 (D27).
+- **Revisit when:** a memory-safety advisory hits a crate or C library the agent runs, or the workspace allows `unsafe_code`.

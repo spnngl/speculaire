@@ -1,6 +1,6 @@
 # Reflector memory at 10,000 agents
 
-What one reflector's peak RSS is made of in D33's load (10k agents × 2k digests from a pool of 200k), measured on 2026-11-23, and what each allocator and change costs. It backs D202 and D203.
+What one reflector's peak RSS is made of in D33's load (10k agents × 2k digests from a pool of 200k), measured on 2026-11-23, and what each allocator and change costs. It backs D202, D203 and D217.
 
 ## Method
 
