@@ -28,7 +28,7 @@ Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
   - The certificate appears only after TLS bootstrap. With `enforce` and `required_plugins`, an agent that waited for it would block every container on a joining node.
 - **Revisit when:** non-Kubernetes hosts come into scope, or another distro (k3s, RKE2, EKS, GKE, Talos) is supported. These keep the CA and the certificate elsewhere.
 
-## D95: The identity and the CA are held in memory and read again when their file's stamp changes (amends D16)
+## D95: The identity and the CA are held in memory and read again when their file's stamp changes (amends D16; amended by D215)
 
 - **Decision:**
   - **Held:** `speculaire_pki::node::Credentials` holds the identity, a node name, an expiry and a `CertifiedKey` whose key matches its certificate, and the cluster CA. A reload swaps either in; a handshake reads them and no file. One `Verifier` checks both sides of a link: rustls' `WebPkiClientVerifier` for the chain, `clientAuth` and validity, then the subject, then, on the client side, the node dialled. Links are TLS 1.3 only.
@@ -48,3 +48,12 @@ Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
   - The TLS 1.2 signature checks the verifier traits require never run, and no test reaches them: rustls makes no `DigitallySignedStruct` outside itself.
 - **Measured (macOS arm64, local runs):** `rcgen` CA unit tests: every case of D16 fails as listed, from both sides; another node fails as `expected node b, certificate is for node c` on the client and passes on the server; a server-auth-only certificate fails with `InvalidPurposeContext`, an expired one with `ExpiredContext`. A handshake in memory after the files were deleted succeeds with the loaded pair. A repointed link presents the new certificate on the next poll. The agent with no certificate is ready with `speculaire_p2p_enabled 0`, and 1 after the file is written, within the 1 s poll of the test. `node_subject` fuzzed for 60 s: 246 684 runs, no crash.
 - **Revisit when:** a peer link must outlive a rotation with the old certificate refused, or a distro keeps the certificate outside a file (D16).
+
+## D215: Node links resume no TLS session (amends D95)
+
+- **Decision:** `Credentials::server` sends no session ticket, and `Credentials::client` and `client_any` keep no session. Every connection between nodes is a full handshake that checks both certificates against the identity and CA in use.
+- **Because:**
+  - A resumed handshake skips the certificate check, so a CA swapped in or a node certificate gone stale would not reach a resumed link.
+  - Callers build a config per connection, so no session was ever resumed, yet rustls 0.23.46's defaults paid for it: each client config allocated a session cache (`src/client/builder.rs:172`, `src/client/client_conn.rs:535`) and stored the tickets it got, and the server made, stored and sent 2 tickets per connection (`src/server/builder.rs:113,123`), each holding the client's chain.
+- **Measured (macOS arm64, in-memory handshake of `crates/pki/src/testing.rs`, release):** 1694 to 1510 bytes on the wire per handshake; the time, about 210 µs, moved within its noise.
+- **Revisit when:** handshakes between nodes show in a profile, so that resuming would pay for a check skipped.
