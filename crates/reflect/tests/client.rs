@@ -220,10 +220,10 @@ async fn an_agent_announces_to_every_member_and_keeps_both_maps_the_same() {
     .await
     .unwrap()
     .unwrap();
-    let found = b.lookup(&digest(2)).await.unwrap();
+    let found = b.lookups().lookup(&digest(2)).await.unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].node.as_str(), found[0].address), ("node-a", peer));
-    assert_eq!(a.lookup(&digest(2)).await.unwrap(), []);
+    assert_eq!(a.lookups().lookup(&digest(2)).await.unwrap(), []);
     for result in ["hit", "miss"] {
         assert_eq!(
             test.metric(&format!(
@@ -283,7 +283,7 @@ async fn a_load_balancer_answered_by_a_reflector_outside_the_members_is_not_trus
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(test.lookups(&digest(1)).await, [vec![], vec![]]);
     assert!(matches!(
-        a.lookup(&digest(1)).await,
+        a.lookups().lookup(&digest(1)).await,
         Err(LookupError::NoMember)
     ));
     // A lookup that asks nobody is counted apart from the others (D103).
@@ -340,7 +340,7 @@ async fn a_stopped_member_is_streamed_to_again_once_it_is_back() {
     }
     holdings.add(Source::Content, &digest(2));
     for _ in 0..10 {
-        a.lookup(&digest(2)).await.unwrap();
+        a.lookups().lookup(&digest(2)).await.unwrap();
     }
     let mut last_up = a.last_up();
     let before = *last_up.borrow_and_update();

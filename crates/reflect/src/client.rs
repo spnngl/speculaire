@@ -84,7 +84,7 @@ pub struct Pushed {
     pub push: Push,
 }
 
-/// Why a [`Client::lookup`] has no answer.
+/// Why a [`Lookups::lookup`] has no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum LookupError {
     /// No stream to a member is up.
@@ -200,16 +200,6 @@ impl Client {
         self.shared.last_up.subscribe()
     }
 
-    /// Up to `LOOKUP_PEERS` agents that announced `digest`, from a member the agent streams to, hedged to a second
-    /// after [`HEDGE`] (D2, D98).
-    ///
-    /// # Errors
-    ///
-    /// When no stream is up, or every member asked fails.
-    pub async fn lookup(&self, digest: &Digest) -> Result<Vec<Peer>, LookupError> {
-        self.lookups().lookup(digest).await
-    }
-
     /// A handle that looks digests up for as long as the client runs; after [`Client::stop`] it finds no member.
     #[must_use]
     pub fn lookups(&self) -> Lookups {
@@ -230,7 +220,8 @@ impl Client {
 pub struct Lookups(Arc<Shared>);
 
 impl Lookups {
-    /// As [`Client::lookup`]. The latency goes to `speculaire_lookup_seconds` with `result` `hit`, `miss`, `error`, or
+    /// Up to `LOOKUP_PEERS` agents that announced `digest`, from a member the agent streams to, hedged to a second
+    /// after [`HEDGE`] (D2, D98). The latency goes to `speculaire_lookup_seconds` with `result` `hit`, `miss`, `error`, or
     /// `no_reflector` when no stream is up and nobody was asked (D103).
     ///
     /// # Errors
