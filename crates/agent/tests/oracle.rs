@@ -589,9 +589,10 @@ fn a_container_created_while_the_agent_stops_gets_its_verdict_and_the_gate_leave
 
     // SIGTERM: the agent stops, the gate last; the steps before it, the drain and the last save, are held here.
     let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let stopped = agent.runtime.spawn(gate.stop_after(async {
+    let stopped = agent.runtime.spawn(async move {
         let _ = released.await;
-    }));
+        gate.stop().await;
+    });
     let create = |name: &str, byte: u8| {
         let image = format!("reg.test/{name}:1");
         nri::Create {
