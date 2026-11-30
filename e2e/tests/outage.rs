@@ -9,15 +9,17 @@
     reason = "the helpers of a test fail it by panicking"
 )]
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+mod peers;
 
+use std::net::SocketAddr;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use e2e::Runtime;
 use e2e::balancer::PORT;
 use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Image, Kind};
-use e2e::{Cluster, Output, Runtime};
+use e2e::upstream::Digest;
+use peers::Nodes;
 
 const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
 const P2P: &str = "speculaire_p2p_enabled";
@@ -25,89 +27,9 @@ const P2P: &str = "speculaire_p2p_enabled";
 /// keeps its own.
 const CERTIFICATE: &str = "/var/lib/kubelet/pki/speculaire-e2e.pem";
 
-/// The cluster and its three nodes.
-struct Nodes {
-    cluster: Cluster,
-    a: String,
-    b: String,
-    c: String,
-}
-
 impl Nodes {
-    /// The nodes, once every agent streams to every reflector: a suite before may have left a reflector stopped long
-    /// enough that the agents' next dial to it is up to a minute away (D33).
-    fn new() -> Self {
-        let cluster = Cluster::from_env();
-        let (a, b, c) = (
-            cluster.second_worker(),
-            cluster.first_worker(),
-            cluster.control_plane(),
-        );
-        for node in [&a, &b, &c] {
-            cluster.wait_connected(node).unwrap();
-        }
-        Self { cluster, a, b, c }
-    }
-
-    fn sh(&self, node: &str, script: &str) -> String {
-        self.cluster.exec(node, &["sh", "-c", script]).unwrap()
-    }
-
-    /// A new image of the upstream with a layer of `size` bytes: no node holds its blobs.
-    fn image(&self, size: u64) -> Image {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        self.cluster
-            .upstream(Kind::Plain)
-            .push(&format!("outage/{nanos}"), size)
-            .unwrap()
-    }
-
-    fn pull(&self, node: &str, image: &Image) -> Output {
-        self.cluster
-            .exec_output(node, &["crictl", "pull", &image.reference])
-            .unwrap()
-    }
-
-    fn pulled(&self, node: &str, image: &Image) {
-        let pull = self.pull(node, image);
-        assert!(pull.success, "{node}: {pull:?}");
-    }
-
-    /// Removes `image` from each of `nodes`, which may not hold it.
-    fn rmi(&self, nodes: &[&str], image: &Image) {
-        for node in nodes {
-            self.sh(
-                node,
-                &format!("crictl rmi {} >/dev/null 2>&1; true", image.reference),
-            );
-        }
-    }
-
-    /// `node` as a holder with its peer API on `"auto"`: its IP on the reflectors' family, port 7481.
-    fn holder(&self, node: &str) -> Holder {
-        let address = SocketAddr::new(self.cluster.family_address(node).unwrap(), PEER_PORT);
-        Holder {
-            node: node.to_owned(),
-            address: address.to_string(),
-        }
-    }
-
-    /// The holders of `digest` that each reflector returns to C, sorted.
-    fn lookups(&self, digest: &Digest) -> Vec<Vec<Holder>> {
-        self.cluster
-            .reflectors()
-            .iter()
-            .map(|r| {
-                let address = SocketAddr::new(self.cluster.family_address(r).unwrap(), PORT);
-                self.cluster.lookup(&self.c, address, digest).unwrap()
-            })
-            .collect()
-    }
-
-    /// [`Self::lookups`], all at once, each with when its answer came on the nodes' clock.
+    /// The holders of a digest that each reflector returns to C, all at once, each with when its answer came on the
+    /// nodes' clock.
     fn stamped_lookups(&self, digest: &Digest) -> Vec<(Vec<Holder>, u64)> {
         std::thread::scope(|scope| {
             let lookups: Vec<_> = self
@@ -125,35 +47,6 @@ impl Nodes {
                 .collect();
             lookups.into_iter().map(|l| l.join().unwrap()).collect()
         })
-    }
-
-    /// Waits up to `within` until every reflector returns `expected`, sorted, for each blob of `image`; returns how
-    /// long it waited.
-    fn wait_holders(&self, image: &Image, expected: &[Holder], within: Duration) -> Duration {
-        let start = Instant::now();
-        for digest in &image.blobs {
-            loop {
-                let lookups = self.lookups(digest);
-                if lookups.iter().all(|holders| holders == expected) {
-                    break;
-                }
-                assert!(
-                    start.elapsed() < within,
-                    "{digest}: {lookups:?}, not {expected:?}"
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-        start.elapsed()
-    }
-
-    /// The value of `series` on `node`'s agent, 0 when it has not written it.
-    fn metric(&self, node: &str, series: &str) -> f64 {
-        self.cluster
-            .metrics(node)
-            .unwrap()
-            .get(series)
-            .unwrap_or(0.0)
     }
 
     /// The lookups of `node`'s agent that found no reflector to ask (D103).
@@ -178,10 +71,6 @@ impl Nodes {
             Runtime::Crio => r#"speculaire_mirror_bytes_total{source="upstream"}"#,
         };
         self.metric(node, series)
-    }
-
-    fn gets(&self, image: &Image) -> BTreeMap<Digest, usize> {
-        self.cluster.upstream(Kind::Plain).blob_gets(image).unwrap()
     }
 
     /// Whether anything on `node` listens on the peer API's port.
@@ -240,7 +129,7 @@ fn with_one_reflector_stopped_lookups_still_find_peers_and_with_both_pulls_fall_
     let _restore = Restore(&nodes);
     let held = nodes.image(1 << 20);
     nodes.pulled(&nodes.b, &held);
-    nodes.wait_holders(&held, &[nodes.holder(&nodes.b)], Duration::from_secs(10));
+    nodes.wait_holders(&nodes.c, &held, &[nodes.holder(&nodes.b)]);
 
     nodes.cluster.stop_agent(&nodes.c).unwrap();
     let gets = nodes.gets(&held);
@@ -289,11 +178,11 @@ fn after_a_reflector_restarts_its_lookups_find_every_holder_within_10_s() {
     nodes.pulled(&nodes.b, &image);
     let mut holders = vec![nodes.holder(&nodes.a), nodes.holder(&nodes.b)];
     holders.sort();
-    nodes.wait_holders(&image, &holders, Duration::from_secs(10));
+    nodes.wait_holders(&nodes.c, &image, &holders);
 
     // Its index starts empty: the agents' opening snapshots fill it again (D98).
     nodes.cluster.reset_agent(&nodes.c).unwrap();
-    let took = nodes.wait_holders(&image, &holders, Duration::from_secs(10));
+    let took = nodes.wait_holders(&nodes.c, &image, &holders);
     println!("C's lookups found every holder {took:?} after it was ready");
     nodes.rmi(&[&nodes.a, &nodes.b], &image);
 }
@@ -315,7 +204,7 @@ fn an_agent_without_its_certificate_falls_through_until_the_certificate_comes() 
     assert_eq!(nodes.metric(&nodes.a, P2P), 0.0);
     let image = nodes.image(1 << 20);
     nodes.pulled(&nodes.b, &image);
-    nodes.wait_holders(&image, &[nodes.holder(&nodes.b)], Duration::from_secs(10));
+    nodes.wait_holders(&nodes.c, &image, &[nodes.holder(&nodes.b)]);
     let gets = nodes.gets(&image);
     nodes.pulled(&nodes.a, &image);
     assert_ne!(nodes.gets(&image), gets, "A got no blob from upstream");
@@ -349,7 +238,7 @@ fn an_agent_stopped_while_it_serves_leaves_lookups_within_1_s_and_finishes_the_u
     let _restore = Restore(&nodes);
     let image = nodes.image(16 << 20);
     nodes.pulled(&nodes.a, &image);
-    nodes.wait_holders(&image, &[nodes.holder(&nodes.a)], Duration::from_secs(10));
+    nodes.wait_holders(&nodes.c, &image, &[nodes.holder(&nodes.a)]);
     let layer = image.blobs.last().unwrap();
     let (gets, sent) = (nodes.gets(&image), nodes.metric(&nodes.a, UPLOAD_BYTES));
     // A sends 4 MB/s: B's pull of the layer lasts 4 s, and A stops in the middle of it.

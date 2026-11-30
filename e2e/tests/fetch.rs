@@ -9,127 +9,21 @@
     reason = "the helpers of a test fail it by panicking"
 )]
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+mod peers;
 
-use e2e::balancer::PORT;
+use std::time::{Duration, Instant};
+
 use e2e::logs::{Level, tail};
-use e2e::node::{CONFIG, PEER_PORT};
+use e2e::node::CONFIG;
 use e2e::reflector::Holder;
-use e2e::upstream::{Digest, Image, Kind};
-use e2e::{Cluster, IpFamily, Output, Runtime};
+use e2e::upstream::Image;
+use e2e::{IpFamily, Runtime};
+use peers::Nodes;
 
 /// `peer.stall_timeout` in the reference config (D73).
 const STALL: Duration = Duration::from_secs(5);
 const UPLOADED: &str = r#"speculaire_peer_uploads_total{result="served"}"#;
 const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
-
-/// The cluster and its three nodes.
-struct Nodes {
-    cluster: Cluster,
-    a: String,
-    b: String,
-    c: String,
-}
-
-impl Nodes {
-    fn new() -> Self {
-        let cluster = Cluster::from_env();
-        let (a, b, c) = (
-            cluster.second_worker(),
-            cluster.first_worker(),
-            cluster.control_plane(),
-        );
-        Self { cluster, a, b, c }
-    }
-
-    fn sh(&self, node: &str, script: &str) -> String {
-        self.cluster.exec(node, &["sh", "-c", script]).unwrap()
-    }
-
-    /// A new image of the upstream with a layer of `size` bytes: no node holds its blobs.
-    fn image(&self, size: u64) -> Image {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        self.cluster
-            .upstream(Kind::Plain)
-            .push(&format!("fetch/{nanos}"), size)
-            .unwrap()
-    }
-
-    fn pull(&self, node: &str, image: &Image) -> Output {
-        self.cluster
-            .exec_output(node, &["crictl", "pull", &image.reference])
-            .unwrap()
-    }
-
-    fn pulled(&self, node: &str, image: &Image) {
-        let pull = self.pull(node, image);
-        assert!(pull.success, "{node}: {pull:?}");
-    }
-
-    /// `node` as a holder with its peer API on `"auto"`: its IP on the reflectors' family, port 7481.
-    fn holder(&self, node: &str) -> Holder {
-        let address = SocketAddr::new(self.cluster.family_address(node).unwrap(), PEER_PORT);
-        Holder {
-            node: node.to_owned(),
-            address: address.to_string(),
-        }
-    }
-
-    /// Waits until every reflector returns `expected`, sorted, to B for each blob of `image`.
-    fn wait_holders(&self, image: &Image, expected: &[Holder]) {
-        let reflectors: Vec<SocketAddr> = self
-            .cluster
-            .reflectors()
-            .iter()
-            .map(|r| SocketAddr::new(self.cluster.family_address(r).unwrap(), PORT))
-            .collect();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        for digest in &image.blobs {
-            loop {
-                let lookups: Vec<Vec<Holder>> = reflectors
-                    .iter()
-                    .map(|r| self.cluster.lookup(&self.b, *r, digest).unwrap())
-                    .collect();
-                if lookups.iter().all(|holders| holders == expected) {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "{digest}: {lookups:?}, not {expected:?}"
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-    }
-
-    /// The value of `series` on `node`'s agent, 0 when it has not written it.
-    fn metric(&self, node: &str, series: &str) -> f64 {
-        self.cluster
-            .metrics(node)
-            .unwrap()
-            .get(series)
-            .unwrap_or(0.0)
-    }
-
-    fn gets(&self, image: &Image) -> BTreeMap<Digest, usize> {
-        self.cluster.upstream(Kind::Plain).blob_gets(image).unwrap()
-    }
-
-    /// Removes `image` from each of `nodes`, which may not hold it.
-    fn rmi(&self, nodes: &[&str], image: &Image) {
-        for node in nodes {
-            self.sh(
-                node,
-                &format!("crictl rmi {} >/dev/null 2>&1; true", image.reference),
-            );
-        }
-    }
-}
 
 /// A change to a node's config, put back when this drops; the agent restarts with an empty journal both times, so the
 /// warnings a test causes do not reach `unit.rs`.
@@ -178,7 +72,7 @@ fn an_image_pulled_on_a_comes_to_b_from_a_and_none_of_its_blobs_from_upstream() 
         nodes.cluster.ip_family() == IpFamily::Dual,
         "{a:?}"
     );
-    nodes.wait_holders(&image, &[a]);
+    nodes.wait_holders(&nodes.b, &image, &[a]);
     let gets = nodes.gets(&image);
     let (served, bytes) = (
         nodes.metric(&nodes.a, UPLOADED),
@@ -208,6 +102,7 @@ fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused() {
     let image = nodes.image(1 << 20);
     nodes.pulled(&nodes.a, &image);
     nodes.wait_holders(
+        &nodes.b,
         &image,
         &[Holder {
             node: nodes.a.clone(),
@@ -241,7 +136,7 @@ fn interrupted(nodes: &Nodes, fault: impl FnOnce(&e2e::node::Netem<'_>)) -> Dura
     nodes.pulled(&nodes.c, &image);
     let mut holders = vec![nodes.holder(&nodes.a), nodes.holder(&nodes.c)];
     holders.sort();
-    nodes.wait_holders(&image, &holders);
+    nodes.wait_holders(&nodes.b, &image, &holders);
     let gets = nodes.gets(&image);
     let (sent, from_c) = (
         nodes.metric(&nodes.a, UPLOAD_BYTES),
@@ -297,7 +192,7 @@ fn when_a_stalls_mid_blob_b_completes_from_c_after_the_stall_timeout_and_a_serve
     // A was not denied: it serves the next image B pulls.
     let image = nodes.image(1 << 20);
     nodes.pulled(&nodes.a, &image);
-    nodes.wait_holders(&image, &[nodes.holder(&nodes.a)]);
+    nodes.wait_holders(&nodes.b, &image, &[nodes.holder(&nodes.a)]);
     let (gets, served) = (nodes.gets(&image), nodes.metric(&nodes.a, UPLOADED));
     nodes.pulled(&nodes.b, &image);
     assert_eq!(nodes.gets(&image), gets, "B got a blob from upstream");
@@ -318,7 +213,7 @@ fn a_blob_a_sends_slower_than_containerd_waits_for_a_head_still_comes_to_b_from_
     // 40 MiB at 1 MB/s: about 42 s.
     let image = nodes.image(40 << 20);
     nodes.pulled(&nodes.a, &image);
-    nodes.wait_holders(&image, &[nodes.holder(&nodes.a)]);
+    nodes.wait_holders(&nodes.b, &image, &[nodes.holder(&nodes.a)]);
     let gets = nodes.gets(&image);
     let took = {
         let _slow = nodes.cluster.netem(&nodes.a, "rate 8mbit").unwrap();
@@ -346,7 +241,7 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
         nodes.pulled(&nodes.c, image);
         let mut holders = vec![nodes.holder(&nodes.a), nodes.holder(&nodes.c)];
         holders.sort();
-        nodes.wait_holders(image, &holders);
+        nodes.wait_holders(&nodes.b, image, &holders);
     };
     let image = nodes.image(1 << 20);
     both(&image);
