@@ -13,6 +13,7 @@ Notes with file:line citations into upstream code, taken at the versions below. 
 - [`docs/research/ci-dedens.md`](docs/research/ci-dedens.md): dedens' justfile, workflows, release pipeline, and what to copy or change. **Read before** touching the justfile, `.github/` or packaging.
 - [`docs/research/reflector-transport.md`](docs/research/reflector-transport.md): heap and RSS per agent connection over gRPC, patched h2 and our own framing, at 10,000 agents; what the framing must rebuild. **Read before** changing the reflector's transport or revisiting D2/D13.
 - [`docs/research/reflector-memory.md`](docs/research/reflector-memory.md): the reflector's peak heap by owner at 10,000 agents, and its peak RSS under secure and plain mimalloc, mallocng, and with THP off. **Read before** changing the index, the connection's buffers or the allocator, or revisiting D33/D46.
+- [`docs/research/agent-memory.md`](docs/research/agent-memory.md): the agent's peak `anon` in a peer pull under glibc, plain and secure mimalloc, and what its heap churns. **Read before** revisiting D46 or D114, or changing a blob path's buffers.
 - [`docs/research/checkers.md`](docs/research/checkers.md): verdicts on testing and analysis tools (Awesome-Rust-Checker, dedens) and blessed.rs crates, each adopted now, at a named trigger, or skipped. **Read before** adding a check, a workflow, or a crate.
 
 ## Upstream
