@@ -15,13 +15,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
 use e2e::logs::{Level, tail};
+use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, IpFamily, Output, Runtime};
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
-/// The peer API's port when `peer.address` is `"auto"` (D36).
-const PEER_PORT: u16 = 7481;
 /// `peer.stall_timeout` in the reference config (D73).
 const STALL: Duration = Duration::from_secs(5);
 const UPLOADED: &str = r#"speculaire_peer_uploads_total{result="served"}"#;

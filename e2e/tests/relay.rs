@@ -13,6 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Level, tail};
+use e2e::node::CONFIG;
 use e2e::registry::{
     self, Access, Certificates, LARGE_IMAGE, PASSWORD, Proxy, Registry, TokenServer, USER,
 };
@@ -22,7 +23,6 @@ use e2e::{Cluster, IpFamily, Output, Runtime, TEST_IMAGE};
 /// What a runtime accepts of a manifest.
 const ACCEPT: &str = "-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'";
 const CACHE: &str = "/var/lib/speculaire/blobs";
-const CONFIG: &str = "/etc/speculaire/config.toml";
 const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 const MIRROR: &str = "https://127.0.0.1:7480";
 

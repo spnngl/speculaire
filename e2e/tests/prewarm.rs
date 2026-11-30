@@ -20,7 +20,6 @@ use e2e::prewarm::Prewarm;
 use e2e::upstream::{Digest, Image, Kind, Upstream};
 use e2e::{Cluster, IpFamily, Runtime};
 
-const PEER_PORT: u16 = 7481;
 /// How long after the write every node holds the image, the reflectors polling their config every second (§ M7,
 /// question 9).
 const WITHIN: Duration = Duration::from_secs(30);
@@ -362,10 +361,10 @@ fn a_seed_that_reaches_neither_upstream_nor_peers_holds_its_round_until_seed_tim
         .collect();
     let failed = counter(&cluster, &blocked, FAILED);
     // Streaming to the reflectors still: a seed is picked among the agents streaming (D181).
-    let mut rules = vec![cluster.reject_upstreams(&blocked).unwrap()];
-    for node in &others {
-        rules.push(cluster.reject_port(&blocked, node, PEER_PORT).unwrap());
-    }
+    let rules = [
+        cluster.reject_upstreams(&blocked).unwrap(),
+        cluster.reject_peers(&blocked).unwrap(),
+    ];
 
     let written = prewarm.write(&[reference], 10).unwrap();
     let late = held(&cluster, &[released], reference, written);

@@ -13,9 +13,9 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use e2e::node::CONFIG;
 use e2e::{Cluster, IpFamily, Runtime};
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
 /// containerd's config, to which the suite adds the validator section.
 const CONTAINERD: &str = "/etc/containerd/config.toml";
 /// The CRI-O drop-in that holds the suite's validator section.

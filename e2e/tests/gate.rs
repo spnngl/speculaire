@@ -16,7 +16,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Entry, Level, tail};
-use e2e::node::{DropIn, POLICY, STATE};
+use e2e::node::{CONFIG, DropIn, POLICY, STATE};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
 use e2e::{Cluster, IpFamily, Runtime};
 use speculaire_oci::chain::of_config;
@@ -209,7 +209,6 @@ async fn the_image_store_and_the_chain_ids_match_containerds() {
     keeper.abort();
 }
 
-const CONFIG: &str = "/etc/speculaire/config.toml";
 const NRI_SOCKET: &str = "/var/run/nri/nri.sock";
 const MIRROR: &str = "https://127.0.0.1:7480";
 const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
