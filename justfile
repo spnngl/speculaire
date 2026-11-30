@@ -715,7 +715,7 @@ e2e-test runtime version kubernetes="" *args:
     SPECULAIRE_E2E_CLUSTER="$cluster" SPECULAIRE_E2E_RUNTIME='{{ runtime }}' SPECULAIRE_E2E_RELEASE="$release" \
         SPECULAIRE_E2E_KUBERNETES="$kubernetes" SPECULAIRE_E2E_IP_FAMILY="$family" SPECULAIRE_E2E_SCRAPES="$scrapes" \
         SPECULAIRE_E2E_INSTALL="$install" SPECULAIRE_E2E_CHART="{{ e2e_chart }}" \
-        cargo test -p e2e --locked ${SPECULAIRE_E2E_SUITE:+--test "$SPECULAIRE_E2E_SUITE"} -- --ignored {{ args }}
+        cargo test -p e2e --locked ${SPECULAIRE_E2E_SUITE:+--test "$SPECULAIRE_E2E_SUITE"} -- --ignored --test-threads=1 {{ args }}
     # The suites scrape each agent before they stop it; this scrapes the agents the last suite left running (D182).
     mkdir -p "$scrapes"
     accept='Accept: application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited'

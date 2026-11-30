@@ -8,7 +8,6 @@
 )]
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -108,9 +107,6 @@ fn recorded(artifact: &Artifact) -> Recorded {
     )
 }
 
-/// The tests share the worker and its agent: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
 /// The example policy file, of no fixture's repository.
 const EXAMPLE_POLICY: &str = include_str!("../../packaging/policy.yaml");
 
@@ -119,12 +115,10 @@ const EXAMPLE_POLICY: &str = include_str!("../../packaging/policy.yaml");
 struct Worker {
     cluster: Cluster,
     name: String,
-    _serial: MutexGuard<'static, ()>,
 }
 
 impl Worker {
     fn new() -> Self {
-        let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         let cluster = Cluster::from_env();
         let reflectors = cluster.reflectors();
         let name = cluster
@@ -134,11 +128,7 @@ impl Worker {
             .map(|n| n.name)
             .find(|name| !reflectors.contains(name))
             .expect("a node no reflector runs on");
-        Self {
-            cluster,
-            name,
-            _serial: serial,
-        }
+        Self { cluster, name }
     }
 
     fn sh(&self, script: &str) -> String {

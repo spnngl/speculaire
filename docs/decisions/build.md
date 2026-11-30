@@ -231,7 +231,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** the tool versions live in two files; a hand edit to one of them makes local and CI runs differ until Renovate's next pull request.
 - **Revisit when:** the build image is published to a registry, so CI can pull it instead of building it.
 
-## D59: e2e is a Rust test crate on a kind cluster that `just` recipes manage (amends D27; amended by D63, D208)
+## D59: e2e is a Rust test crate on a kind cluster that `just` recipes manage (amends D27; amended by D63, D208, D214)
 
 - **Decision:**
   - `e2e/` is a workspace crate. Its suites in `e2e/tests/` drive the cluster through `kubectl` and `docker exec`, and every test is `#[ignore]`d: `just check` builds them, and `just e2e-test <minor>` runs them with `--ignored`.
@@ -942,3 +942,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Whoever publishes a chart version picks the image every node runs; the agents' own pods start with no gate on their node (`docs/security.md`).
 - **Measured:** on 2026-11-28, with no Helm registry config and no Docker credentials, Helm 4.3.2 pulled chart 0.3.1: `appVersion` `3e1010cf`, image `ghcr.io/spnngl/images/speculaire:3e1010cf@sha256:f16749f3f1fba446250a319d16d06ec1c51ac4b614cd242a13116b20d5b02199`. `speculaire verify` from that image on that digest, as spnngl/images's `containers/speculaire/verify.sh` runs it, under its `policy.yaml`, printed `allow`: authority `build-apps` (`build-apps.yml@refs/heads/main`), provenance and SBOM (232 packages) passed. Commit `3e1010cf` predates D201, D204 and D212: the chart's CRI-O `configure` init container runs `systemctl`, and its uninstall hook runs `wait-daemonset` and `sleep`, which that image's `--help` does not list, until the image moves to a commit from `3dd98cb3` on.
 - **Revisit when:** speculaire has its first release, or spnngl/charts or spnngl/images stops publishing it.
+
+
+## D214: Each e2e suite runs its tests one at a time (amends D59)
+
+- **Decision:** `just e2e-test` passes `--test-threads=1` to every suite. No suite holds a lock of its own.
+- **Because:**
+  - Most suites change a node, its agent, its runtime or the reflectors, and ten held a `static` lock for it, each with its own copy of the helper. The others only read, and took 4 s or less each in parallel (CI run 46188831160).
+  - A new suite that changes a node cannot forget the lock.
+- **Revisit when:** a suite of tests that only read takes over a minute.

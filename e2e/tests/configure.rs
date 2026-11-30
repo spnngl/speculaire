@@ -7,18 +7,10 @@
     reason = "the helpers of a test fail it by panicking"
 )]
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use e2e::upstream::Kind;
 use e2e::{Cluster, Runtime};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-/// Held by each test: they change the same nodes.
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 const CONTAINERD_SOCKET: &str = "/run/containerd/containerd.sock";
@@ -85,7 +77,6 @@ fn refusals(cluster: &Cluster, node: &str) -> Vec<String> {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn configure_ran_before_the_agent_and_a_second_run_changes_nothing() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     for node in cluster.nodes().unwrap() {
         let node = node.name;
@@ -140,7 +131,6 @@ fn crio_applied_the_new_registry_configuration() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn check_config_passes_and_names_the_file_that_lacks_the_entry() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = workers(&cluster).remove(0);
     let check = || {
@@ -193,7 +183,6 @@ fn check_config_passes_and_names_the_file_that_lacks_the_entry() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn unconfigure_refuses_while_the_plugin_is_required() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = workers(&cluster).remove(1);
     let before = state(&cluster, &node);
@@ -246,7 +235,6 @@ fn unconfigure_refuses_while_the_plugin_is_required() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeout() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     if cluster.runtime() != Runtime::Crio {
         return;
@@ -330,7 +318,6 @@ fn without_path(cluster: &Cluster, node: &str, command: &str) -> e2e::Output {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn crio_watching_registries_conf_d_needs_no_systemctl() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     // The chart's CRI-O nodes watch `registries.conf.d` throughout, which their init containers' `configure` needs
     // (D208).
@@ -425,7 +412,6 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn unconfigure_removes_only_its_own_and_pulls_still_work() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = workers(&cluster).remove(1);
     let before = state(&cluster, &node);
@@ -503,7 +489,6 @@ fn unconfigure_removes_only_its_own_and_pulls_still_work() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn with_neither_runtime_socket_or_both_all_three_commands_refuse_naming_both() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = workers(&cluster).remove(0);
     let (socket, other) = match cluster.runtime() {

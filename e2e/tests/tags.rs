@@ -10,7 +10,6 @@
 )]
 
 use std::net::SocketAddr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::Cluster;
@@ -18,12 +17,6 @@ use e2e::balancer::PORT;
 use e2e::node::addresses;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Kind, SIGNED, Upstream};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const CONFIG: &str = "/etc/speculaire/config.toml";
 /// The peer API's port when `peer.address` is `"auto"` (D36).
@@ -209,7 +202,6 @@ impl Drop for Off<'_> {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let reference = nodes.only_a_holds_signed();
     let (pulls, peer) = (
@@ -243,7 +235,6 @@ fn a_tag_pulled_on_a_resolves_on_b_from_a_while_b_cannot_reach_upstream() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let reference = nodes.only_a_holds_signed();
     let (pulls, peer, miss) = (
@@ -277,7 +268,6 @@ fn with_resolve_tags_off_c_resolves_the_tag_a_holds_upstream() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_tag_no_node_holds_resolves_upstream() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
