@@ -645,21 +645,13 @@ fn judge(verified: SignatureResult, signer: &Signer) -> SignatureResult {
 
 /// `target` as the artifact a bundle names.
 fn artifact(target: &Digest) -> ArtifactDigest {
-    let hex = target.encoded();
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|at| {
-            u8::from_str_radix(&hex[at..at + 2], 16)
-                .expect("a digest is lower-case hex, two digits a byte")
-        })
-        .collect::<Vec<u8>>();
+    let bytes = DigestBytes::from_hex(target.encoded()).expect("a digest is lower-case hex");
     let algorithm = match target.algorithm() {
         "sha256" => HashAlgorithm::Sha2256,
         "sha384" => HashAlgorithm::Sha2384,
         _ => HashAlgorithm::Sha2512,
     };
-    ArtifactDigest::new(algorithm, DigestBytes::new(bytes))
-        .expect("a digest holds a hash of its algorithm's size")
+    ArtifactDigest::new(algorithm, bytes).expect("a digest holds a hash of its algorithm's size")
 }
 
 #[cfg(test)]
