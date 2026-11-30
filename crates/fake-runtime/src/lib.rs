@@ -278,6 +278,8 @@ struct Shared {
     cut: tokio::sync::watch::Sender<u64>,
     /// The snapshots `Stat` calls answered so far.
     stats: AtomicUsize,
+    /// The images `List` calls answered so far.
+    listings: AtomicUsize,
     /// The image of each `PullImage` so far, failed or not.
     pulls: Mutex<Vec<String>>,
     /// The digest and bytes of each content `Write` committed so far.
@@ -321,6 +323,7 @@ impl Fake {
             events: tokio::sync::broadcast::channel(64).0,
             cut: tokio::sync::watch::channel(0).0,
             stats: AtomicUsize::new(0),
+            listings: AtomicUsize::new(0),
             pulls: Mutex::new(Vec::new()),
             written: Mutex::new(Vec::new()),
         });
@@ -419,6 +422,12 @@ impl Fake {
     #[must_use]
     pub fn stats(&self) -> usize {
         self.shared.stats.load(Ordering::Relaxed)
+    }
+
+    /// The images `List` calls answered so far.
+    #[must_use]
+    pub fn listings(&self) -> usize {
+        self.shared.listings.load(Ordering::Relaxed)
     }
 
     /// The image of each `PullImage` so far, in order, failed or not.
@@ -583,7 +592,10 @@ async fn route(
             Status::not_found("the fake runtime holds no bytes").into_http()
         }
         "/containerd.services.content.v1.Content/Write" => write(shared, request).await,
-        "/containerd.services.images.v1.Images/List" => stored_images(answers, request).await,
+        "/containerd.services.images.v1.Images/List" => {
+            shared.listings.fetch_add(1, Ordering::Relaxed);
+            stored_images(answers, request).await
+        }
         "/containerd.services.images.v1.Images/Get" => stored_image(answers, request).await,
         "/containerd.services.images.v1.Images/Update" => update_image(shared, request).await,
         "/containerd.services.snapshots.v1.Snapshots/Stat" => {

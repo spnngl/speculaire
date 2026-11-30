@@ -324,12 +324,21 @@ impl Wire {
         while wire.create() != Answer::Allow {
             std::thread::sleep(Duration::from_millis(5));
         }
-        // And on `annotation`, the snapshot's prepare event read, which spares the `Stat`: the gate follows the events
-        // once it is connected, so the event goes again until a request asks no `Stat`.
+        // On containerd, what the gate reads from it in the background is read before the first sample, or a loaded
+        // machine puts it in one: both event subscriptions open, the images listed again `SETTLE` after
+        // (`crates/runtime/src/containerd/store.rs`), and on `annotation` the snapshot's prepare event, sent once,
+        // which spares the `Stat`.
         let fake = wire.fake.take();
         if let Some(fake) = &fake {
+            wire.runtime.block_on(async {
+                while fake.subscribers() < 2 || fake.listings() < 2 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+        }
+        if let (Path::Annotation, Some(fake)) = (path, &fake) {
+            fake.prepared(&snapshot(&pulled));
             loop {
-                fake.prepared(&snapshot(&pulled));
                 let asked = fake.stats();
                 assert_eq!(wire.create(), Answer::Allow);
                 if fake.stats() == asked {
