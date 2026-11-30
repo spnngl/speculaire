@@ -32,13 +32,7 @@ struct Agent {
 impl Agent {
     fn new() -> Self {
         let cluster = Cluster::from_env();
-        let name = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| name.ends_with("-worker2"))
-            .expect("a second worker");
+        let name = cluster.second_worker();
         let reflectors = cluster
             .reflectors()
             .iter()

@@ -38,13 +38,7 @@ fn a_rebooted_node_runs_the_agent_pod_first_then_the_others() {
     if cluster.has_unit() {
         return;
     }
-    let node = cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| name.ends_with("-worker2"))
-        .expect("a second worker");
+    let node = cluster.second_worker();
     let config = runtime_config(&cluster, &node);
     let required = Required::set(&cluster, &node);
     // Every container that runs on the node must run again, after the start it had. `startedAt` is to the second: a

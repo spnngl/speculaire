@@ -16,17 +16,6 @@ use e2e::reflector::KUBELET;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, Output};
 
-/// The node `suffix` names: `-worker` or `-worker2`.
-fn node(cluster: &Cluster, suffix: &str) -> String {
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| name.ends_with(suffix))
-        .expect("a node of each name")
-}
-
 /// A new image of the upstream with a layer of 1 MiB, pulled on `holder`.
 fn pulled(cluster: &Cluster, holder: &str) -> Image {
     let nanos = SystemTime::now()
@@ -65,7 +54,7 @@ echo "$code $(wc -c < "$body" | tr -d ' ') $(sha256sum < "$body" | cut -d' ' -f1
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn another_node_reads_a_blob_with_its_kubelet_certificate_and_a_client_without_one_is_refused() {
     let cluster = Cluster::from_env();
-    let (holder, reader) = (node(&cluster, "-worker2"), node(&cluster, "-worker"));
+    let (holder, reader) = (cluster.second_worker(), cluster.first_worker());
     let image = pulled(&cluster, &holder);
     let address = SocketAddr::new(cluster.family_address(&holder).unwrap(), PEER_PORT);
     let layer = &image.blobs[1];

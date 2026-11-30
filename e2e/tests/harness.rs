@@ -19,18 +19,6 @@ fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
 }
 
-/// The node no reflector runs on.
-fn client(cluster: &Cluster) -> String {
-    let reflectors = cluster.reflectors();
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .find(|name| !reflectors.contains(name))
-        .expect("a node with no reflector")
-}
-
 /// The reflectors that answered 6 `Members` calls from `client` through the balancer.
 fn answers(cluster: &Cluster, client: &str) -> BTreeSet<String> {
     let balancer = SocketAddr::new(cluster.balancer().address().unwrap(), PORT);
@@ -89,7 +77,7 @@ fn diagnostics(cluster: &Cluster, client: &str) -> String {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_balancer_reaches_each_reflector_and_skips_a_stopped_one() {
     let cluster = Cluster::from_env();
-    let client = client(&cluster);
+    let client = cluster.second_worker();
     let [first, second] = cluster.reflectors();
     wait_answers(&cluster, &client, &[&first, &second]);
     let balancer = cluster.balancer();
@@ -158,7 +146,7 @@ fn blob_requests(metrics: &Metrics) -> f64 {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
     let cluster = Cluster::from_env();
-    let client = client(&cluster);
+    let client = cluster.second_worker();
     let upstream = cluster.upstream(Kind::Plain);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -192,7 +180,7 @@ fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn netem_delays_what_leaves_a_node() {
     let cluster = Cluster::from_env();
-    let client = client(&cluster);
+    let client = cluster.second_worker();
     let [reflector, _] = cluster.reflectors();
     let target = cluster
         .nodes()
@@ -225,7 +213,7 @@ fn netem_delays_what_leaves_a_node() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_agent_stops_starts_and_comes_back_after_a_kill() {
     let cluster = Cluster::from_env();
-    let client = client(&cluster);
+    let client = cluster.second_worker();
     let ready = || {
         cluster
             .exec_output(

@@ -117,14 +117,7 @@ struct Worker {
 impl Worker {
     fn new() -> Self {
         let cluster = Cluster::from_env();
-        let reflectors = cluster.reflectors();
-        let name = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| !reflectors.contains(name))
-            .expect("a node no reflector runs on");
+        let name = cluster.second_worker();
         Self { cluster, name }
     }
 
@@ -379,13 +372,7 @@ impl<'a> Holder<'a> {
     /// On CRI-O, a node serves only the manifests its relay served (D66), so the pull goes through the mirror.
     fn pull(worker: &'a Worker, case: &Case, reference: &str) -> Self {
         let cluster = &worker.cluster;
-        let name = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| *name != worker.name)
-            .expect("a second node");
+        let name = cluster.control_plane();
         let record = format!("{STORE}/roots/sha256/{}.json", hex(case.layout.root()));
         let script = format!("{}; crictl pull {reference} >/dev/null", rmi(cluster));
         let output = cluster.exec_output(&name, &["sh", "-c", &script]).unwrap();

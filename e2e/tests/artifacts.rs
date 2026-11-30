@@ -116,14 +116,7 @@ struct Worker {
 impl Worker {
     fn new() -> Self {
         let cluster = Cluster::from_env();
-        let reflectors = cluster.reflectors();
-        let name = cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| !reflectors.contains(name))
-            .expect("a node no reflector runs on");
+        let name = cluster.second_worker();
         Self {
             cluster,
             name,
@@ -133,13 +126,7 @@ impl Worker {
 
     /// A node other than the worker: a reflector names no node to itself.
     fn other(&self) -> String {
-        self.cluster
-            .nodes()
-            .unwrap()
-            .into_iter()
-            .map(|n| n.name)
-            .find(|name| *name != self.name)
-            .expect("a second node")
+        self.cluster.control_plane()
     }
 
     fn sh(&self, script: &str) -> String {

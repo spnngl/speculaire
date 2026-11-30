@@ -65,18 +65,6 @@ fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
 }
 
-/// A node whose agent is no reflector: the tests that stop or break an agent leave the peer harness alone.
-fn agent_node(cluster: &Cluster) -> String {
-    let reflectors = cluster.reflectors();
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|node| node.name)
-        .find(|name| !reflectors.contains(name))
-        .expect("a node with an agent")
-}
-
 fn pid(cluster: &Cluster, node: &str) -> u32 {
     cluster
         .agent_pid(node)
@@ -350,7 +338,7 @@ fn a_hung_agent_is_restarted_within_40_s() {
     let Some(cluster) = chart() else {
         return;
     };
-    let node = agent_node(&cluster);
+    let node = cluster.second_worker();
     // A new pod: the kubelet backs off the restarts of a container that ended before. Ready, its startup probe has
     // passed, and the liveness probe runs.
     cluster.reset_agent(&node).unwrap();
@@ -404,7 +392,7 @@ fn a_stopped_pod_drains_and_keeps_its_run_directory() {
     let Some(cluster) = chart() else {
         return;
     };
-    let node = agent_node(&cluster);
+    let node = cluster.second_worker();
     let pod = pod(&cluster, &node);
     assert_eq!(pod["spec"]["terminationGracePeriodSeconds"], 20);
     let mode = || {
@@ -538,7 +526,7 @@ fn a_hangup_reloads_the_agent_in_place_and_a_changed_config_by_poll() {
     }
 
     // A config the agent refuses: it keeps the one it has, and counts the refusal.
-    let node = agent_node(&cluster);
+    let node = cluster.second_worker();
     let failures = || {
         cluster
             .metrics(&node)
@@ -573,7 +561,7 @@ fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
     let Some(cluster) = chart() else {
         return;
     };
-    let node = agent_node(&cluster);
+    let node = cluster.second_worker();
     cluster.stop_agent(&node).unwrap();
     // Sockets that nothing listens on stand for the runtime: detection names both.
     sh(
