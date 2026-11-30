@@ -2,7 +2,7 @@
 //! manifest fetched through the mirror before it is listed (D152). The store keeps only what the roots listed name,
 //! and a root fetched for a grace (D131, D153).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -450,11 +450,14 @@ fn enqueue(
             );
         }
         Update::Listing(images) => {
-            for repo_digest in images.iter().flat_map(|image| &image.repo_digests) {
-                if !backlog.contains(&repo_digest.digest) {
-                    backlog.push_back(repo_digest.digest.clone());
-                }
-            }
+            let mut queued: HashSet<&Digest> = backlog.iter().collect();
+            let roots: Vec<Digest> = images
+                .iter()
+                .flat_map(|image| &image.repo_digests)
+                .filter(|repo_digest| queued.insert(&repo_digest.digest))
+                .map(|repo_digest| repo_digest.digest.clone())
+                .collect();
+            backlog.extend(roots);
         }
         Update::Removed(_) => {}
     }
