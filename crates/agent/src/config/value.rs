@@ -1,4 +1,4 @@
-//! The value types of the config: each parses its TOML string once and prints it back unchanged.
+//! The value types of the config: each parses its TOML value once and prints its canonical spelling (D60).
 
 use std::fmt;
 use std::net::SocketAddr;
