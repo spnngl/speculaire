@@ -132,16 +132,22 @@ pub(crate) fn fold_value_fields(table: &mut Table, fields: &[&'static str]) {
 fn merge_value(earlier: Value, later: Value) -> Value {
     match (earlier, later) {
         (Value::Table(mut into), Value::Table(from)) => {
-            for (key, value) in from {
-                let value = match into.remove(&key) {
-                    Some(existing) => merge_value(existing, value),
-                    None => value,
-                };
-                into.insert(key, value);
-            }
+            merge_table(&mut into, from);
             Value::Table(into)
         }
         (_, later) => later,
+    }
+}
+
+/// Merges `from` into `into`, deeply: a table merges into a table, and any other value replaces.
+pub(crate) fn merge_table(into: &mut Table, from: Table) {
+    for (key, value) in from {
+        match (into.get_mut(&key), value) {
+            (Some(Value::Table(into)), Value::Table(from)) => merge_table(into, from),
+            (_, value) => {
+                into.insert(key, value);
+            }
+        }
     }
 }
 

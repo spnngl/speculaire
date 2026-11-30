@@ -20,7 +20,9 @@ use toml::{Table, Value};
 
 use crate::ParseError;
 use crate::error::{from_toml, from_value};
-use crate::fold::{fold_fields, fold_value_fields, go_toml, value_table_at, value_tables_in};
+use crate::fold::{
+    fold_fields, fold_value_fields, go_toml, merge_table, value_table_at, value_tables_in,
+};
 use crate::go::{clean_path, glob, parse_url};
 use crate::header::Headers;
 use crate::nri::RequestTimeout;
@@ -531,15 +533,10 @@ struct Merged {
 
 /// The image service's section of the merged config, decoded as the daemon does.
 fn images_section(merged: &mut Merged) -> Result<Images, LoadError> {
-    let mut images = match merged.plugins.remove(IMAGES_PLUGIN) {
-        None => return Ok(Images::default()),
-        Some(Value::Table(images)) => images,
-        Some(_) => {
-            return Err(LoadError::Registry(ParseError::new(
-                format!("plugins.{IMAGES_PLUGIN:?}"),
-                "is not a table",
-            )));
-        }
+    let Some(mut images) =
+        take_plugin(&mut merged.plugins, IMAGES_PLUGIN).map_err(LoadError::Registry)?
+    else {
+        return Ok(Images::default());
     };
     fold_images(&mut images);
     from_value::<Images>(Value::Table(images)).map_err(LoadError::Registry)
@@ -563,16 +560,9 @@ pub fn load_raw(path: &Path) -> Result<RawRegistry, LoadError> {
 pub fn load_plugins(path: &Path) -> Result<Plugins, LoadError> {
     let mut merged = load_merged(path)?;
     let images = images_section(&mut merged)?;
-    let mut nri = match merged.plugins.remove(NRI_PLUGIN) {
-        None => Table::new(),
-        Some(Value::Table(nri)) => nri,
-        Some(_) => {
-            return Err(LoadError::Nri(ParseError::new(
-                format!("plugins.{NRI_PLUGIN:?}"),
-                "is not a table",
-            )));
-        }
-    };
+    let mut nri = take_plugin(&mut merged.plugins, NRI_PLUGIN)
+        .map_err(LoadError::Nri)?
+        .unwrap_or_default();
     fold_value_fields(
         &mut nri,
         &[
@@ -600,15 +590,10 @@ pub fn load_plugins(path: &Path) -> Result<Plugins, LoadError> {
 
 /// The CRI runtime service's section of the merged config, decoded as the daemon does.
 fn runtime_section(merged: &mut Merged) -> Result<RawRuntime, LoadError> {
-    let mut runtime = match merged.plugins.remove(RUNTIME_PLUGIN) {
-        None => return Ok(RawRuntime::default()),
-        Some(Value::Table(runtime)) => runtime,
-        Some(_) => {
-            return Err(LoadError::Runtime(ParseError::new(
-                format!("plugins.{RUNTIME_PLUGIN:?}"),
-                "is not a table",
-            )));
-        }
+    let Some(mut runtime) =
+        take_plugin(&mut merged.plugins, RUNTIME_PLUGIN).map_err(LoadError::Runtime)?
+    else {
+        return Ok(RawRuntime::default());
     };
     fold_value_fields(&mut runtime, &["containerd"]);
     if let Some(containerd) = value_table_at(&mut runtime, "containerd") {
@@ -769,16 +754,7 @@ fn migrate(file: &mut File) -> Result<(), ParseError> {
         Some(Value::Table(containerd)) => Some(containerd.clone()),
         _ => None,
     };
-    let mut images = match file.plugins.remove(IMAGES_PLUGIN) {
-        None => Table::new(),
-        Some(Value::Table(table)) => table,
-        Some(_) => {
-            return Err(ParseError::new(
-                format!("plugins.{IMAGES_PLUGIN:?}"),
-                "is not a table",
-            ));
-        }
-    };
+    let mut images = take_plugin(&mut file.plugins, IMAGES_PLUGIN)?.unwrap_or_default();
     // `migrateConfig` type-asserts these two sections of the image service, and the daemon crashes on others.
     for key in ["pinned_images", "runtime_platform"] {
         if images.get(key).is_some_and(|v| !v.is_table())
@@ -954,14 +930,15 @@ fn merge(into: &mut Merged, file: File) {
     }
 }
 
-fn merge_table(into: &mut Table, from: Table) {
-    for (key, value) in from {
-        match (into.get_mut(&key), value) {
-            (Some(Value::Table(into)), Value::Table(from)) => merge_table(into, from),
-            (_, value) => {
-                into.insert(key, value);
-            }
-        }
+/// Takes the section of plugin `name` out of `plugins`, refusing one that is not a table.
+fn take_plugin(plugins: &mut Table, name: &str) -> Result<Option<Table>, ParseError> {
+    match plugins.remove(name) {
+        None => Ok(None),
+        Some(Value::Table(section)) => Ok(Some(section)),
+        Some(_) => Err(ParseError::new(
+            format!("plugins.{name:?}"),
+            "is not a table",
+        )),
     }
 }
 
