@@ -64,7 +64,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - Pull secrets travel with each CRI request (`image_pull.go:105-114`) and never reach a file the agent could read.
 - **Revisit when:** users need pull-secret-only images verified. Then add kubelet credential-provider support.
 
-## D78: One `registry-config` crate holds both runtimes' parsers, and reads what containerd reads (amends D17; amended by D115, D119, D158)
+## D78: One `registry-config` crate holds both runtimes' parsers, and reads what containerd reads (amends D17; amended by D115, D119, D158, D216)
 
 - **Decision:**
   - The *registry config* parsers are one crate, `crates/registry-config` (`speculaire-registry-config`), a module per runtime: `containerd::config` for `config.toml`, `containerd::hosts` for `hosts.toml` and the host directories, and `crio` for CRI-O's files (D80).
@@ -486,3 +486,9 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `e2e/tests/fetch.rs`, B pulling a 40 MiB blob only A holds, A throttled to 8 Mbit/s, containerd 2.4: before D205, containerd gave up on the head after 30.4 s and B got the blob from upstream (CI, arm64); with D205 the pull takes 43.6 s, all from A (kind, arm64, Docker). The bound moved from 30 s to fetch and check a blob, about 28 MiB at that rate, to 5 min without progress.
   - `just profile peer`, 30 pulls of 64 MiB through a peer on loopback (arm64, Docker), p50 before → after: first byte 90-96 ms → 1.0 ms, the head now leading the body; last byte 173-192 ms → 69-71 ms.
 - **Revisit when:** containerd checks a blob's digest before it keeps any byte of a failed body; then stream unchecked bytes as on CRI-O.
+
+## D216: `hosts::Tree` is the only reader of the host directories; containerd's per-pull read is not ported (amends D78)
+
+- **Decision:** `containerd::hosts` reads the host directories into `Tree` (D91) and resolves a host there, as containerd's `ConfigureHosts` does on disk at each pull (v2.4.2 `core/remotes/docker/config/hosts.go:78`). The disk path, `resolve` and `host_dir`, is gone. `load_host_dir` refuses a `hosts.toml` that does not parse, as the tree does, where containerd logs it and reads the certificate files (`loadHostDir`, `hosts.go:315`). The differential test compares `parse_hosts_file`, `load_host_dir` where containerd decodes the file, and `Tree::resolve` where the tree loads, with containerd.
+- **Because:** the request path never reads the host directories from disk (D91), so the disk path ran only in tests, as a second copy that the tree was checked against. The oracle is containerd itself.
+- **Revisit when:** the agent must resolve a host from disk outside the snapshot.
