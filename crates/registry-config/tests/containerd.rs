@@ -322,7 +322,9 @@ fn a_hosts_toml_without_server_ends_with_the_defaults_of_the_registry() {
         "[host.\"https://m.io\"]\n  capabilities = [\"pull\"]\n",
     );
     let roots = [dir.path().to_path_buf()];
-    let docker = hosts::resolve(&roots, "docker.io", None).expect("hosts");
+    let docker = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("docker.io", None);
     let names: Vec<&str> = docker.iter().map(|h| h.host.as_str()).collect();
     assert_eq!(names, ["m.io", "registry-1.docker.io"]);
     assert!(docker[0].is_proxy("docker.io"));
@@ -333,7 +335,9 @@ fn a_hosts_toml_without_server_ends_with_the_defaults_of_the_registry() {
 fn registries_without_a_directory_get_the_defaults() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let roots = [dir.path().to_path_buf()];
-    let plain = hosts::resolve(&roots, "ghcr.io", None).expect("hosts");
+    let plain = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("ghcr.io", None);
     assert_eq!(plain.len(), 1);
     assert_eq!(
         (
@@ -344,16 +348,22 @@ fn registries_without_a_directory_get_the_defaults() {
         ("https", "ghcr.io", "/v2")
     );
     assert_eq!(plain[0].capabilities, Capabilities::ALL);
-    let local = hosts::resolve(&roots, "localhost:5000", None).expect("hosts");
+    let local = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("localhost:5000", None);
     // HTTP with TLS settings is tried as HTTPS first, then as HTTP.
     assert_eq!(
         (local[0].scheme.as_str(), local[0].http_fallback),
         ("https", true)
     );
     assert_eq!(local[0].tls.skip_verify, Some(true));
-    let local_tls = hosts::resolve(&roots, "localhost", None).expect("hosts");
+    let local_tls = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("localhost", None);
     assert_eq!(local_tls[0].scheme, "https");
-    let forced = hosts::resolve(&roots, "ghcr.io", Some("http")).expect("hosts");
+    let forced = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("ghcr.io", Some("http"));
     assert_eq!(forced[0].scheme, "http");
 }
 
@@ -371,25 +381,14 @@ fn a_port_names_its_directory_with_underscores_and_default_is_the_last_resort() 
         "server = \"https://fallback.example\"\n",
     );
     let roots = [dir.path().to_path_buf()];
-    let ported = hosts::resolve(&roots, "reg.io:5000", None).expect("hosts");
+    let ported = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("reg.io:5000", None);
     assert_eq!(ported[0].host, "ported.example");
-    let other = hosts::resolve(&roots, "other.io", None).expect("hosts");
+    let other = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("other.io", None);
     assert_eq!(other[0].host, "fallback.example");
-}
-
-#[test]
-fn the_first_root_with_a_directory_wins() {
-    let first = tempfile::tempdir().expect("a temporary directory");
-    let second = tempfile::tempdir().expect("a temporary directory");
-    write(
-        second.path(),
-        "reg.io/hosts.toml",
-        "server = \"https://second.example\"\n",
-    );
-    let roots = [first.path().to_path_buf(), second.path().to_path_buf()];
-    let found = hosts::host_dir(&roots, "reg.io").expect("a lookup");
-    assert_eq!(found, Some(second.path().join("reg.io")));
-    assert_eq!(hosts::host_dir(&roots, "none.io").expect("a lookup"), None);
 }
 
 #[test]
@@ -409,15 +408,6 @@ fn a_directory_without_hosts_toml_is_read_as_certificate_files() {
         loaded[0].client()[0].key,
         Some(dir.path().join("reg.io/client.key"))
     );
-}
-
-#[test]
-fn an_unreadable_hosts_toml_falls_back_to_the_certificate_files() {
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    write(dir.path(), "reg.io/hosts.toml", "server = [\n");
-    write(dir.path(), "reg.io/ca.crt", "ca");
-    let loaded = hosts::load_host_dir(&dir.path().join("reg.io")).expect("hosts");
-    assert_eq!(loaded[0].ca(), [dir.path().join("reg.io/ca.crt")]);
 }
 
 #[test]
@@ -441,7 +431,9 @@ fn http_with_tls_settings_is_https_with_a_plain_http_fallback() {
         "[host.\"http://m.io:5000\"]\n  skip_verify = true\n[host.\"http://p.io:80\"]\n  skip_verify = true\n",
     );
     let roots = [dir.path().to_path_buf()];
-    let found = hosts::resolve(&roots, "reg.io", None).expect("hosts");
+    let found = hosts::Tree::load(&roots)
+        .expect("a tree")
+        .resolve("reg.io", None);
     assert_eq!(
         (found[0].scheme.as_str(), found[0].http_fallback),
         ("https", true)

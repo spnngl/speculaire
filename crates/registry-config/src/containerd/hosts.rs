@@ -6,7 +6,7 @@
 //!
 //! A file holds a default `server`, hosts that are tried first, and the keys they share: `capabilities`, `ca`,
 //! `client`, `skip_verify`, `header`, `override_path` and `dial_timeout`. [`parse_hosts_file`] turns the text into
-//! [`HostConfig`]s in containerd's order; [`resolve`] adds what a registry host defaults to.
+//! [`HostConfig`]s in containerd's order; [`Tree::resolve`] adds what a registry host defaults to.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -23,11 +23,8 @@ use crate::fold::{fold_fields, go_toml, table_at, tables_in};
 use crate::go::{clean_path, is_localhost, parse_duration, parse_url, split_host_port};
 use crate::header::{HeaderValue, Headers};
 
-/// The query argument that names the registry a mirror stands in for (`resolver.go:645`): `?ns=docker.io`.
-pub const NAMESPACE_QUERY_ARG: &str = "ns";
-
-/// What a host may do (`registry.go:36`): the capabilities of `hosts.toml`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a host may do (`registry.go:36`): the capabilities of `hosts.toml`. The default is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities(u8);
 
 impl Capabilities {
@@ -103,7 +100,7 @@ pub enum DialTimeout {
     Expired,
 }
 
-/// One endpoint of a registry as `hosts.toml` configures it, before the defaults of [`resolve`].
+/// One endpoint of a registry as `hosts.toml` configures it, before the defaults of [`Tree::resolve`].
 #[derive(Clone, Debug, Default)]
 pub struct HostConfig {
     /// `http` or `https`, from the server URL; empty for the root of a file without `server`.
@@ -122,12 +119,6 @@ pub struct HostConfig {
     pub dial_timeout: Option<DialTimeout>,
     /// Headers added to every request to the host.
     pub header: Headers,
-}
-
-impl Default for Capabilities {
-    fn default() -> Self {
-        Self::NONE
-    }
 }
 
 impl HostConfig {
@@ -472,21 +463,17 @@ pub fn read_hosts_toml(dir: &Path) -> Result<Option<Vec<HostConfig>>, HostsError
         .map_err(|source| HostsError::Parse { path, source })
 }
 
-/// The hosts of a host directory (`loadHostDir`, `hosts.go:315`): its `hosts.toml`, or, when it has none or containerd
-/// cannot decode it (it logs the failure and goes on), the certificate files of Docker's layout.
+/// The hosts of a host directory (`loadHostDir`, `hosts.go:315`): its `hosts.toml`, or, when it has none, the
+/// certificate files of Docker's layout. Where containerd logs a `hosts.toml` it cannot decode and reads the
+/// certificate files, this refuses it (D216).
 ///
 /// # Errors
 ///
-/// When a file or the directory cannot be read.
+/// When a file or the directory cannot be read, or [`parse_hosts_file`] refuses the `hosts.toml`.
 pub fn load_host_dir(dir: &Path) -> Result<Vec<HostConfig>, HostsError> {
-    match read_hosts_toml(dir) {
-        Ok(Some(hosts)) => Ok(hosts),
-        Ok(None) => load_cert_files(dir),
-        Err(HostsError::Parse { path, source }) => {
-            tracing::error!(path = %path.display(), error = %source, "failed to decode hosts.toml");
-            load_cert_files(dir)
-        }
-        Err(e) => Err(e),
+    match read_hosts_toml(dir)? {
+        Some(hosts) => Ok(hosts),
+        None => load_cert_files(dir),
     }
 }
 
@@ -533,19 +520,11 @@ fn load_cert_files(dir: &Path) -> Result<Vec<HostConfig>, HostsError> {
             });
         }
     }
-    host.capabilities = Capabilities::NONE;
     Ok(vec![host])
 }
 
-/// `hostPaths` (`config_unix.go`): where `root` keeps the config of `host`. A port is written `_port_` in the first.
-fn host_paths(root: &Path, host: &str) -> Vec<PathBuf> {
-    let root = root.to_string_lossy();
-    host_dir_names(host)
-        .map(|name| join_clean(&root, &name).into())
-        .collect()
-}
-
-/// The names of the directories of `host` in a root, in the order they are looked for.
+/// The names of the directories of `host` in a root, in the order they are looked for (`hostPaths`,
+/// `config_unix.go`): a port is written `_port_` in the first, `_default` is the last.
 fn host_dir_names(host: &str) -> impl Iterator<Item = Cow<'_, str>> {
     let ported = host
         .rfind(':')
@@ -554,25 +533,6 @@ fn host_dir_names(host: &str) -> impl Iterator<Item = Cow<'_, str>> {
     ported
         .into_iter()
         .chain([Cow::Borrowed(host), Cow::Borrowed("_default")])
-}
-
-/// The directory of `host` in the first of `roots` that has one (`HostDirFromRoot`, `hostDirFromRoots`): `root/host`
-/// with a port as `_port_`, else `root/_default`.
-///
-/// # Errors
-///
-/// When looking for a directory fails other than by its absence.
-pub fn host_dir(roots: &[PathBuf], host: &str) -> Result<Option<PathBuf>, HostsError> {
-    for root in roots {
-        for path in host_paths(root, host) {
-            match std::fs::metadata(&path) {
-                Ok(_) => return Ok(Some(path)),
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(source) => return Err(HostsError::Read { path, source }),
-            }
-        }
-    }
-    Ok(None)
 }
 
 /// An endpoint a runtime tries for a registry host, with everything containerd's `ConfigureHosts` settles.
@@ -609,50 +569,15 @@ pub struct Tls {
 
 impl RegistryHost {
     /// Whether the host stands in for `ref_host`, the registry of the image (`isProxy`, `registry.go`): a mirror. A
-    /// request to it carries `?ns=<ref_host>` ([`NAMESPACE_QUERY_ARG`]).
+    /// request to it carries `?ns=<ref_host>` (`resolver.go:645`).
     #[must_use]
     pub fn is_proxy(&self, ref_host: &str) -> bool {
         self.host != ref_host && !(ref_host == "docker.io" && self.host == "registry-1.docker.io")
     }
 }
 
-/// The endpoints of `host`, as `ConfigureHosts` (`hosts.go:78`) lists them for a runtime whose `config_path` is
-/// `roots`: those of its host directory in order, the default `server` last, with the defaults of a registry that
-/// names none: `docker.io` is `registry-1.docker.io`, a local registry is tried on HTTPS then HTTP, any other is
-/// HTTPS. `default_scheme` replaces the scheme of those defaults.
-///
-/// # Errors
-///
-/// When the host directory or its files cannot be read.
-pub fn resolve(
-    roots: &[PathBuf],
-    host: &str,
-    default_scheme: Option<&str>,
-) -> Result<Vec<RegistryHost>, HostsError> {
-    let configs = host_dir(roots, host)?
-        .map(|dir| load_host_dir(&dir))
-        .transpose()?;
-    Ok(finish(configs, host, default_scheme))
-}
-
-/// The defaults of `host` applied to what its directory holds, if it has one.
-fn finish(
-    configs: Option<Vec<HostConfig>>,
-    host: &str,
-    default_scheme: Option<&str>,
-) -> Vec<RegistryHost> {
-    let mut hosts = configs.unwrap_or_else(|| vec![HostConfig::default()]);
-    if let Some(last) = hosts.last_mut().filter(|last| last.host.is_empty()) {
-        apply_defaults(last, host, default_scheme);
-    }
-    hosts.into_iter().map(registry_host).collect()
-}
-
-/// Every host directory below some roots, read once: what [`resolve`] reads from disk at each call, so that a reader
-/// can hold the tree as it was when it was valid (D91).
-///
-/// Unlike [`resolve`], loading refuses a `hosts.toml` that does not parse, where containerd logs it and reads the
-/// certificate files instead: the point of holding the tree is to keep the last one that was right.
+/// Every host directory below some roots, read once: what containerd's `ConfigureHosts` (`hosts.go:78`) reads from
+/// disk at each pull, so that a reader can hold the tree as it was when it was valid (D91, D216).
 #[derive(Clone, Debug, Default)]
 pub struct Tree {
     /// For each root that exists, in order, by the name of the directory.
@@ -693,10 +618,7 @@ impl Tree {
                     Err(e) if e.kind() == ErrorKind::NotFound => continue,
                     Err(source) => return Err(HostsError::Read { path, source }),
                 }
-                let configs = match read_hosts_toml(&path)? {
-                    Some(configs) => configs,
-                    None => load_cert_files(&path)?,
-                };
+                let configs = load_host_dir(&path)?;
                 dirs.insert(entry.file_name().to_string_lossy().into_owned(), configs);
             }
             tree.push(dirs);
@@ -709,14 +631,21 @@ impl Tree {
         self.dirs.iter().flat_map(|dirs| dirs.values().flatten())
     }
 
-    /// [`resolve`] over the tree: the endpoints of `host`, with no disk to read.
+    /// The endpoints of `host`, as `ConfigureHosts` lists them: those of its host directory in order, the default
+    /// `server` last, with the defaults of a registry that names none: `docker.io` is `registry-1.docker.io`, a local
+    /// registry is tried on HTTPS then HTTP, any other is HTTPS. `default_scheme` replaces the scheme of those
+    /// defaults.
     #[must_use]
     pub fn resolve(&self, host: &str, default_scheme: Option<&str>) -> Vec<RegistryHost> {
-        let found = self
+        let mut hosts = self
             .dirs
             .iter()
-            .find_map(|dirs| host_dir_names(host).find_map(|name| dirs.get(name.as_ref())));
-        finish(found.cloned(), host, default_scheme)
+            .find_map(|dirs| host_dir_names(host).find_map(|name| dirs.get(name.as_ref())))
+            .map_or_else(|| vec![HostConfig::default()], Clone::clone);
+        if let Some(last) = hosts.last_mut().filter(|last| last.host.is_empty()) {
+            apply_defaults(last, host, default_scheme);
+        }
+        hosts.into_iter().map(registry_host).collect()
     }
 
     /// Whether `host` has a directory of its own in any root, `_default` aside.
@@ -869,19 +798,9 @@ mod tests {
 
     #[test]
     fn a_port_is_a_directory_name_of_its_own_unless_the_host_starts_with_it() {
-        let paths = |host: &str| host_paths(Path::new("/r"), host);
-        assert_eq!(
-            paths("a.io:5000"),
-            [
-                PathBuf::from("/r/a.io_5000_"),
-                PathBuf::from("/r/a.io:5000"),
-                PathBuf::from("/r/_default")
-            ]
-        );
-        assert_eq!(
-            paths(":5000"),
-            [PathBuf::from("/r/:5000"), PathBuf::from("/r/_default")]
-        );
+        let names = |host| host_dir_names(host).collect::<Vec<_>>();
+        assert_eq!(names("a.io:5000"), ["a.io_5000_", "a.io:5000", "_default"]);
+        assert_eq!(names(":5000"), [":5000", "_default"]);
     }
 
     #[test]
@@ -902,10 +821,6 @@ mod tests {
         std::fs::write(&file, "").expect("a file");
         assert!(matches!(
             load_cert_files(&file),
-            Err(HostsError::Read { .. })
-        ));
-        assert!(matches!(
-            host_dir(std::slice::from_ref(&file), "a.io"),
             Err(HostsError::Read { .. })
         ));
         // A key that is a link to itself: looking it up fails, and not because it is missing.
@@ -938,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_resolves_every_host_as_the_disk_does() {
+    fn a_tree_resolves_each_host_from_its_directory() {
         let (_dir, roots) = tree_of(&[
             (
                 "docker.io/hosts.toml",
@@ -952,12 +867,30 @@ mod tests {
             ("a-file", "not a directory"),
         ]);
         let tree = Tree::load(&roots).expect("a valid tree");
-        for host in ["docker.io", "reg.test:5000", "other.test", "localhost:5000"] {
-            assert_eq!(
-                summary(&tree.resolve(host, None)),
-                summary(&resolve(&roots, host, None).expect("hosts")),
-                "{host}"
-            );
+        let https = |host: &str| ("https".to_owned(), host.to_owned(), "/v2".to_owned());
+        for (host, hosts) in [
+            (
+                "docker.io",
+                vec![https("mirror.test"), https("registry-1.docker.io")],
+            ),
+            (
+                "reg.test:5000",
+                vec![(
+                    "http".to_owned(),
+                    "reg.test:5000".to_owned(),
+                    "/v2".to_owned(),
+                )],
+            ),
+            (
+                "other.test",
+                vec![https("fallback.test"), https("other.test")],
+            ),
+            (
+                "localhost:5000",
+                vec![https("fallback.test"), https("localhost:5000")],
+            ),
+        ] {
+            assert_eq!(summary(&tree.resolve(host, None)), hosts, "{host}");
         }
         assert!(tree.has_own_dir("docker.io"));
         assert!(tree.has_own_dir("reg.test:5000"));
@@ -973,11 +906,6 @@ mod tests {
             ("docker.io", "not a directory"),
             ("_default/hosts.toml", "[host.\"https://fallback.test\"]\n"),
         ]);
-        // containerd stats the file, then fails reading `docker.io/hosts.toml` in it.
-        assert!(matches!(
-            resolve(&roots, "docker.io", None),
-            Err(HostsError::Read { .. })
-        ));
         let tree = Tree::load(&roots).expect("a valid tree");
         assert!(!tree.has_own_dir("docker.io"));
         assert_eq!(tree.resolve("docker.io", None)[0].host, "fallback.test");
@@ -996,10 +924,6 @@ mod tests {
         let tree = Tree::load(&roots).expect("a valid tree");
         // `a.test` has a directory only in the second root, but the first root's `_default` comes first.
         assert_eq!(tree.resolve("a.test", None)[0].host, "one.test");
-        assert_eq!(
-            summary(&tree.resolve("a.test", None)),
-            summary(&resolve(&roots, "a.test", None).expect("hosts"))
-        );
         drop(second);
     }
 
@@ -1012,8 +936,6 @@ mod tests {
         };
         assert!(path.ends_with("docker.io/hosts.toml"));
         assert_eq!(source.position().map(|(line, _)| line), Some(2));
-        // `resolve` goes on as containerd does, with the certificate files.
-        assert!(resolve(&roots, "docker.io", None).is_ok());
     }
 
     #[test]
@@ -1047,9 +969,8 @@ mod tests {
 
     #[test]
     fn only_a_local_registry_on_the_default_ports_is_tried_without_fallback() {
-        let roots: [PathBuf; 0] = [];
         let fallback = |host: &str| {
-            let found = resolve(&roots, host, None).expect("hosts");
+            let found = Tree::default().resolve(host, None);
             (found[0].scheme.clone(), found[0].http_fallback)
         };
         assert_eq!(fallback("localhost"), ("https".to_owned(), false));
