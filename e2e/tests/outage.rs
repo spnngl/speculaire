@@ -11,19 +11,12 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, Output, Runtime};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const CONFIG: &str = "/etc/speculaire/config.toml";
 /// The peer API's port when `peer.address` is `"auto"` (D36).
@@ -254,7 +247,6 @@ impl Drop for Restore<'_> {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn with_one_reflector_stopped_lookups_still_find_peers_and_with_both_pulls_fall_through() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let _restore = Restore(&nodes);
     let held = nodes.image(1 << 20);
@@ -279,7 +271,6 @@ fn with_one_reflector_stopped_lookups_still_find_peers_and_with_both_pulls_fall_
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_agent_started_without_reflectors_opens_its_peer_api_once_one_starts() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let _restore = Restore(&nodes);
     nodes.cluster.stop_agent(&nodes.c).unwrap();
@@ -302,7 +293,6 @@ fn an_agent_started_without_reflectors_opens_its_peer_api_once_one_starts() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn after_a_reflector_restarts_its_lookups_find_every_holder_within_10_s() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let _restore = Restore(&nodes);
     let image = nodes.image(1 << 20);
@@ -322,7 +312,6 @@ fn after_a_reflector_restarts_its_lookups_find_every_holder_within_10_s() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_agent_without_its_certificate_falls_through_until_the_certificate_comes() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let _restore = Restore(&nodes);
     // A poll each second finds the certificate soon after it comes (D159).
@@ -367,7 +356,6 @@ fn an_agent_without_its_certificate_falls_through_until_the_certificate_comes() 
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_agent_stopped_while_it_serves_leaves_lookups_within_1_s_and_finishes_the_upload() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let _restore = Restore(&nodes);
     let image = nodes.image(16 << 20);

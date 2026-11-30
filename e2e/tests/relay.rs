@@ -10,7 +10,6 @@
 )]
 
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Level, tail};
@@ -19,13 +18,6 @@ use e2e::registry::{
 };
 use e2e::upstream::CRIO_AUTH_FILE;
 use e2e::{Cluster, IpFamily, Output, Runtime, TEST_IMAGE};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-/// Held by each test: they change the same worker.
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What a runtime accepts of a manifest.
 const ACCEPT: &str = "-H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'";
@@ -299,7 +291,6 @@ fn assert_pulled(pull: &Output) {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_a_pull_by_tag_goes_through_the_mirror_and_a_second_one_is_served_from_the_blob_cache() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -361,7 +352,6 @@ fn on_crio_a_pull_by_tag_goes_through_the_mirror_and_a_second_one_is_served_from
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_a_kubelet_pod_by_tag_goes_through_the_mirror() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -411,7 +401,6 @@ fn on_crio_a_kubelet_pod_by_tag_goes_through_the_mirror() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_an_image_that_needs_a_pull_secret_is_pulled_from_upstream_with_it() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -518,7 +507,6 @@ fn auth_file(address: &str, basic: &str) -> String {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_the_relay_logs_in_with_the_nodes_credentials_and_ca_and_logs_no_secret() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -563,7 +551,6 @@ fn on_crio_the_relay_logs_in_with_the_nodes_credentials_and_ca_and_logs_no_secre
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_a_login_added_to_the_auth_file_is_used_by_the_next_pull_without_a_restart() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -594,7 +581,6 @@ fn on_crio_a_login_added_to_the_auth_file_is_used_by_the_next_pull_without_a_res
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_a_restart() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -635,7 +621,6 @@ fn on_crio_lowering_the_bound_of_the_blob_cache_evicts_at_the_next_fill_without_
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_a_corrupt_upstream_leaves_nothing_in_the_cache_and_the_client_never_gets_the_whole_blob()
 {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -688,7 +673,6 @@ fn on_crio_a_corrupt_upstream_leaves_nothing_in_the_cache_and_the_client_never_g
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_upstreams_429_to_a_relayed_manifest_reaches_crio_and_the_pull_succeeds_after_it() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -762,7 +746,6 @@ fn first_layer(worker: &Worker, path: &str, body: &str) -> Layer {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_above_the_bound_the_least_recently_served_blobs_go_first() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -811,7 +794,6 @@ fn on_crio_above_the_bound_the_least_recently_served_blobs_go_first() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_killing_the_agent_mid_pull_fails_that_pull_and_the_next_one_succeeds() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -852,7 +834,6 @@ fn on_crio_killing_the_agent_mid_pull_fails_that_pull_and_the_next_one_succeeds(
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_the_relay_costs_at_most_18_ms_of_cpu_per_mb() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Crio) else {
         return;
     };
@@ -895,7 +876,6 @@ fn on_crio_the_relay_costs_at_most_18_ms_of_cpu_per_mb() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_containerd_the_mirror_sends_no_upstream_request() {
-    let _serial = serial();
     let Some(mut worker) = Worker::on(Runtime::Containerd) else {
         return;
     };

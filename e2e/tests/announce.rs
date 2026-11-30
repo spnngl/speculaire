@@ -9,20 +9,12 @@
 )]
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, IpFamily, Runtime};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-/// Held by each test: they pull on, and change, the same worker.
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const CONFIG: &str = "/etc/speculaire/config.toml";
 /// The peer API's port when `peer.address` is `"auto"` (D36).
@@ -166,7 +158,6 @@ impl Drop for Agent {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn every_agent_streams_to_each_reflector_and_both_find_a_pull_within_2_s() {
-    let _serial = serial();
     let agent = Agent::new();
     for node in agent.cluster.nodes().unwrap() {
         agent.cluster.wait_connected(&node.name).unwrap();
@@ -193,7 +184,6 @@ fn every_agent_streams_to_each_reflector_and_both_find_a_pull_within_2_s() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_a_blob_the_cache_evicts_is_withdrawn_within_2_s() {
-    let _serial = serial();
     let mut agent = Agent::new();
     if agent.cluster.runtime() != Runtime::Crio {
         return;
@@ -224,7 +214,6 @@ fn on_crio_a_blob_the_cache_evicts_is_withdrawn_within_2_s() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_containerd_a_blob_of_another_namespace_is_never_announced() {
-    let _serial = serial();
     let agent = Agent::new();
     if agent.cluster.runtime() != Runtime::Containerd {
         return;
@@ -261,7 +250,6 @@ fn on_containerd_a_blob_of_another_namespace_is_never_announced() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn peer_address_replaces_the_ip_and_the_port_announced() {
-    let _serial = serial();
     let mut agent = Agent::new();
     // Documentation addresses: nothing checks that the node owns them.
     let fixed = match agent.cluster.ip_family() {

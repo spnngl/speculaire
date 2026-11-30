@@ -1,8 +1,8 @@
 //! The cluster the e2e suites run against, made by `just e2e-up <runtime> <version> [<kubernetes minor>]` (D27, D63).
 //!
 //! Suites live in `tests/`, each test `#[ignore]`d so that `just check` builds them without a cluster;
-//! `just e2e-test` runs them with `--ignored`. They drive the cluster through `kubectl` and `docker exec`:
-//! kind names each node's container after the node.
+//! `just e2e-test` runs them with `--ignored`, one at a time (D214). They drive the cluster through `kubectl` and
+//! `docker exec`: kind names each node's container after the node.
 //!
 //! The peer harness (D94): `just e2e-up` also starts the cluster's [`upstream`] registry and its reflectors'
 //! [`balancer`], pulling Docker Hub's images through its mirrors ([`hub`]); [`node`] stops, slows and corrupts a node

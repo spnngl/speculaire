@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use e2e::logs::Entry;
@@ -20,9 +19,6 @@ use e2e::node::addresses;
 use e2e::prewarm::Prewarm;
 use e2e::upstream::{Digest, Image, Kind, Upstream};
 use e2e::{Cluster, IpFamily, Runtime};
-
-/// The tests write the same reflectors' config: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
 
 const PEER_PORT: u16 = 7481;
 /// How long after the write every node holds the image, the reflectors polling their config every second (§ M7,
@@ -44,19 +40,18 @@ const TIMED_OUT: &str = r#"speculaire_reflector_prewarm_rounds_total{release="ti
 const REFETCHED: &str = "speculaire_prewarm_refetched_total";
 
 /// The cluster on the IPv4 pass, with its nodes' names; `None` on the dual-stack pass.
-fn cluster() -> Option<(Cluster, Vec<String>, MutexGuard<'static, ()>)> {
+fn cluster() -> Option<(Cluster, Vec<String>)> {
     let cluster = Cluster::from_env();
     if cluster.ip_family() == IpFamily::Dual {
         return None;
     }
-    let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     let nodes = cluster
         .nodes()
         .unwrap()
         .into_iter()
         .map(|node| node.name)
         .collect();
-    Some((cluster, nodes, serial))
+    Some((cluster, nodes))
 }
 
 /// The 2 seeds of `reference` among `nodes`, as each reflector picks them (D181).
@@ -191,7 +186,7 @@ fn blob_gets(
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_blobs_from_upstream_to_its_seeds_alone()
  {
-    let Some((cluster, nodes, _serial)) = cluster() else {
+    let Some((cluster, nodes)) = cluster() else {
         return;
     };
     let upstream = cluster.upstream(Kind::Plain);
@@ -244,7 +239,7 @@ fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_reflector_restarted_mid_wave_leaves_the_other_to_release_and_resends_nothing_an_agent_pulls_twice()
  {
-    let Some((cluster, nodes, _serial)) = cluster() else {
+    let Some((cluster, nodes)) = cluster() else {
         return;
     };
     let [restarted, other] = cluster.reflectors();
@@ -329,7 +324,7 @@ fn a_reflector_restarted_mid_wave_leaves_the_other_to_release_and_resends_nothin
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_seed_that_reaches_neither_upstream_nor_peers_holds_its_round_until_seed_timeout_and_pulls_on_its_retry()
  {
-    let Some((cluster, nodes, _serial)) = cluster() else {
+    let Some((cluster, nodes)) = cluster() else {
         return;
     };
     let reflectors = cluster.reflectors();
@@ -432,7 +427,7 @@ fn pins(cluster: &Cluster, node: &str, reference: &str, pinned: bool, within: Du
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_containerd_a_prewarmed_image_is_pinned_through_image_collection_and_unpinned_within_10_s_once_unlisted()
  {
-    let Some((cluster, nodes, _serial)) = cluster() else {
+    let Some((cluster, nodes)) = cluster() else {
         return;
     };
     if cluster.runtime() != Runtime::Containerd {
@@ -543,7 +538,7 @@ impl Drop for Leftovers<'_> {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_crio_a_prewarmed_image_is_not_pinned_and_once_removed_its_pod_starts_with_no_blob_from_upstream()
  {
-    let Some((cluster, nodes, _serial)) = cluster() else {
+    let Some((cluster, nodes)) = cluster() else {
         return;
     };
     if cluster.runtime() != Runtime::Crio {
@@ -584,7 +579,7 @@ fn on_crio_a_prewarmed_image_is_not_pinned_and_once_removed_its_pod_starts_with_
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn on_containerd_a_seed_that_holds_the_layers_of_an_image_without_their_blobs_refetches_and_announces_them_within_30_s()
  {
-    let Some((cluster, nodes, _serial)) = cluster() else {
+    let Some((cluster, nodes)) = cluster() else {
         return;
     };
     if cluster.runtime() != Runtime::Containerd {

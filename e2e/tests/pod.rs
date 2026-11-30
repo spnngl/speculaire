@@ -35,7 +35,6 @@
 )]
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use e2e::logs::Level;
@@ -54,18 +53,13 @@ const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 /// What the agent logs when `shutdown.drain_timeout` cuts transfers (D39 step 4).
 const CUT: &str = "transfers still in flight at shutdown.drain_timeout are cut";
 
-static SERIAL: Mutex<()> = Mutex::new(());
-
-/// The cluster when its agents are the chart's pods, and the lock that runs these tests one at a time.
-fn chart() -> Option<(Cluster, MutexGuard<'static, ()>)> {
+/// The cluster when its agents are the chart's pods.
+fn chart() -> Option<Cluster> {
     let cluster = Cluster::from_env();
     if cluster.has_unit() {
         return None;
     }
-    Some((
-        cluster,
-        SERIAL.lock().unwrap_or_else(PoisonError::into_inner),
-    ))
+    Some(cluster)
 }
 
 fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
@@ -155,7 +149,7 @@ fn restarts(pod: &Value) -> u64 {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_daemonsets_are_ready_on_every_node() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let nodes = cluster.nodes().unwrap();
@@ -230,7 +224,7 @@ fn the_daemonsets_are_ready_on_every_node() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_agent_runs_as_root_with_no_capability_nor_privilege_gain() {
     const NONE: &str = "0000000000000000";
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let expected = [
@@ -266,7 +260,7 @@ fn the_agent_runs_as_root_with_no_capability_nor_privilege_gain() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_agent_sees_its_root_and_every_read_only_mount_read_only() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let mut wrong = Vec::new();
@@ -332,7 +326,7 @@ fn the_agent_sees_its_root_and_every_read_only_mount_read_only() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_agent_raises_its_soft_open_file_limit_to_the_hard_one() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     for node in cluster.nodes().unwrap() {
@@ -354,7 +348,7 @@ fn the_agent_raises_its_soft_open_file_limit_to_the_hard_one() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_hung_agent_is_restarted_within_40_s() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let node = agent_node(&cluster);
@@ -408,7 +402,7 @@ fn replaced(cluster: &Cluster, node: &str, old: u32) -> bool {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_stopped_pod_drains_and_keeps_its_run_directory() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let node = agent_node(&cluster);
@@ -496,7 +490,7 @@ fn a_stopped_pod_drains_and_keeps_its_run_directory() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_hangup_reloads_the_agent_in_place_and_a_changed_config_by_poll() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let nodes = cluster.nodes().unwrap();
@@ -577,7 +571,7 @@ fn a_hangup_reloads_the_agent_in_place_and_a_changed_config_by_poll() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     let node = agent_node(&cluster);
@@ -655,7 +649,7 @@ fn a_failing_configure_holds_the_pod_in_init_error_with_its_message() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_pod_log_holds_json_entries_and_nothing_at_warning() {
-    let Some((cluster, _serial)) = chart() else {
+    let Some(cluster) = chart() else {
         return;
     };
     // containerd 2.3's NRI names no image: the gate warns of the identity gap at each registration (D15, D170).

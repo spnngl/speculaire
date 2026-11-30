@@ -9,7 +9,6 @@
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -21,13 +20,6 @@ use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
 use serde_json::Value;
-
-/// The tests share the worker's agent and image list: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const CONFIG: &str = "/etc/speculaire/config.toml";
 const STORE: &str = "/var/lib/speculaire/artifacts";
@@ -468,7 +460,6 @@ fn position(requests: &[Request], method: &str, path: &str, status: u16) -> usiz
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_pull_from_the_private_upstream_keeps_its_bundles_and_sig_with_the_nodes_credentials() {
-    let _serial = serial();
     let worker = Worker::new();
     let expected = Expected::read(&worker.cluster);
     let private = worker.cluster.upstream(Kind::Private);
@@ -521,7 +512,6 @@ fn a_pull_from_the_private_upstream_keeps_its_bundles_and_sig_with_the_nodes_cre
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn at_trace_the_journal_holds_no_secret_of_the_private_upstream() {
-    let _serial = serial();
     let mut worker = Worker::new();
     let expected = Expected::read(&worker.cluster);
     let private = worker.cluster.upstream(Kind::Private);
@@ -552,7 +542,6 @@ fn at_trace_the_journal_holds_no_secret_of_the_private_upstream() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn fetches_from_a_host_the_registry_config_does_not_name_count_as_other() {
-    let _serial = serial();
     let worker = Worker::new();
     let expected = Expected::read(&worker.cluster);
     let public = worker.cluster.upstream(Kind::Public);
@@ -574,7 +563,6 @@ fn fetches_from_a_host_the_registry_config_does_not_name_count_as_other() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn with_the_referrers_api_no_fallback_tag_is_asked() {
-    let _serial = serial();
     let worker = Worker::new();
     let expected = Expected::read(&worker.cluster);
     let zot = worker.cluster.upstream(Kind::Referrers);
@@ -597,7 +585,6 @@ fn with_the_referrers_api_no_fallback_tag_is_asked() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_tags_of_an_unsigned_image_get_a_head_and_never_a_get() {
-    let _serial = serial();
     let worker = Worker::new();
     let plain = worker.cluster.upstream(Kind::Plain);
     let root = plain.digest(UNSIGNED).unwrap();
@@ -705,7 +692,6 @@ fn referrers(answer: &Answer) -> BTreeSet<(String, String, String)> {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn another_node_reads_the_referrers_and_artifacts_a_node_discovered_from_its_peer_api() {
-    let _serial = serial();
     let worker = Worker::new();
     let cluster = &worker.cluster;
     let expected = Expected::read(cluster);
@@ -799,7 +785,6 @@ fn another_node_reads_the_referrers_and_artifacts_a_node_discovered_from_its_pee
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_node_cut_off_from_upstream_gets_every_artifact_from_the_node_that_discovered_them() {
-    let _serial = serial();
     // B restarts its agent: the worker no reflector runs on. A is any other node.
     let b = Worker::new();
     let cluster = &b.cluster;
@@ -867,7 +852,6 @@ fn a_node_cut_off_from_upstream_gets_every_artifact_from_the_node_that_discovere
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_stored_artifact_is_announced_and_withdrawn_with_its_image_within_2_s() {
-    let _serial = serial();
     let worker = Worker::new();
     let cluster = &worker.cluster;
     let reader = worker.other();
@@ -909,7 +893,6 @@ fn a_stored_artifact_is_announced_and_withdrawn_with_its_image_within_2_s() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_blob_two_images_name_stays_and_a_restart_collects_the_image_removed_meanwhile() {
-    let _serial = serial();
     let worker = Worker::new();
     let cluster = &worker.cluster;
     let name = worker.name.as_str();

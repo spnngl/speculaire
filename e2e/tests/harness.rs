@@ -6,7 +6,6 @@
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
@@ -15,13 +14,6 @@ use e2e::node::Metrics;
 use e2e::reflector::KUBELET;
 use e2e::upstream::Kind;
 use e2e::{Cluster, IpFamily};
-
-/// The tests share the node no reflector runs on: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
@@ -96,7 +88,6 @@ fn diagnostics(cluster: &Cluster, client: &str) -> String {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_balancer_reaches_each_reflector_and_skips_a_stopped_one() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let client = client(&cluster);
     let [first, second] = cluster.reflectors();
@@ -166,7 +157,6 @@ fn blob_requests(metrics: &Metrics) -> f64 {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let client = client(&cluster);
     let upstream = cluster.upstream(Kind::Plain);
@@ -201,7 +191,6 @@ fn a_pull_gets_each_blob_of_a_new_image_from_the_upstream_once() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn netem_delays_what_leaves_a_node() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let client = client(&cluster);
     let [reflector, _] = cluster.reflectors();
@@ -235,7 +224,6 @@ fn netem_delays_what_leaves_a_node() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_agent_stops_starts_and_comes_back_after_a_kill() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let client = client(&cluster);
     let ready = || {

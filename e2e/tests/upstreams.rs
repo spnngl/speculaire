@@ -6,19 +6,11 @@
 )]
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use e2e::registry::{PASSWORD, Proxy, USER};
 use e2e::upstream::{Kind, SIGNED, UNSIGNED, Upstream};
 use e2e::{Cluster, Output};
-
-/// The tests share the nodes' runtimes and network: one at a time.
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The predicate types of the referrers of [`SIGNED`]: its signature, its SLSA provenance and its SPDX document.
 const PREDICATES: [&str; 3] = [
@@ -101,7 +93,6 @@ fn listed(index: &str) -> BTreeSet<(String, String)> {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_node_pulls_the_test_images_from_each_upstream_with_its_own_config() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = nodes(&cluster).pop().unwrap();
     for kind in Kind::ALL {
@@ -118,7 +109,6 @@ fn a_node_pulls_the_test_images_from_each_upstream_with_its_own_config() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_signed_image_has_three_referrers_on_zot_and_a_fallback_tag_on_each_registry() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = nodes(&cluster).pop().unwrap();
     let zot = cluster.upstream(Kind::Referrers);
@@ -217,7 +207,6 @@ fn the_signed_image_has_three_referrers_on_zot_and_a_fallback_tag_on_each_regist
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_proxy_answers_429_with_retry_after_to_what_it_throttles_and_logs_it() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let node = nodes(&cluster).pop().unwrap();
     let plain = cluster.upstream(Kind::Plain);
@@ -271,7 +260,6 @@ fn the_proxy_answers_429_with_retry_after_to_what_it_throttles_and_logs_it() {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_rejected_upstream_fails_at_once_from_its_node_only() {
-    let _serial = serial();
     let cluster = Cluster::from_env();
     let nodes = nodes(&cluster);
     let (a, b) = (&nodes[0], &nodes[nodes.len() - 1]);

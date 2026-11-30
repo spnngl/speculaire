@@ -66,7 +66,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D56 [distribution](distribution.md): `mirror.address` (loopback only) and `peer.address` are `ip:port` settings; `configure` recognises its entries by `ca` path (amends D14, D32, D36, D47; amended by D82)
 - D57 [build](build.md): one pinned toolchain, one build image (`build/Containerfile`), and `just dev <recipe>` on macOS (amends D13, D19; amended by D58, D62, D116, D118, D125, D140)
 - D58 [build](build.md): CI runs the check on the runner with prebuilt tools, and the musl build in the build image; `ci` jobs land with their content (amends D27, D57)
-- D59 [build](build.md): e2e is a Rust test crate of `#[ignore]`d suites on a kind cluster managed by `just e2e <minor>`, with pinned containerd, kind and kubectl (amends D27; amended by D63, D208)
+- D59 [build](build.md): e2e is a Rust test crate of `#[ignore]`d suites on a kind cluster managed by `just e2e <minor>`, with pinned containerd, kind and kubectl (amends D27; amended by D63, D208, D214)
 - D60 [agent](agent.md): config values parse into types that print back canonically; names `role`, `identity.*`, `reflector.url` and `reflector.members`; tests hold `packaging/config.toml` to the code and the docs (amends D16, D47; amended by D87, D135, D137, D138, D187)
 - D61 [build](build.md): `speculaire_build_info` exists from startup with empty runtime versions; every build has `protoc` (amends D34; amended by D68, D168)
 - D62 [build](build.md): binaries in `apps/`, libraries in `crates/` as `speculaire-<name>` (amends D57; amended by D156)
@@ -223,3 +223,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D211 [agent](agent.md): `e2e/tests/pod.rs` gives each check of the unit a twin on the chart's pods, read from `/proc` and the pod's status: recursively read-only mounts, a liveness kill with 5 s grace so a hung agent runs again within 40 s, `SIGHUP` from the node for reload, audit events by target in the container's log (amends D31, D37, D53, D69)
 - D212 [agent](agent.md): the chart's `helm uninstall` runs `unconfigure` on every node in a `pre-delete` hook, `DaemonSet`s waited on by a `speculaire wait-daemonset` pod that fails naming the node and the key while a runtime requires `speculaire`; a protocol upgrade takes two `helm upgrade`, the reflectors' image first (amends D32, D40, D55, D84)
 - D213 [build](build.md): users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts publishes; its `appVersion` names spnngl/images's image, pinned by digest, and two hand-merged Renovate bumps, images then charts, move it (amends D194)
+- D214 [build](build.md): each e2e suite runs its tests one at a time, `--test-threads=1`, with no lock of its own (amends D59)

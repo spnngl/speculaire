@@ -11,7 +11,6 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use e2e::balancer::PORT;
@@ -19,12 +18,6 @@ use e2e::logs::{Level, tail};
 use e2e::reflector::Holder;
 use e2e::upstream::{Digest, Image, Kind};
 use e2e::{Cluster, IpFamily, Output, Runtime};
-
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 const CONFIG: &str = "/etc/speculaire/config.toml";
 /// The peer API's port when `peer.address` is `"auto"` (D36).
@@ -186,7 +179,6 @@ impl Drop for Changed<'_> {
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_image_pulled_on_a_comes_to_b_from_a_and_none_of_its_blobs_from_upstream() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let image = nodes.image(1 << 20);
     nodes.pulled(&nodes.a, &image);
@@ -216,7 +208,6 @@ fn an_image_pulled_on_a_comes_to_b_from_a_and_none_of_its_blobs_from_upstream() 
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused() {
-    let _serial = serial();
     let nodes = Nodes::new();
     // A announces C's peer API as its own: B dials C and must find A's certificate there.
     let c = nodes.holder(&nodes.c).address;
@@ -299,7 +290,6 @@ fn interrupted(nodes: &Nodes, fault: impl FnOnce(&e2e::node::Netem<'_>)) -> Dura
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn when_a_is_killed_mid_blob_b_completes_the_pull_from_c() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let took = interrupted(&nodes, |_| nodes.cluster.kill_agent(&nodes.a).unwrap());
     println!("a pull resumed from C after A was killed took {took:?}");
@@ -311,7 +301,6 @@ fn when_a_is_killed_mid_blob_b_completes_the_pull_from_c() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn when_a_stalls_mid_blob_b_completes_from_c_after_the_stall_timeout_and_a_serves_again_once_it_recovers()
  {
-    let _serial = serial();
     let nodes = Nodes::new();
     let took = interrupted(&nodes, |netem| netem.change("loss 100%").unwrap());
     println!("a pull resumed from C after A stalled took {took:?}");
@@ -332,7 +321,6 @@ fn when_a_stalls_mid_blob_b_completes_from_c_after_the_stall_timeout_and_a_serve
 fn a_blob_a_sends_slower_than_containerd_waits_for_a_head_still_comes_to_b_from_a() {
     // containerd gives up on a response's head after 30 s (`core/remotes/docker/registry.go:267` at v2.4.2); CRI-O
     // streams. Its 45 s run on the IPv4 pass only keeps the PR legs short (D190).
-    let _serial = serial();
     let nodes = Nodes::new();
     if nodes.cluster.runtime() != Runtime::Containerd || nodes.cluster.ip_family() == IpFamily::Dual
     {
@@ -358,7 +346,6 @@ fn a_blob_a_sends_slower_than_containerd_waits_for_a_head_still_comes_to_b_from_
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_event() {
-    let _serial = serial();
     let nodes = Nodes::new();
     let _audit = Changed::new(
         &nodes,

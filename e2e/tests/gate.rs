@@ -13,7 +13,6 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use e2e::logs::{Entry, Level, tail};
@@ -210,8 +209,6 @@ async fn the_image_store_and_the_chain_ids_match_containerds() {
     keeper.abort();
 }
 
-static SERIAL: Mutex<()> = Mutex::new(());
-
 const CONFIG: &str = "/etc/speculaire/config.toml";
 const NRI_SOCKET: &str = "/var/run/nri/nri.sock";
 const MIRROR: &str = "https://127.0.0.1:7480";
@@ -224,7 +221,6 @@ const HELD: &str = "/var/run/nri/speculaire-e2e/nri.sock";
 struct Worker {
     cluster: Cluster,
     node: String,
-    _serial: MutexGuard<'static, ()>,
 }
 
 impl Worker {
@@ -233,7 +229,6 @@ impl Worker {
         if cluster.ip_family() == IpFamily::Dual {
             return None;
         }
-        let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         let reflectors = cluster.reflectors();
         let node = cluster
             .nodes()
@@ -244,11 +239,7 @@ impl Worker {
             .unwrap();
         // A suite run first, right after the cluster came up, may find the agent not yet registered.
         cluster.wait_ready(&node).unwrap();
-        Some(Self {
-            cluster,
-            node,
-            _serial: serial,
-        })
+        Some(Self { cluster, node })
     }
 
     fn sh(&self, script: &str) -> String {
