@@ -631,10 +631,7 @@ impl<D: Discover> Engine<D> {
             .into_iter()
             .map(|(digest, names)| (digest, names, Trigger::Manifest));
         for (digest, names, trigger) in listed.chain(fetched) {
-            let keys: Vec<MatchHash> = groups(&self.policies, &names)
-                .iter()
-                .map(|group| group.hash)
-                .collect();
+            let keys = keys(&self.policies, &names);
             for policies in &keys {
                 let key = Key {
                     image: &digest,
@@ -712,10 +709,7 @@ impl<D: Discover> Engine<D> {
                 return;
             }
         };
-        let keys: Vec<MatchHash> = groups(&self.policies, &asked.names)
-            .iter()
-            .map(|group| group.hash)
-            .collect();
+        let keys = keys(&self.policies, &asked.names);
         if keys.is_empty() {
             return;
         }
@@ -1023,6 +1017,17 @@ pub(crate) fn match_hash(policies: &Policies, name: &str) -> Option<MatchHash> {
         return None;
     };
     policies.match_hash(repository.as_str())
+}
+
+/// The hashes of the policies `names` match, once each; a name no policy matches has none.
+fn keys(policies: &Policies, names: &[String]) -> Vec<MatchHash> {
+    let mut keys = Vec::new();
+    for hash in names.iter().filter_map(|name| match_hash(policies, name)) {
+        if !keys.contains(&hash) {
+            keys.push(hash);
+        }
+    }
+    keys
 }
 
 /// The groups of the policies `names` match, once per hash; a name no policy matches has none.
