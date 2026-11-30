@@ -39,8 +39,8 @@ enum Command {
     /// Check a config file and this node's runtime config, without starting the agent: exit 0 when all is as
     /// `configure` leaves it, 1 otherwise, naming each file.
     ///
-    /// It checks the file itself, the policy file it names, and that the runtime goes through the mirror: containerd's
-    /// `hosts.toml` files, or CRI-O's drop-in. Checks of the trust root arrive with verification.
+    /// It checks the file itself, the policy file and the pinned trust root it names, and that the runtime goes through
+    /// the mirror: containerd's `hosts.toml` files, or CRI-O's drop-in.
     CheckConfig {
         /// The config file.
         #[arg(default_value = config::DEFAULT_PATH)]
