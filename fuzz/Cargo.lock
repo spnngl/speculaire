@@ -2173,6 +2173,7 @@ dependencies = [
  "serde_json",
  "speculaire-oci",
  "speculaire-pki",
+ "speculaire-reflect",
  "speculaire-registry",
  "speculaire-runtime",
  "speculaire-time",

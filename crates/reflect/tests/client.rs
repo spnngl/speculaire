@@ -320,6 +320,50 @@ async fn a_new_zone_reopens_each_stream_with_it() {
 }
 
 #[tokio::test]
+async fn a_lookup_names_the_holders_of_the_askers_zone_first_each_with_its_zone() {
+    let test = Test::start(&[]).await;
+    let holdings = Arc::new(Holdings::default());
+    holdings.add(Source::Content, &digest(1));
+    let zone = |name: &str| watch::channel(Some(name.parse::<Zone>().unwrap())).1;
+    let mut agents = Vec::new();
+    for node in [
+        "node-a1", "node-b1", "node-a2", "node-b2", "node-a3", "node-b3",
+    ] {
+        agents.push(test.zoned(node, &holdings, zone(&node[5..6])));
+    }
+    let peer = SocketAddr::from(([127, 0, 0, 1], PEER_PORT));
+    let held = [
+        "node-a1", "node-a2", "node-a3", "node-b1", "node-b2", "node-b3",
+    ]
+    .map(|node| (node, peer));
+    test.wait(&digest(1), &held).await;
+    let asker = test.zoned("node-c", &Arc::new(Holdings::default()), zone("a"));
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        asker.last_up().wait_for(Option::is_some),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let found = asker.lookups().lookup(&digest(1)).await.unwrap();
+    let zones: Vec<(&str, &str)> = found
+        .iter()
+        .map(|peer| {
+            (
+                &peer.node[5..6],
+                peer.zone.as_ref().map_or("", Zone::as_str),
+            )
+        })
+        .collect();
+    let a = ("a", "a");
+    let b = ("b", "b");
+    assert_eq!(zones, [a, a, a, b, b, b], "{found:?}");
+    for agent in agents.into_iter().chain([asker]) {
+        agent.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn peer_address_overrides_the_address_found() {
     let test = Test::start(&[]).await;
     let holdings = Arc::new(Holdings::default());

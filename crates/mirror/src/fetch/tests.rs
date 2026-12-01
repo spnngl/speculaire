@@ -77,6 +77,8 @@ pub(crate) struct Nodes {
     cluster: Cluster,
     dir: TempDir,
     stops: Vec<oneshot::Sender<()>>,
+    /// The zone of [`CLIENT`], for the fetchers made after it is set.
+    zone: Option<Zone>,
 }
 
 impl Nodes {
@@ -85,6 +87,7 @@ impl Nodes {
             cluster: Cluster::new("kubernetes"),
             dir: tempfile::tempdir().unwrap(),
             stops: Vec::new(),
+            zone: None,
         }
     }
 
@@ -151,6 +154,7 @@ impl Nodes {
         let holder = Holder {
             node: node.to_owned(),
             address,
+            zone: None,
         };
         (holder, uploads)
     }
@@ -173,7 +177,9 @@ impl Nodes {
             Space::new(u64::MAX),
             settings,
         );
-        fetcher.link(Arc::new(Fixed(holders)), self.credentials(CLIENT));
+        // The sender goes at once: the zone never changes.
+        let zone = watch::channel(self.zone.clone()).1;
+        fetcher.link(Arc::new(Fixed(holders)), self.credentials(CLIENT), zone);
         fetcher
     }
 }
@@ -239,8 +245,16 @@ pub(crate) async fn behind(holder: &Holder, fault: Fault) -> Holder {
         }
     });
     Holder {
-        node: holder.node.clone(),
         address,
+        ..holder.clone()
+    }
+}
+
+/// `holder`, announced in `zone`.
+fn in_zone(holder: &Holder, zone: &str) -> Holder {
+    Holder {
+        zone: Some(zone.parse().unwrap()),
+        ..holder.clone()
     }
 }
 
@@ -296,13 +310,13 @@ async fn a_blob_and_a_manifest_come_whole_from_a_peer_that_holds_them() {
     assert_counted(
         &handle,
         &[
-            r#"speculaire_peer_fetches_total{result="ok"} 2"#,
-            r#"speculaire_peer_fetches_total{result="error"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 2"#,
+            r#"speculaire_peer_fetches_total{result="error",zone="none"} 1"#,
             "speculaire_peer_hedges_total 0",
             // One time per request counted.
-            r#"speculaire_peer_fetch_seconds_count{result="ok"} 2"#,
-            r#"speculaire_peer_fetch_seconds_count{result="error"} 1"#,
-            r#"speculaire_peer_fetch_seconds_count{result="timeout"} 0"#,
+            r#"speculaire_peer_fetch_seconds_count{result="ok",zone="none"} 2"#,
+            r#"speculaire_peer_fetch_seconds_count{result="error",zone="none"} 1"#,
+            r#"speculaire_peer_fetch_seconds_count{result="timeout",zone="none"} 0"#,
         ],
     );
 }
@@ -350,7 +364,7 @@ async fn on_containerd_a_whole_get_of_a_digest_the_node_lacks_is_served_from_a_p
     );
     assert_counted(
         &handle,
-        &[r#"speculaire_peer_fetches_total{result="ok"} 1"#],
+        &[r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#],
     );
     // Neither waits for a whole blob: both fall through.
     assert!(matches!(
@@ -430,7 +444,7 @@ async fn on_containerd_a_wrong_blob_is_never_sent_and_its_peer_is_denied() {
     assert_fails_before_any_byte(response).await;
     assert_counted(
         &handle,
-        &[r#"speculaire_peer_fetches_total{result="digest_mismatch"} 1"#],
+        &[r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"} 1"#],
     );
     // Denied, the peer is not asked again: the pull falls through.
     assert!(matches!(
@@ -499,7 +513,11 @@ async fn a_blob_staged_claims_its_size_of_the_space_until_it_is_dropped() {
     let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
     let space = Space::new(150);
     let fetcher = Fetcher::new(nodes.dir.path().join("staging"), space.clone(), SETTINGS);
-    fetcher.link(Arc::new(Fixed(vec![a])), nodes.credentials(CLIENT));
+    fetcher.link(
+        Arc::new(Fixed(vec![a])),
+        nodes.credentials(CLIENT),
+        watch::channel(None).1,
+    );
     let staged = fetcher
         .stage(Kind::Blob, &digest, u64::MAX)
         .await
@@ -584,6 +602,7 @@ async fn each_request_to_a_peer_is_a_span_naming_its_address_rank_and_result() {
     let impostor = Holder {
         node: "node-x".to_owned(),
         address: a.address,
+        zone: None,
     };
     let fetcher = nodes.fetcher(vec![impostor, b.clone()], SETTINGS);
     assert!(fetcher.whole(Kind::Blob, &digest).await.is_some());
@@ -608,6 +627,7 @@ async fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused(
     let impostor = Holder {
         node: "node-x".to_owned(),
         address: a.address,
+        zone: None,
     };
     let refused = nodes.fetcher(vec![impostor.clone()], SETTINGS);
     assert!(refused.whole(Kind::Blob, &digest).await.is_none());
@@ -619,8 +639,8 @@ async fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused(
     assert_counted(
         &handle,
         &[
-            r#"speculaire_peer_fetches_total{result="error"} 2"#,
-            r#"speculaire_peer_fetches_total{result="ok"} 1"#,
+            r#"speculaire_peer_fetches_total{result="error",zone="none"} 2"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#,
         ],
     );
 }
@@ -657,7 +677,7 @@ async fn a_busy_peer_gives_its_turn_to_the_next_at_once() {
     // node-b was asked when node-a answered 503: the fetcher does not hedge.
     assert_counted(
         &handle,
-        &[r#"speculaire_peer_fetches_total{result="busy"} 1"#],
+        &[r#"speculaire_peer_fetches_total{result="busy",zone="none"} 1"#],
     );
 }
 
@@ -675,6 +695,7 @@ async fn a_denied_peer_is_allowed_again_once_deny_ttl_has_passed() {
     let holder = Holder {
         node: "node-a".to_owned(),
         address: SocketAddr::new(IP, 1),
+        zone: None,
     };
     fetcher.0.deny(&[holder], &sha(b"wrong"));
     tokio::time::advance(Duration::from_secs(599)).await;
@@ -697,6 +718,7 @@ fn a_deny_ttl_past_the_clocks_range_denies() {
     let holder = Holder {
         node: "node-a".to_owned(),
         address: SocketAddr::new(IP, 1),
+        zone: None,
     };
     fetcher.0.deny(&[holder], &sha(b"wrong"));
     assert!(!fetcher.0.allowed("node-a"));
@@ -734,8 +756,8 @@ async fn a_body_cut_short_resumes_from_the_next_peer_where_it_stopped() {
     assert_counted(
         &handle,
         &[
-            r#"speculaire_peer_fetches_total{result="error"} 1"#,
-            r#"speculaire_peer_fetches_total{result="ok"} 1"#,
+            r#"speculaire_peer_fetches_total{result="error",zone="none"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#,
         ],
     );
 }
@@ -766,8 +788,8 @@ async fn a_body_that_stalls_resumes_from_the_next_peer_after_the_stall_timeout()
     assert_counted(
         &handle,
         &[
-            r#"speculaire_peer_fetches_total{result="timeout"} 1"#,
-            r#"speculaire_peer_fetches_total{result="ok"} 1"#,
+            r#"speculaire_peer_fetches_total{result="timeout",zone="none"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#,
         ],
     );
 }
@@ -792,6 +814,143 @@ async fn a_peer_slow_to_answer_is_hedged_and_the_first_good_answer_wins() {
     assert_counted(&handle, &["speculaire_peer_hedges_total 1"]);
 }
 
+/// Peers `node-a1` and `node-a2` in zone `a` and `node-b1` in `b`, holding `blob`, in that order; `node-a1` uploads one
+/// blob at a time and is `late` to answer.
+async fn zoned_holders(nodes: &mut Nodes, blob: &Bytes, late: Option<Duration>) -> Vec<Holder> {
+    let digest = sha(blob);
+    let mut holders = Vec::new();
+    for (node, zone, uploads) in [
+        ("node-a1", "a", 1),
+        ("node-a2", "a", 4),
+        ("node-b1", "b", 4),
+    ] {
+        let (holder, _) = nodes.peer(node, &[(&digest, blob)], uploads).await;
+        holders.push(in_zone(&holder, zone));
+    }
+    if let Some(late) = late {
+        holders[0] = behind(&holders[0], Fault::Late(late)).await;
+    }
+    holders
+}
+
+/// The node `download` reads from, and the nodes waiting to resume it, in the order they would be asked.
+fn turns(download: &Download) -> (&str, Vec<&str>) {
+    let current = download.current.as_ref().unwrap().attempt.holder();
+    let waiting = download
+        .waiting
+        .iter()
+        .map(|ranked| ranked.holder.node.as_str());
+    (current.node.as_str(), waiting.collect())
+}
+
+#[tokio::test]
+async fn holders_are_asked_in_the_lookups_order_the_agents_zone_first() {
+    let mut nodes = Nodes::new();
+    nodes.zone = Some("a".parse().unwrap());
+    let blob = pattern(1000, 0);
+    let holders = zoned_holders(&mut nodes, &blob, None).await;
+    let fetcher = nodes.fetcher(holders, SETTINGS);
+    let download = fetcher.download(Kind::Blob, &sha(&blob)).await.unwrap();
+    assert_eq!(turns(&download), ("node-a1", vec!["node-a2", "node-b1"]));
+}
+
+#[tokio::test]
+async fn a_busy_holder_gives_its_turn_to_the_next_of_its_zone() {
+    let mut nodes = Nodes::new();
+    nodes.zone = Some("a".parse().unwrap());
+    let blob = pattern(64 << 20, 0);
+    let digest = sha(&blob);
+    let holders = zoned_holders(&mut nodes, &blob, None).await;
+    // A body larger than loopback's buffers holds node-a1's one upload while it is not read: it answers 503.
+    let busy = nodes.fetcher(holders[..1].to_vec(), SETTINGS);
+    let held = busy.download(Kind::Blob, &digest).await.unwrap();
+    let fetcher = nodes.fetcher(holders, SETTINGS);
+    let download = fetcher.download(Kind::Blob, &digest).await.unwrap();
+    assert_eq!(turns(&download), ("node-a2", vec!["node-b1"]));
+    drop(held);
+}
+
+#[tokio::test]
+async fn a_hedge_asks_the_next_of_the_zone_and_its_loser_resumes_before_other_zones() {
+    let (handle, _guard) = recorder();
+    let mut nodes = Nodes::new();
+    nodes.zone = Some("a".parse().unwrap());
+    let blob = pattern(1000, 0);
+    let holders = zoned_holders(&mut nodes, &blob, Some(Duration::from_secs(2))).await;
+    let fetcher = nodes.hedging_fetcher(holders, SETTINGS);
+    // Answer times that make one hedge at the 50 ms floor, and the others after the test.
+    for took in [Duration::from_millis(1); 210]
+        .into_iter()
+        .chain([Duration::from_secs(3600); SAMPLES - 210])
+    {
+        fetcher.0.answered(took);
+    }
+    let download = fetcher.download(Kind::Blob, &sha(&blob)).await.unwrap();
+    assert_eq!(turns(&download), ("node-a2", vec!["node-a1", "node-b1"]));
+    assert_counted(&handle, &["speculaire_peer_hedges_total 1"]);
+}
+
+#[tokio::test]
+async fn fetches_and_their_blob_bytes_count_by_the_holders_zone() {
+    let (handle, _guard) = recorder();
+    let mut nodes = Nodes::new();
+    nodes.zone = Some("a".parse().unwrap());
+    let (near, far) = (pattern(1000, 0), pattern(3000, 1));
+    let manifest = Bytes::from_static(br#"{"schemaVersion":2,"manifests":[]}"#);
+    let (near_digest, far_digest, manifest_digest) = (sha(&near), sha(&far), sha(&manifest));
+    let (a, _) = nodes
+        .peer(
+            "node-a",
+            &[(&near_digest, &near), (&manifest_digest, &manifest)],
+            4,
+        )
+        .await;
+    let (b, _) = nodes.peer("node-b", &[(&far_digest, &far)], 4).await;
+    let fetcher = nodes.fetcher(vec![in_zone(&a, "a"), in_zone(&b, "b")], SETTINGS);
+    for digest in [&near_digest, &far_digest] {
+        assert!(fetcher.whole(Kind::Blob, digest).await.is_some());
+    }
+    assert!(
+        fetcher
+            .whole(Kind::Manifest, &manifest_digest)
+            .await
+            .is_some()
+    );
+    assert_counted(
+        &handle,
+        &[
+            r#"speculaire_peer_fetches_total{result="ok",zone="same"} 2"#,
+            // node-a lacks the far blob: it answered 404.
+            r#"speculaire_peer_fetches_total{result="error",zone="same"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="other"} 1"#,
+            r#"speculaire_peer_fetch_seconds_count{result="ok",zone="other"} 1"#,
+            // The manifest's bytes are not a blob's.
+            r#"speculaire_peer_fetch_bytes_total{zone="same"} 1000"#,
+            r#"speculaire_peer_fetch_bytes_total{zone="other"} 3000"#,
+            r#"speculaire_peer_fetch_bytes_total{zone="none"} 0"#,
+        ],
+    );
+}
+
+#[tokio::test]
+async fn an_agent_without_a_zone_counts_its_fetches_in_none() {
+    let (handle, _guard) = recorder();
+    let mut nodes = Nodes::new();
+    let blob = pattern(1000, 0);
+    let digest = sha(&blob);
+    let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
+    let fetcher = nodes.fetcher(vec![in_zone(&a, "a")], SETTINGS);
+    assert!(fetcher.whole(Kind::Blob, &digest).await.is_some());
+    assert_counted(
+        &handle,
+        &[
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="same"} 0"#,
+            r#"speculaire_peer_fetch_bytes_total{zone="none"} 1000"#,
+        ],
+    );
+}
+
 #[tokio::test]
 async fn a_peer_that_sends_another_blob_is_denied_and_the_next_round_skips_it() {
     let (handle, _guard) = recorder();
@@ -812,8 +971,8 @@ async fn a_peer_that_sends_another_blob_is_denied_and_the_next_round_skips_it() 
     assert_counted(
         &handle,
         &[
-            r#"speculaire_peer_fetches_total{result="digest_mismatch"} 1"#,
-            r#"speculaire_peer_fetches_total{result="ok"} 1"#,
+            r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"} 1"#,
+            r#"speculaire_peer_fetches_total{result="ok",zone="none"} 1"#,
         ],
     );
     // The fetch is over: the clock jumps the denial, which a loaded host's fetch of the next round could outlast.

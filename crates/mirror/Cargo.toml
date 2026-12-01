@@ -27,6 +27,7 @@ secrecy.workspace = true
 serde_json.workspace = true
 speculaire-oci.workspace = true
 speculaire-pki.workspace = true
+speculaire-reflect.workspace = true
 speculaire-registry.workspace = true
 speculaire-runtime.workspace = true
 speculaire-time.workspace = true

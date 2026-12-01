@@ -1,4 +1,4 @@
-//! The metered body, alone.
+//! The metered body, and the `zone` label, alone.
 
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Body as _;
@@ -22,4 +22,23 @@ async fn a_metered_body_tells_its_size_and_its_end_as_the_body_it_wraps() {
     assert!(!body.is_end_stream());
     body.frame().await.unwrap().unwrap();
     assert!(body.is_end_stream());
+}
+
+#[test]
+fn a_peer_is_in_the_same_zone_only_when_both_have_that_zone() {
+    let (a, b): (Zone, Zone) = ("a".parse().unwrap(), "b".parse().unwrap());
+    let cases = [
+        (Some(&a), Some(&a), Proximity::Same),
+        (Some(&a), Some(&b), Proximity::Other),
+        (Some(&a), None, Proximity::Unzoned),
+        (None, Some(&a), Proximity::Unzoned),
+        (None, None, Proximity::Unzoned),
+    ];
+    for (here, there, expected) in cases {
+        assert_eq!(
+            Proximity::between(here, there),
+            expected,
+            "{here:?} {there:?}"
+        );
+    }
 }

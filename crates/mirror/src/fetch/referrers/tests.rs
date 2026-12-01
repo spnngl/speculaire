@@ -142,6 +142,7 @@ async fn an_unlinked_fetcher_or_a_holder_without_an_index_lists_nothing() {
     let gone = Holder {
         node: "node-gone".to_owned(),
         address: closed.local_addr().unwrap(),
+        zone: None,
     };
     drop(closed);
     let none = holder(&mut nodes, "node-none", &[]).await;
