@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use e2e::logs::{Entry, Level, tail};
 use e2e::node::{CONFIG, DropIn, POLICY, STATE};
+use e2e::prewarm::SEEDS;
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
 use e2e::{Cluster, IpFamily, Runtime};
 use speculaire_oci::chain::of_config;
@@ -1057,7 +1058,7 @@ fn prewarmed(worker: &Worker, runnable: &str) {
     let prewarm = cluster.prewarm().unwrap();
     // A round waits for its seeds to announce every layer (D185): a seed that kept a layer's snapshot after an earlier
     // removal fetches its blob to announce it (D195).
-    let written = prewarm.write(&[runnable], 300).unwrap();
+    let written = prewarm.write(&[runnable], SEEDS, 300).unwrap();
     // The pull's fetch through the mirror verifies it (D152); the images held at the start verify under `event`.
     let allowed = || {
         count(

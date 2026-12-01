@@ -716,7 +716,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Measured** (locally, before the first run): `syft` lists 461 packages for the two binaries. `speculaire verify` in a container without a runtime, with this policy pointed at the fixtures' recorded provenance and `attest-sbom` cases, prints `allow`, with the provenance and SBOM checks passing.
 - **Revisit when:** the tag's run gains packages, tarballs or the reproducible double build; GitHub's attestations leave the public-good Sigstore instance; a node needs an image that runs without root.
 
-## D159: The e2e suites wait less, CRI-O's relay suite runs in the IPv4 pass only, and the suites build while the cluster comes up (amends D94, D130; amended by D190)
+## D159: The e2e suites wait less, CRI-O's relay suite runs in the IPv4 pass only, and the suites build while the cluster comes up (amends D94, D130; amended by D190, D225)
 
 - **Decision:**
   - **Shorter waits:** the rate-limit suite's window is 45 s, not 120 s: still longer than discovery's first backoff step, 30 s (D128), so a pause that ignored `Retry-After` still shows. A test that waits for an agent to read a changed file sets that node's `config.poll_interval` to 1 s while it lives: the relay suite on CRI-O, the reflector's rotated certificate, the outage suite's late certificate. The corrupted-blob test of `fetch.rs` delays C by 300 ms, not 1 s; the relay's kill test throttles its proxy to 5 MB/s, not 2. Each still checks what it did.
@@ -904,7 +904,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -965,3 +965,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `docs/research/agent-memory.md`'s run, aarch64, 4 runs each: the puller's peak `anon` falls 63–71 → 19–22 MiB, the holder's 16–27 → 8–10 MiB, with the time to last byte unchanged, p50 67–70 ms.
   - Two clean `cargo auditable` builds of the aarch64 binary give the same SHA-256 (D27).
 - **Revisit when:** a memory-safety advisory hits a crate or C library the agent runs, or the workspace allows `unsafe_code`.
+
+## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208)
+
+- **Decision:**
+  - **Zones:** `e2e/tests/zones.rs` labels the nodes `topology.kubernetes.io/zone` with `kubectl label` while the agents run: the reflectors' nodes `west`, the second worker `east` or none. Each labelled agent then reloads with `zone = ""` and again with `"auto"`, which reads its `Node` at once (D223), instead of waiting up to 66 s for its next read. A guard removes every label, puts each node's config back and has each agent read again, pass or fail; each test first checks that no node has a label.
+  - **Tests:** one cluster state each: every agent learns its zone and each reflector counts 2; a pull whose zone holds the image takes no byte from the other zone; under `"prefer"` it crosses when its zone holds none; under `"only"` it goes upstream; a wave with `prewarm.seeds = 1` sends upstream one seed per zone and the rest of `west` gets it from its seed; an agent without a zone fetches under `zone="none"` and, under `"only"`, gets no holder of a zone.
+  - **Where:** every leg's IPv4 pass (D190), but the pull requests' DaemonSet leg, which `SPECULAIRE_E2E_SKIP=zones` leaves it out of (D208). `e2e::prewarm::Prewarm::write` takes `prewarm.seeds`, and `Upstream::blob_gets_by_node` attributes upstream's blob `GET`s to nodes for both suites.
+- **Because:**
+  - kind creates its nodes without a zone, and kubelet sets labels only at registration; a label added later is what the agent of a cloud node reads at start, through the same `GET`.
+  - The tests reach every zone rule D219 to D223 added through the agents, the reflectors and the upstream's log, as `fetch.rs` does for peers.
+  - The pull requests' DaemonSet leg already took 19.2–21.7 min across M9's pull requests, and 22.4 min with the suite; the pull requests' unit legs run the same tests on the same containerd.
+- **Measured:** locally, containerd 2.4, aarch64: the suite takes 49.5 s, 0.15 s from the reload to every agent knowing its zone. In CI (run 46759034346) it took 68 s on the DaemonSet leg, and the pull requests' unit legs 14.5–17.8 min, CRI-O on x86_64 the slowest. Against a reflector that ignores `"only"` and puts every agent in one prewarm group, `a_wave_seeds_each_zone`, `agents_without_a_zone` and `only_never_crosses` fail.
+- **Cost:** about 50 s to 70 s per leg; a pull request sees a zone bug that only the chart's pods show on `main`.
+- **Revisit when:** a leg passes its budget, 18 min for the unit's and 21 min for the DaemonSet's, or kind sets a zone at creation.

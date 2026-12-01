@@ -13,6 +13,10 @@ on:
         description: 'The matrix''s exclude, as JSON: `[{"leg":{"newest":false}}]` keeps the newest containerd and CRI-O (D113)'
         type: string
         default: "[]"
+      skip:
+        description: The suites to leave out, SPECULAIRE_E2E_SKIP, such as `zones`
+        type: string
+        default: ""
       dual:
         description: Whether each leg runs the suites again on a dual-stack cluster (D94, D190)
         type: boolean
@@ -50,6 +54,7 @@ jobs:
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "36.2"
       SPECULAIRE_E2E_INSTALL: ${{ inputs.install }}
+      SPECULAIRE_E2E_SKIP: ${{ inputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

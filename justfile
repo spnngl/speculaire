@@ -706,16 +706,25 @@ e2e-up runtime version kubernetes="": e2e-tools
     fi
 
 # Run the suites against the cluster of `just e2e-up`; arguments go to the test binary: just e2e-test crio 1.37 '' a_pod_runs.
-# SPECULAIRE_E2E_SUITE names the one suite to run, such as `prewarm`.
+# SPECULAIRE_E2E_SUITE names the one suite to run, such as `prewarm`; SPECULAIRE_E2E_SKIP, the suites to leave out.
 e2e-test runtime version kubernetes="" *args:
     #!/usr/bin/env bash
     set -euo pipefail
     eval "$({{ just_executable() }} e2e-cluster {{ runtime }} {{ version }} {{ quote(kubernetes) }})"
     export PATH="{{ e2e_path }}:$PATH"
+    suites=()
+    if [[ -n "${SPECULAIRE_E2E_SUITE:-}" ]]; then
+        suites=(--test "$SPECULAIRE_E2E_SUITE")
+    elif [[ -n "${SPECULAIRE_E2E_SKIP:-}" ]]; then
+        for file in e2e/tests/*.rs; do
+            suite=$(basename "$file" .rs)
+            [[ " $SPECULAIRE_E2E_SKIP " == *" $suite "* ]] || suites+=(--test "$suite")
+        done
+    fi
     SPECULAIRE_E2E_CLUSTER="$cluster" SPECULAIRE_E2E_RUNTIME='{{ runtime }}' SPECULAIRE_E2E_RELEASE="$release" \
         SPECULAIRE_E2E_KUBERNETES="$kubernetes" SPECULAIRE_E2E_IP_FAMILY="$family" SPECULAIRE_E2E_SCRAPES="$scrapes" \
         SPECULAIRE_E2E_INSTALL="$install" SPECULAIRE_E2E_CHART="{{ e2e_chart }}" \
-        cargo test -p e2e --locked ${SPECULAIRE_E2E_SUITE:+--test "$SPECULAIRE_E2E_SUITE"} -- --ignored --test-threads=1 {{ args }}
+        cargo test -p e2e --locked ${suites[@]+"${suites[@]}"} -- --ignored --test-threads=1 {{ args }}
     # The suites scrape each agent before they stop it; this scrapes the agents the last suite left running (D182).
     mkdir -p "$scrapes"
     accept='Accept: application/vnd.google.protobuf; proto=io.prometheus.client.MetricFamily; encoding=delimited'

@@ -2,6 +2,7 @@
 //! second, and reads what each node's runtime lists.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use crate::registry::fail;
@@ -11,6 +12,9 @@ use crate::{Cluster, Failure};
 const CONFIG: &str = "/etc/speculaire/config.toml";
 /// Where [`Cluster::prewarm`] keeps a reflector's config to put it back.
 const SAVED: &str = "/etc/speculaire/config.toml.prewarm";
+/// `prewarm.seeds` of the reference config: per zone, and the cluster has none unless a suite labels its nodes
+/// (D220).
+pub const SEEDS: NonZeroU32 = NonZeroU32::new(2).expect("2 is not zero");
 /// How long the reflectors may take to count every agent.
 const STREAMING: Duration = Duration::from_secs(60);
 
@@ -110,13 +114,18 @@ impl Cluster {
 }
 
 impl Prewarm<'_> {
-    /// Writes `images` as both reflectors' `prewarm.images`, with `prewarm.seeds = 2` and `seed_timeout` seconds of
-    /// `prewarm.seed_timeout`, for their next poll; returns when the first write began.
+    /// Writes `images` as both reflectors' `prewarm.images`, with `seeds` of `prewarm.seeds` and `seed_timeout` seconds
+    /// of `prewarm.seed_timeout`, for their next poll; returns when the first write began.
     ///
     /// # Errors
     ///
     /// When a node's command fails.
-    pub fn write(&self, images: &[&str], seed_timeout: u64) -> Result<Instant, Failure> {
+    pub fn write(
+        &self,
+        images: &[&str],
+        seeds: NonZeroU32,
+        seed_timeout: u64,
+    ) -> Result<Instant, Failure> {
         let list = images
             .iter()
             .map(|image| format!("\"{image}\""))
@@ -125,9 +134,9 @@ impl Prewarm<'_> {
         // `sed -i` renames its output over the file: a poll reads the old config or the new one.
         let script = format!(
             "sed -i -e '/^\\[prewarm\\]$/,/^\\[/ {{ s|^#\\{{0,1\\}}images = .*$|images = [{list}]|; \
-             s|^#\\{{0,1\\}}seeds = [0-9]*$|seeds = 2|; \
+             s|^#\\{{0,1\\}}seeds = [0-9]*$|seeds = {seeds}|; \
              s|^#\\{{0,1\\}}seed_timeout = [0-9]*$|seed_timeout = {seed_timeout}|; }}' {CONFIG} \
-             && grep -qF 'images = [{list}]' {CONFIG} && grep -q '^seeds = 2$' {CONFIG} \
+             && grep -qF 'images = [{list}]' {CONFIG} && grep -q '^seeds = {seeds}$' {CONFIG} \
              && grep -q '^seed_timeout = {seed_timeout}$' {CONFIG}"
         );
         let written = Instant::now();
