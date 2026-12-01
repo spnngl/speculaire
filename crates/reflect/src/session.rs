@@ -114,7 +114,8 @@ impl Session {
             stream: self.index.join(&self.peer, hello.peer, hello.zone.clone()),
             next: None,
             synced: false,
-            outbox: (hello.version >= PUSH_VERSION).then(|| self.streams.open(&self.peer)),
+            outbox: (hello.version >= PUSH_VERSION)
+                .then(|| self.streams.open(&self.peer, hello.zone.clone())),
         })
     }
 }

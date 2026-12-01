@@ -35,7 +35,7 @@ These words have one meaning everywhere: in code, docs, metrics and commits.
 | *gate* | The NRI `CreateContainer` handler. It only reads local state and never touches the network. |
 | *node identity* | The node name in the kubelet client certificate, `CN=system:node:<name>` (D16). |
 | *withhold, never forge* | The trust rule for peers. A peer can fail to provide content, but cannot get bad bytes accepted, because everything is checked against its digest or its signature. |
-| *seed* | One of the `prewarm.seeds` agents a member picks for an image of `prewarm.images`, the first to get its `Prewarm` (D51, D181). |
+| *seed* | One of the `prewarm.seeds` agents of a zone a member picks for an image of `prewarm.images`, the first of the zone to get its `Prewarm` (D51, D181, D220). |
 | *wave* | One prewarm of one image across the agents streaming to a member: its seeds, then rounds of other agents, each released once the round before announced the image (D185, D186). |
 
 ## Components
@@ -101,7 +101,7 @@ The verifier works asynchronously, so the gate never waits on the network.
 
 ### Prewarm
 1. The reflector config holds the list and pushes it to agents as `Prewarm` on the `Announce` stream (D26).
-2. Every member resolves each image through the *registry config* to its platform manifests and layers, and starts a *wave*. It picks the same few *seeds*, which pull from upstream. Once each seed has announced every layer of one platform manifest, or after `prewarm.seed_timeout`, it releases a round of up to 4 agents per agent already sent to; each round is released once the one before announced, or timed out, and agents that connect after the last round get the `Prewarm` at once (D51, D185, D186).
+2. Every member resolves each image through the *registry config* to its platform manifests and layers, and starts a *wave*. In each zone it picks the same few *seeds*, which pull from upstream. Once each seed has announced every layer of one platform manifest, or after `prewarm.seed_timeout`, it releases a round of up to 4 of the zone's agents per agent of the zone already sent to; each round is released once the zone's one before announced, or timed out, and agents that connect after the last round get the `Prewarm` at once (D51, D185, D186, D220).
 3. Agents pull with CRI `PullImage`, which goes through the mirror, one image at a time and only while the image filesystem is below `prewarm.max_disk_percent` (D188). On containerd, each agent pins what it prewarms with the `io.cri-containerd.pinned=pinned` label (containerd v2.4.2 `internal/cri/labels/labels.go:46-49`) so kubelet GC skips it, marks the pin `speculaire.prewarm=pinned`, and unpins once no member's list names the image. CRI-O has no such label, and the agent does not pin there (D65, D191).
 4. Artifacts and verdicts are prewarmed along with the images.
 

@@ -9,6 +9,10 @@ use tokio::sync::Notify;
 use crate::metrics::{self, Stage};
 use crate::push::{LIST_CAP, PrewarmList};
 use crate::sync::{Mutex, MutexGuard};
+use crate::zone::Zone;
+
+/// The nodes streaming, by zone; `None` holds those without one.
+pub(crate) type Zones = HashMap<Option<Zone>, Vec<Arc<str>>>;
 
 /// Why a push was not queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -65,9 +69,9 @@ struct Open {
 }
 
 impl Streams {
-    /// A new outbox for `node`'s stream, which replaces that of its earlier stream. It holds the list and the released
-    /// images, sent after the `Hello`'s answer (D186).
-    pub(crate) fn open(&self, node: &Arc<str>) -> Arc<Outbox> {
+    /// A new outbox for `node`'s stream in `zone`, which replaces that of its earlier stream. It holds the list and the
+    /// released images, sent after the `Hello`'s answer (D186).
+    pub(crate) fn open(&self, node: &Arc<str>, zone: Option<Zone>) -> Arc<Outbox> {
         let mut open = self.lock();
         let outbox = Arc::new(Outbox {
             pending: Mutex::new(Pending {
@@ -75,6 +79,7 @@ impl Streams {
                 images: open.released.clone(),
             }),
             queued: Notify::new(),
+            zone,
         });
         open.outboxes.insert(Arc::clone(node), Arc::clone(&outbox));
         let released = open.released.len() as u64;
@@ -95,9 +100,16 @@ impl Streams {
         }
     }
 
-    /// The nodes with a stream that takes pushes.
-    pub(crate) fn nodes(&self) -> Vec<Arc<str>> {
-        self.lock().outboxes.keys().cloned().collect()
+    /// The nodes with a stream that takes pushes, by the zone of each stream.
+    pub(crate) fn zones(&self) -> Zones {
+        let mut zones = Zones::new();
+        for (node, outbox) in &self.lock().outboxes {
+            zones
+                .entry(outbox.zone.clone())
+                .or_default()
+                .push(Arc::clone(node));
+        }
+        zones
     }
 
     /// Queues a `Prewarm` of `image` for `node`'s stream, as [`Pushes::prewarm`].
@@ -145,6 +157,8 @@ pub(crate) struct Outbox {
     pending: Mutex<Pending>,
     /// Woken when something is queued; a wake with nobody waiting is kept for the next wait.
     queued: Notify,
+    /// The zone the stream's `Hello` said, whose rounds its waves go in (D220).
+    zone: Option<Zone>,
 }
 
 /// What an [`Outbox`] holds.
@@ -208,7 +222,7 @@ mod tests {
         let pushes = Pushes::default();
         let node: Arc<str> = Arc::from("a");
         assert_eq!(pushes.prewarm("a", &image(0)), Err(PushError::NoStream));
-        let outbox = pushes.streams().open(&node);
+        let outbox = pushes.streams().open(&node, None);
         for n in 0..LIST_CAP {
             pushes.prewarm("a", &image(n)).unwrap();
         }
@@ -230,8 +244,8 @@ mod tests {
     fn a_later_stream_of_the_node_takes_its_pushes_over() {
         let pushes = Pushes::default();
         let node: Arc<str> = Arc::from("a");
-        let earlier = pushes.streams().open(&node);
-        let later = pushes.streams().open(&node);
+        let earlier = pushes.streams().open(&node, None);
+        let later = pushes.streams().open(&node, None);
         pushes.prewarm("a", &image(0)).unwrap();
         assert!(empty(&earlier.take()));
         // The earlier stream's end leaves the later one's outbox.

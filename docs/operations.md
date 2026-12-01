@@ -141,7 +141,7 @@ A reflector ends an agent's `Announce` stream with a `Refused` frame naming the 
 
 ## Prewarm
 
-A reflector resolves each `prewarm.images` entry through the node''s *registry config*, sends it to the seeds, then releases it in rounds (D185, D186). `speculaire_reflector_prewarm_waves_total{cause}` counts the waves started, and `speculaire_reflector_prewarm_sent_total{stage}` the `Prewarm`s queued.
+A reflector resolves each `prewarm.images` entry through the node''s *registry config*, sends it to the seeds, then releases it in rounds (D185, D186). Each zone gets its own `prewarm.seeds` seeds and rounds, the agents without a zone one more, so each image is pulled from upstream `prewarm.seeds` times per zone: 6 with 3 zones and the default 2 (D220). `speculaire_reflector_prewarm_waves_total{cause}` counts the waves started, and `speculaire_reflector_prewarm_sent_total{stage}` the `Prewarm`s queued.
 
 - **A round timed out** (`speculaire_reflector_prewarm_rounds_total{release="timeout"}`): some agent sent the image did not announce every layer of one platform manifest within `prewarm.seed_timeout`, and the next round went out anyway. Check that agent''s pull: a seed that cannot reach upstream, or a node whose platform the image lacks.
 - **A resolution failed** (`speculaire_reflector_prewarm_resolve_failures_total`): the reflector could not fetch the image''s manifests from upstream, and tries again, waiting up to 5 min; the warning log `cannot resolve a prewarm.images entry` names the reference and the error. Check the reference and the control-plane node''s registry config and credentials.
