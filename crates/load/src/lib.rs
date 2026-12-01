@@ -159,6 +159,8 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
         host: first.address.ip().to_string(),
         port: first.address.port(),
         peer: None,
+        // The simulated agents say no zone; the sender gone keeps it.
+        zone: tokio::sync::watch::channel(None).1,
     };
     tracing::info!("connecting the agents");
     let begin = Instant::now();

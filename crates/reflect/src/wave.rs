@@ -400,7 +400,7 @@ mod tests {
         fn connect(&mut self, node: &str) {
             let stream = self
                 .index
-                .join(node, SocketAddr::from(([10, 0, 0, 1], 9000)));
+                .join(node, SocketAddr::from(([10, 0, 0, 1], 9000)), None);
             let outbox = self.streams.open(&Arc::from(node));
             self.agents.insert(node.to_owned(), (stream, outbox));
         }

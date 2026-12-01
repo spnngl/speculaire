@@ -13,7 +13,8 @@ use speculaire_reflect::prewarm::Plan;
 use speculaire_verify::Glob;
 pub use value::{
     Absolute, ByteSize, Interval, InvalidValue, LogFilter, Loopback, MaxUploads, NodeName,
-    PeerAddress, Percent, PrewarmImages, ReflectorUrl, RegistryName, Span, TrustedRoot, TufUrl,
+    PeerAddress, PeerZone, Percent, PrewarmImages, ReflectorUrl, RegistryName, Span, TrustedRoot,
+    TufUrl,
 };
 
 /// Where the agent reads its settings when `--config` names no other file (D30).
@@ -130,6 +131,7 @@ impl Config {
                     max_uploads: _,
                     stall_timeout: _,
                     deny_ttl: _,
+                    zone: _,
                 },
             blob_cache:
                 BlobCache {
@@ -562,6 +564,8 @@ pub struct Peer {
     pub stall_timeout: Interval,
     /// How long a peer that sent a wrong digest is skipped (D52).
     pub deny_ttl: Span,
+    /// The node's zone (D196, D219).
+    pub zone: PeerZone,
 }
 
 impl Default for Peer {
@@ -571,6 +575,7 @@ impl Default for Peer {
             max_uploads: MaxUploads::Auto,
             stall_timeout: Interval::from_secs(5),
             deny_ttl: Span::from_secs(600),
+            zone: PeerZone::Auto,
         }
     }
 }
@@ -911,6 +916,27 @@ mod tests {
     }
 
     #[test]
+    fn peer_zone_is_auto_none_or_a_zone_and_says_only_a_zone() {
+        let zone =
+            |value: &str| parse(&format!("[peer]\nzone = \"{value}\"\n")).map(|c| c.peer.zone);
+        assert_eq!(zone("auto").unwrap(), PeerZone::Auto);
+        assert_eq!(zone("").unwrap(), PeerZone::None);
+        let named = zone("eu-west-1a").unwrap();
+        assert_eq!(named, PeerZone::Named("eu-west-1a".parse().unwrap()));
+        assert!(zone("AUTO ").is_err());
+        // Until the agent reads its `Node`, `auto` says no zone (D219).
+        assert_eq!(
+            [PeerZone::Auto.zone(), PeerZone::None.zone(), named.zone()],
+            [None, None, Some("eu-west-1a".parse().unwrap())]
+        );
+        // Each writes back as the text it parses from.
+        assert_eq!(
+            [PeerZone::Auto, PeerZone::None, named].map(|zone| zone.to_string()),
+            ["auto", "", "eu-west-1a"]
+        );
+    }
+
+    #[test]
     fn errors_name_the_key_and_its_position() {
         let cases = [
             (
@@ -948,6 +974,7 @@ mod tests {
                 "peer.max_uploads",
                 "integer from 1",
             ),
+            ("[peer]\nzone = \"eu-west-\"\n", "peer.zone", "a zone"),
             (
                 "[[reflector.members]]\nnode = \"cp-1\"\naddress = \"10.0.0.1\"\n",
                 "reflector.members[0].address",

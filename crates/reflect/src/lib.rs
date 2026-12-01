@@ -26,6 +26,7 @@ pub use seed::seeds;
 pub use server::{
     LOOKUP_PEERS, Limits, Member, PROTOCOL_VERSION, Reflector, SNAPSHOT_CHUNK, Settings,
 };
+pub use zone::{InvalidZone, Zone};
 
 mod index;
 mod key;
@@ -35,6 +36,7 @@ mod server;
 mod session;
 mod sync;
 mod wave;
+mod zone;
 
 /// The reflector API's messages, generated from `proto/`.
 #[expect(

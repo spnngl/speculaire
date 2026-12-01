@@ -19,10 +19,10 @@ use speculaire_reflect::client::{
 use speculaire_reflect::frame::{self, Reader};
 use speculaire_reflect::proto::{self, agent_message, reflector_message};
 use speculaire_reflect::push::Push;
-use speculaire_reflect::{Member, PushError, Reflector, Settings, connect};
+use speculaire_reflect::{Member, PushError, Reflector, Settings, Zone, connect};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 /// A cluster of two reflectors, the second behind the load balancer.
@@ -79,9 +79,32 @@ impl Test {
         }
     }
 
-    /// The client of `node`, holding `holdings`, with `peer.address` set to `peer`; it drops what members push.
+    /// The client of `node`, holding `holdings`, with `peer.address` set to `peer`, in no zone; it drops what members
+    /// push.
     fn agent(&self, node: &str, holdings: &Arc<Holdings>, peer: Option<SocketAddr>) -> Client {
         self.pushed(node, holdings, peer, mpsc::channel(1).0)
+    }
+
+    /// The client of `node`, holding `holdings`, in the zone `zone` holds; it drops what members push.
+    fn zoned(
+        &self,
+        node: &str,
+        holdings: &Arc<Holdings>,
+        zone: watch::Receiver<Option<Zone>>,
+    ) -> Client {
+        let balancer = self.members[1].address;
+        let config = Config {
+            host: balancer.ip().to_string(),
+            port: balancer.port(),
+            peer: None,
+            zone,
+        };
+        Client::spawn(
+            config,
+            credentials(&self.cluster, &self.dir, node),
+            Arc::clone(holdings),
+            mpsc::channel(1).0,
+        )
     }
 
     /// The client of `node`, as [`Self::agent`], handing what members push to `pushes`.
@@ -97,6 +120,7 @@ impl Test {
             host: balancer.ip().to_string(),
             port: balancer.port(),
             peer,
+            zone: unzoned(),
         };
         Client::spawn(
             config,
@@ -108,6 +132,22 @@ impl Test {
 
     /// The nodes and addresses each reflector returns for `digest`, asked as `observer`.
     async fn lookups(&self, digest: &Digest) -> Vec<Vec<(String, String)>> {
+        self.answers(digest)
+            .await
+            .into_iter()
+            .map(|answer| {
+                let mut peers: Vec<(String, String)> = answer
+                    .into_iter()
+                    .map(|peer| (peer.node, peer.address))
+                    .collect();
+                peers.sort();
+                peers
+            })
+            .collect()
+    }
+
+    /// The holders each reflector returns for `digest`, asked as `observer`.
+    async fn answers(&self, digest: &Digest) -> Vec<Vec<proto::Peer>> {
         let credentials = credentials(&self.cluster, &self.dir, "observer");
         let mut answers = Vec::new();
         for member in &self.members {
@@ -133,13 +173,7 @@ impl Test {
             else {
                 panic!("{answer:?} answers a lookup");
             };
-            let mut peers: Vec<(String, String)> = response
-                .peers
-                .into_iter()
-                .map(|peer| (peer.node, peer.address))
-                .collect();
-            peers.sort();
-            answers.push(peers);
+            answers.push(response.peers);
         }
         answers
     }
@@ -182,6 +216,11 @@ fn credentials(cluster: &Cluster, dir: &TempDir, node: &str) -> Arc<Credentials>
     credentials.load_identity(&certificate).unwrap();
     credentials.load_authority(&ca).unwrap();
     credentials
+}
+
+/// No zone, from a sender gone at once: the zone never changes.
+fn unzoned() -> watch::Receiver<Option<Zone>> {
+    watch::channel(None).1
 }
 
 fn digest(n: u32) -> Digest {
@@ -240,6 +279,46 @@ async fn an_agent_announces_to_every_member_and_keeps_both_maps_the_same() {
     b.stop().await;
 }
 
+/// The default `config.poll_interval`: a zone set in the config reaches the client within one (D30).
+const POLL_INTERVAL: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn a_new_zone_reopens_each_stream_with_it() {
+    let test = Test::start(&[]).await;
+    let holdings = Arc::new(Holdings::default());
+    holdings.add(Source::Content, &digest(1));
+    let (zone, zones) = watch::channel(Some("a".parse::<Zone>().unwrap()));
+    let a = test.zoned("node-a", &holdings, zones);
+    let peer = SocketAddr::from(([127, 0, 0, 1], PEER_PORT));
+    let in_zone = |name: &str| proto::Peer {
+        node: "node-a".to_owned(),
+        address: peer.to_string(),
+        zone: name.to_owned(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while test.answers(&digest(1)).await != [[in_zone("a")], [in_zone("a")]] {
+        assert!(
+            Instant::now() < deadline,
+            "node-a never announced in zone a"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    zone.send_replace(Some("b".parse().unwrap()));
+    let deadline = Instant::now() + POLL_INTERVAL;
+    loop {
+        let answers = test.answers(&digest(1)).await;
+        if answers == [[in_zone("b")], [in_zone("b")]] {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{answers:?} after the zone moved to b"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    a.stop().await;
+}
+
 #[tokio::test]
 async fn peer_address_overrides_the_address_found() {
     let test = Test::start(&[]).await;
@@ -260,6 +339,7 @@ async fn a_client_stopped_before_its_first_stream_fixes_no_peer_address() {
         host: "127.0.0.1".to_owned(),
         port: 1,
         peer: None,
+        zone: unzoned(),
     };
     let a = Client::spawn(
         config,
@@ -305,6 +385,7 @@ async fn a_client_stops_at_once_while_the_load_balancer_hangs() {
         host: address.ip().to_string(),
         port: address.port(),
         peer: None,
+        zone: unzoned(),
     };
     let a = Client::spawn(
         config,

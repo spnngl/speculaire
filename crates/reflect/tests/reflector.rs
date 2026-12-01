@@ -17,7 +17,9 @@ use speculaire_pki::testing::Cluster;
 use speculaire_reflect::frame::{self, FrameError, Reader};
 use speculaire_reflect::proto::{self, agent_message, reflector_message};
 use speculaire_reflect::push::{LIST_CAP, PrewarmList};
-use speculaire_reflect::{Limits, Member, PushError, Pushes, Reflector, Settings, connect};
+use speculaire_reflect::{
+    Limits, Member, PROTOCOL_VERSION, PushError, Pushes, Reflector, Settings, connect,
+};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -77,6 +79,21 @@ impl Test {
                 protocol_version: version,
                 node: hello.to_owned(),
                 peer_address: address_of(node).to_string(),
+                zone: String::new(),
+            }))
+            .await;
+        agent
+    }
+
+    /// A connection as `node` that announces, after its `Hello` of the current version in `zone`.
+    async fn zoned(&self, node: &str, zone: &str) -> Agent {
+        let mut agent = self.connection(node).await;
+        agent
+            .send(agent_message::Message::Hello(proto::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                node: node.to_owned(),
+                peer_address: address_of(node).to_string(),
+                zone: zone.to_owned(),
             }))
             .await;
         agent
@@ -173,6 +190,21 @@ impl Agent {
 
     /// The nodes a lookup of `digest` returns, by this agent's node.
     async fn lookup(&mut self, digest: &str) -> Vec<String> {
+        let mut peers: Vec<String> = self
+            .answer(digest)
+            .await
+            .into_iter()
+            .map(|peer| {
+                assert_eq!(peer.address, address_of(&peer.node).to_string());
+                peer.node
+            })
+            .collect();
+        peers.sort();
+        peers
+    }
+
+    /// The holders a lookup of `digest` returns, by this agent's node.
+    async fn answer(&mut self, digest: &str) -> Vec<proto::Peer> {
         let id = self.id;
         self.id += 1;
         self.send(agent_message::Message::Lookup(proto::LookupRequest {
@@ -184,16 +216,7 @@ impl Agent {
             panic!("a reply other than the lookup's answer");
         };
         assert_eq!(answer.id, id);
-        let mut peers: Vec<String> = answer
-            .peers
-            .into_iter()
-            .map(|peer| {
-                assert_eq!(peer.address, address_of(&peer.node).to_string());
-                peer.node
-            })
-            .collect();
-        peers.sort();
-        peers
+        answer.peers
     }
 
     /// Looks `digest` up until the lookup returns `expected`.
@@ -570,6 +593,7 @@ async fn each_limit_refuses_the_connection_and_counts() {
             protocol_version: 1,
             node: "d".to_owned(),
             peer_address: "node-d:7484".to_owned(),
+            zone: String::new(),
         }))
         .await;
     assert_eq!(named.refusal().await, proto::Reason::Address);
@@ -605,10 +629,44 @@ async fn an_announcement_must_start_with_one_hello() {
             protocol_version: 1,
             node: "b".to_owned(),
             peer_address: address_of("b").to_string(),
+            zone: String::new(),
         }))
         .await;
     assert_eq!(twice.refusal().await, proto::Reason::Malformed);
     assert_eq!(test.rejected("malformed"), "2");
+}
+
+#[tokio::test]
+async fn a_hello_whose_zone_is_not_a_zone_is_malformed_and_counted() {
+    let test = Test::start(settings()).await;
+    let mut agent = test.zoned("a", "eu west").await;
+    assert_eq!(agent.refusal().await, proto::Reason::Malformed);
+    assert_eq!(test.rejected("malformed"), "1");
+}
+
+#[tokio::test]
+async fn a_lookup_names_the_zone_of_each_holder() {
+    let test = Test::start(settings()).await;
+    let mut a = test.zoned("a", "eu-west-1a").await;
+    a.snapshot(vec![digest(1)], 0).await;
+    let mut b = test.zoned("b", "").await;
+    b.snapshot(vec![digest(1)], 0).await;
+    let mut asking = test.agent("c", "c", 1).await;
+    asking.wait_lookup(&digest(1), &["a", "b"]).await;
+    let mut zones: Vec<(String, String)> = asking
+        .answer(&digest(1))
+        .await
+        .into_iter()
+        .map(|peer| (peer.node, peer.zone))
+        .collect();
+    zones.sort();
+    assert_eq!(
+        zones,
+        [
+            ("a".to_owned(), "eu-west-1a".to_owned()),
+            ("b".to_owned(), String::new())
+        ]
+    );
 }
 
 #[tokio::test]

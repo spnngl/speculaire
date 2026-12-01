@@ -15,6 +15,7 @@ use roaring::RoaringBitmap;
 use crate::key::Key;
 use crate::metrics::IndexSeries;
 use crate::sync::{Mutex, MutexGuard};
+use crate::zone::Zone;
 
 /// The index, shared by every stream and lookup.
 #[derive(Debug, Default)]
@@ -44,6 +45,7 @@ pub(crate) enum Refused {
 pub(crate) struct Holder {
     pub(crate) node: Arc<str>,
     pub(crate) peer: SocketAddr,
+    pub(crate) zone: Option<Zone>,
 }
 
 #[derive(Debug, Default)]
@@ -67,6 +69,8 @@ struct Inner {
 struct Agent {
     node: Arc<str>,
     peer: SocketAddr,
+    /// As the stream's `Hello` said (D219).
+    zone: Option<Zone>,
     stream: u64,
     digests: RoaringBitmap,
     /// The chunks of a snapshot not yet ended.
@@ -82,8 +86,8 @@ struct Holders {
 }
 
 impl Index {
-    /// Opens a stream for `node`, whose peer API is at `peer`: it takes over the node's entry and empties it.
-    pub(crate) fn join(&self, node: &str, peer: SocketAddr) -> Stream {
+    /// Opens a stream for `node` in `zone`, whose peer API is at `peer`: it takes over the node's entry and empties it.
+    pub(crate) fn join(&self, node: &str, peer: SocketAddr, zone: Option<Zone>) -> Stream {
         let mut inner = self.lock();
         inner.streams += 1;
         let id = inner.streams;
@@ -91,6 +95,7 @@ impl Index {
             inner.empty(slot);
             let agent = inner.agent(slot);
             agent.peer = peer;
+            agent.zone = zone;
             agent.stream = id;
             Arc::clone(&agent.node)
         } else {
@@ -98,6 +103,7 @@ impl Index {
             let agent = Agent {
                 node: Arc::clone(&name),
                 peer,
+                zone,
                 stream: id,
                 digests: RoaringBitmap::new(),
                 staged: RoaringBitmap::new(),
@@ -246,6 +252,7 @@ impl Index {
             .map(|agent| Holder {
                 node: Arc::clone(&agent.node),
                 peer: agent.peer,
+                zone: agent.zone.clone(),
             })
             .collect()
     }
@@ -503,6 +510,10 @@ mod tests {
         SocketAddr::from(([10, 0, 0, n], 7484))
     }
 
+    fn zone(name: &str) -> Zone {
+        name.parse().unwrap()
+    }
+
     fn held(pairs: &[(&str, &[u32])]) -> BTreeMap<String, BTreeSet<String>> {
         pairs
             .iter()
@@ -531,9 +542,9 @@ mod tests {
     #[test]
     fn a_snapshot_replaces_and_a_delta_changes_what_a_node_holds() {
         let index = Index::default();
-        let a = index.join("a", peer(1));
+        let a = index.join("a", peer(1), None);
         index.snapshot(&a, &[1, 2]).unwrap();
-        let b = index.join("b", peer(2));
+        let b = index.join("b", peer(2), None);
         index.snapshot(&b, &[2, 3]).unwrap();
         index.snapshot(&a, &[2, 4]).unwrap();
         assert_eq!(index.held(), held(&[("a", &[2, 4]), ("b", &[2, 3])]));
@@ -550,9 +561,9 @@ mod tests {
     #[test]
     fn a_later_stream_empties_the_entry_and_the_earlier_one_changes_nothing() {
         let index = Index::default();
-        let first = index.join("a", peer(1));
+        let first = index.join("a", peer(1), Some(zone("z1")));
         index.snapshot(&first, &[1]).unwrap();
-        let second = index.join("a", peer(2));
+        let second = index.join("a", peer(2), Some(zone("z2")));
         assert_eq!(index.held(), held(&[("a", &[])]));
         index.snapshot(&second, &[2]).unwrap();
         assert_eq!(index.snapshot(&first, &[3]), Err(Refused::Superseded));
@@ -567,7 +578,8 @@ mod tests {
             holders,
             [Holder {
                 node: Arc::from("a"),
-                peer: peer(2)
+                peer: peer(2),
+                zone: Some(zone("z2")),
             }]
         );
     }
@@ -575,9 +587,9 @@ mod tests {
     #[test]
     fn a_staged_digest_has_no_holder_and_keeps_its_number_until_unstaged() {
         let index = Index::default();
-        let a = index.join("a", peer(1));
+        let a = index.join("a", peer(1), None);
         index.snapshot(&a, &[1, 2]).unwrap();
-        let b = index.join("b", peer(2));
+        let b = index.join("b", peer(2), None);
         index.stage(&b, &[digest(2), digest(3)], 2).unwrap();
         assert_eq!(index.lookup(&digest(3), "c", 8), []);
         // `a` gives digest 2 up while `b` stages it.
@@ -587,7 +599,7 @@ mod tests {
         index.leave(&b);
         assert_eq!(index.held(), held(&[("a", &[1])]));
         assert_eq!(index.lock().digests.len(), 1);
-        let b = index.join("b", peer(2));
+        let b = index.join("b", peer(2), None);
         index.stage(&b, &[digest(2)], 2).unwrap();
         index.commit(&b).unwrap();
         assert_eq!(index.held(), held(&[("a", &[1]), ("b", &[2])]));
@@ -596,11 +608,11 @@ mod tests {
     #[test]
     fn a_closed_index_is_empty_and_the_earlier_streams_change_nothing() {
         let index = Index::default();
-        let a = index.join("a", peer(1));
+        let a = index.join("a", peer(1), None);
         index.snapshot(&a, &[1, 2]).unwrap();
         index.close();
         assert!(index.held().is_empty());
-        let later = index.join("a", peer(2));
+        let later = index.join("a", peer(2), None);
         index.snapshot(&later, &[3]).unwrap();
         assert_eq!(index.snapshot(&a, &[4]), Err(Refused::Superseded));
         index.leave(&a);
@@ -611,7 +623,7 @@ mod tests {
     fn freed_numbers_are_reused() {
         let index = Index::default();
         for round in 0..3 {
-            let a = index.join("a", peer(1));
+            let a = index.join("a", peer(1), None);
             index.snapshot(&a, &[round, round + 1]).unwrap();
             index.leave(&a);
         }
@@ -643,7 +655,7 @@ mod schedules {
                 let threads = streams.map(|(node, n, open)| {
                     let index = Arc::clone(&index);
                     shuttle::thread::spawn(move || {
-                        let stream = index.join(node, peer(n));
+                        let stream = index.join(node, peer(n), None);
                         let _ = index.snapshot(&stream, &[n.into(), 0]);
                         let _ =
                             index.apply(&stream, &[digest(u32::from(n) + 10)], &[digest(0)], 10);

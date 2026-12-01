@@ -27,7 +27,7 @@ use crate::message::Request;
 use crate::metrics::LookupSeries;
 use crate::proto::{self, reflector_message};
 use crate::push::Push;
-use crate::{Key, Member, connect};
+use crate::{Key, Member, Zone, connect};
 
 mod announce;
 mod backoff;
@@ -64,6 +64,9 @@ pub struct Config {
     pub port: u16,
     /// `peer.address` when set; otherwise the local IP of the first stream, on [`PEER_PORT`] (D36, D56).
     pub peer: Option<SocketAddr>,
+    /// The node's zone, which each stream's `Hello` says: a change ends every stream, and the next says it (D219).
+    /// A sender gone keeps the last zone.
+    pub zone: watch::Receiver<Option<Zone>>,
 }
 
 /// An agent that announced a digest.
@@ -73,6 +76,8 @@ pub struct Peer {
     pub node: String,
     /// Where its peer API listens.
     pub address: SocketAddr,
+    /// Its zone, as its `Hello` said (D219).
+    pub zone: Option<Zone>,
 }
 
 /// What a member pushed (D184).
@@ -303,7 +308,8 @@ fn ask(queue: mpsc::Sender<Ask>, digest: Key) -> BoxFuture<'static, Result<Vec<P
     .boxed()
 }
 
-/// The peers of a `Lookup` answer, without those whose node is empty or address is not `ip:port`.
+/// The peers of a `Lookup` answer, without those whose node is empty, address is not `ip:port`, or zone is neither
+/// empty nor a zone.
 #[must_use]
 pub fn peers(response: proto::LookupResponse) -> Vec<Peer> {
     response
@@ -311,9 +317,11 @@ pub fn peers(response: proto::LookupResponse) -> Vec<Peer> {
         .into_iter()
         .filter_map(|peer| {
             let address = peer.address.parse().ok()?;
+            let zone = Zone::optional(&peer.zone).ok()?;
             (!peer.node.is_empty()).then_some(Peer {
                 node: peer.node,
                 address,
+                zone,
             })
         })
         .collect()
@@ -520,7 +528,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answers_keep_only_entries_with_a_node_and_an_ip_and_port() {
+    fn answers_keep_only_entries_with_a_node_an_ip_and_port_and_a_zone_or_none() {
         let entry = |node: &str, address: &str| (node.to_owned(), address.to_owned());
         let entries = [
             entry("a", "10.0.0.1:7481"),
@@ -536,11 +544,28 @@ mod tests {
                 .map(|(node, address)| proto::Peer {
                     node: node.clone(),
                     address: address.clone(),
+                    zone: String::new(),
                 })
                 .collect(),
         });
         let nodes: Vec<&str> = kept.iter().map(|peer| peer.node.as_str()).collect();
         assert_eq!(nodes, ["a", "e"]);
+        let zoned = |zone: &str| {
+            peers(proto::LookupResponse {
+                id: 0,
+                peers: vec![proto::Peer {
+                    node: "a".to_owned(),
+                    address: "10.0.0.1:7481".to_owned(),
+                    zone: zone.to_owned(),
+                }],
+            })
+        };
+        assert_eq!(zoned("")[0].zone, None);
+        assert_eq!(
+            zoned("eu-west-1a")[0].zone,
+            Some("eu-west-1a".parse().unwrap())
+        );
+        assert_eq!(zoned("eu west"), []);
         let kept = members(proto::MembersResponse {
             members: entries
                 .iter()

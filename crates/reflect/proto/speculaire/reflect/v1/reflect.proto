@@ -45,6 +45,9 @@ message Hello {
   string node = 2;
   // `ip:port` of the agent's peer API.
   string peer_address = 3;
+  // The node's zone, a Kubernetes label value; empty for none (D196, D219). A new zone ends the connection, and the
+  // next one says it.
+  string zone = 4;
 }
 
 // Every digest the agent holds, in chunks; the chunk with `last` replaces what the reflector held for it.
@@ -91,6 +94,8 @@ message Peer {
   string node = 1;
   // `ip:port` of its peer API.
   string address = 2;
+  // Its zone, as its `Hello` said; empty for none (D219).
+  string zone = 3;
 }
 
 message MembersRequest {}

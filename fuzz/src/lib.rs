@@ -542,10 +542,11 @@ pub fn node_subject(data: &[u8]) {
 }
 
 /// Every message of the reflector API: the requests the reflector reads from an agent, and the answers and pushes the
-/// agent reads (D2, D97, D98, D105, D184).
+/// agent reads (D2, D97, D98, D105, D184, D219).
 ///
 /// Decoding and parsing never panic. A request or a push that parses encodes back to protobuf that parses to it again,
-/// a list holds at most `LIST_CAP` images, and every member or peer an answer keeps has a node. Text parses as a digest of a request exactly when it parses as a
+/// a list holds at most `LIST_CAP` images, and every member or peer an answer keeps has a node; a peer's zone parses
+/// again from its text. Text parses as a digest of a request exactly when it parses as a
 /// [`Digest`](speculaire_oci::reference::Digest), to the same digest.
 ///
 /// # Panics
@@ -577,7 +578,13 @@ pub fn reflect(data: &[u8]) {
         );
     }
     if let Ok(response) = LookupResponse::decode(data) {
-        assert!(peers(response).iter().all(|peer| !peer.node.is_empty()));
+        assert!(peers(response).iter().all(|peer| {
+            !peer.node.is_empty()
+                && peer
+                    .zone
+                    .as_ref()
+                    .is_none_or(|zone| zone.as_str().parse() == Ok(zone.clone()))
+        }));
     }
     if let Ok(prewarm) = proto::Prewarm::decode(data)
         && let Ok(push) = Push::try_from(prewarm)
