@@ -18,7 +18,7 @@ use speculaire_runtime::content::{self, Blob};
 use speculaire_runtime::images::{Images, Update};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::super::tests::{NAME, SETTINGS, Test};
 use super::*;
@@ -134,6 +134,7 @@ impl Nodes {
         Holder {
             node: node.to_owned(),
             address,
+            zone: None,
         }
     }
 
@@ -150,7 +151,11 @@ impl Nodes {
             speculaire_mirror::space::Space::new(u64::MAX),
             SETTINGS,
         );
-        peers.link(Arc::new(lookup), self.credentials(NODE));
+        peers.link(
+            Arc::new(lookup),
+            self.credentials(NODE),
+            watch::channel(None).1,
+        );
         Test::near(
             limits,
             |registry| vec![registry.endpoint()],
@@ -407,7 +412,8 @@ async fn a_peer_that_sends_wrong_bytes_is_denied_and_the_next_holder_gives_the_a
     assert_eq!(test.discover(&root).await.unwrap(), vec![held]);
     let rendered = handle.render();
     assert!(
-        rendered.contains(r#"speculaire_peer_fetches_total{result="digest_mismatch"} 1"#),
+        rendered
+            .contains(r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"} 1"#),
         "{rendered}"
     );
     assert_eq!(test.registry.requests(), Vec::<String>::new());

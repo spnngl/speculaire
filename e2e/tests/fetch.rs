@@ -111,7 +111,10 @@ fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused() {
     );
     // B's side: C's uploads also count the referrers lists other nodes' discovery asks for (D124, D126).
     let (errors, bytes) = (
-        nodes.metric(&nodes.b, r#"speculaire_peer_fetches_total{result="error"}"#),
+        nodes.metric(
+            &nodes.b,
+            r#"speculaire_peer_fetches_total{result="error",zone="none"}"#,
+        ),
         nodes.metric(&nodes.b, r#"speculaire_mirror_bytes_total{source="peer"}"#),
     );
     nodes.pulled(&nodes.b, &image);
@@ -119,7 +122,12 @@ fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused() {
         nodes.gets(&image).values().all(|&n| n == 2),
         "B did not fall through"
     );
-    assert!(nodes.metric(&nodes.b, r#"speculaire_peer_fetches_total{result="error"}"#) > errors);
+    assert!(
+        nodes.metric(
+            &nodes.b,
+            r#"speculaire_peer_fetches_total{result="error",zone="none"}"#
+        ) > errors
+    );
     assert_eq!(
         nodes.metric(&nodes.b, r#"speculaire_mirror_bytes_total{source="peer"}"#),
         bytes,
@@ -251,7 +259,7 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     nodes.cluster.corrupt_blob(&nodes.a, layer).unwrap();
     let mismatches = nodes.metric(
         &nodes.b,
-        r#"speculaire_peer_fetches_total{result="digest_mismatch"}"#,
+        r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"}"#,
     );
     {
         // C answers 300 ms late, past any hedge delay on kind's network, so A wins the race (D159).
@@ -273,7 +281,7 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     assert!(
         nodes.metric(
             &nodes.b,
-            r#"speculaire_peer_fetches_total{result="digest_mismatch"}"#
+            r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"}"#
         ) > mismatches
     );
     let logs = nodes.cluster.agent_logs(&nodes.b, None).unwrap();

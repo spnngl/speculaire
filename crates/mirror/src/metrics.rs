@@ -16,6 +16,7 @@ use metrics::{
     Counter, Gauge, Histogram, counter, describe_counter, describe_gauge, describe_histogram,
     gauge, histogram,
 };
+use speculaire_reflect::Zone;
 use tracing::Span;
 
 use crate::pulls::Body;
@@ -44,12 +45,14 @@ pub const UPLOADS_IN_FLIGHT: &str = "speculaire_peer_uploads_in_flight";
 pub const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
 /// `speculaire_peer_upload_seconds`: from a peer's request to the last byte of the blob body sent.
 pub const UPLOAD_SECONDS: &str = "speculaire_peer_upload_seconds";
-/// `speculaire_peer_fetches_total`: requests to other agents, by `result`.
+/// `speculaire_peer_fetches_total`: requests to other agents, by `result` and `zone`.
 pub const FETCHES: &str = "speculaire_peer_fetches_total";
 /// `speculaire_peer_hedges_total`: hedged extra requests to other agents.
 pub const HEDGES: &str = "speculaire_peer_hedges_total";
-/// Time from the start of a request to a peer to its end, by `result`.
+/// Time from the start of a request to a peer to its end, by `result` and `zone`.
 pub const FETCH_SECONDS: &str = "speculaire_peer_fetch_seconds";
+/// `speculaire_peer_fetch_bytes_total`: blob bytes received from other agents, by `zone`.
+pub const FETCH_BYTES: &str = "speculaire_peer_fetch_bytes_total";
 /// `speculaire_tag_lookups_total`: tags the mirror asked peers to resolve, by `result` (D123).
 pub const TAG_LOOKUPS: &str = "speculaire_tag_lookups_total";
 /// `speculaire_tag_conflicts_total`: tags two peers resolved to different digests (D123).
@@ -463,6 +466,39 @@ impl Fetched {
     }
 }
 
+/// Where a peer is from the agent: the `zone` label (D196).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proximity {
+    /// Both are in the same zone.
+    Same,
+    /// Both have a zone, and the zones differ.
+    Other,
+    /// Either has no zone.
+    Unzoned,
+}
+
+impl Proximity {
+    /// Where a peer in `there` is from an agent in `here`.
+    #[must_use]
+    pub fn between(here: Option<&Zone>, there: Option<&Zone>) -> Self {
+        match (here, there) {
+            (Some(here), Some(there)) if here == there => Self::Same,
+            (Some(_), Some(_)) => Self::Other,
+            _ => Self::Unzoned,
+        }
+    }
+
+    /// The `zone` label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Same => "same",
+            Self::Other => "other",
+            Self::Unzoned => "none",
+        }
+    }
+}
+
 /// Describes the fetcher's metrics, on every agent.
 pub fn describe_fetch() {
     describe_counter!(
@@ -474,6 +510,7 @@ pub fn describe_fetch() {
         FETCH_SECONDS,
         "Time from the start of a request to another agent to its end"
     );
+    describe_counter!(FETCH_BYTES, "Blob bytes received from other agents");
     describe_counter!(
         TAG_LOOKUPS,
         "Tags the mirror asked other agents to resolve, by whether one answered"
@@ -486,15 +523,68 @@ pub fn describe_fetch() {
 
 /// The fetcher's series.
 pub(crate) struct FetchSeries {
+    ended: ByProximity<Results>,
+    bytes: ByProximity<Counter>,
+    hedges: Counter,
+    tag_peer: Counter,
+    tag_miss: Counter,
+    tag_conflicts: Counter,
+}
+
+/// One value for each `zone` label.
+struct ByProximity<T> {
+    same: T,
+    other: T,
+    unzoned: T,
+}
+
+impl<T> ByProximity<T> {
+    fn new(mut make: impl FnMut(Proximity) -> T) -> Self {
+        Self {
+            same: make(Proximity::Same),
+            other: make(Proximity::Other),
+            unzoned: make(Proximity::Unzoned),
+        }
+    }
+
+    const fn get(&self, zone: Proximity) -> &T {
+        match zone {
+            Proximity::Same => &self.same,
+            Proximity::Other => &self.other,
+            Proximity::Unzoned => &self.unzoned,
+        }
+    }
+}
+
+/// The series of requests to peers in one `zone`, one per way they ended.
+struct Results {
     ok: Ended,
     digest_mismatch: Ended,
     busy: Ended,
     timeout: Ended,
     error: Ended,
-    hedges: Counter,
-    tag_peer: Counter,
-    tag_miss: Counter,
-    tag_conflicts: Counter,
+}
+
+impl Results {
+    fn new(zone: Proximity) -> Self {
+        Self {
+            ok: Ended::new(Fetched::Ok, zone),
+            digest_mismatch: Ended::new(Fetched::DigestMismatch, zone),
+            busy: Ended::new(Fetched::Busy, zone),
+            timeout: Ended::new(Fetched::Timeout, zone),
+            error: Ended::new(Fetched::Error, zone),
+        }
+    }
+
+    const fn get(&self, result: Fetched) -> &Ended {
+        match result {
+            Fetched::Ok => &self.ok,
+            Fetched::DigestMismatch => &self.digest_mismatch,
+            Fetched::Busy => &self.busy,
+            Fetched::Timeout => &self.timeout,
+            Fetched::Error => &self.error,
+        }
+    }
 }
 
 /// The series of requests to peers that ended one way.
@@ -504,10 +594,11 @@ struct Ended {
 }
 
 impl Ended {
-    fn new(result: Fetched) -> Self {
+    fn new(result: Fetched, zone: Proximity) -> Self {
+        let (result, zone) = (result.label(), zone.label());
         Self {
-            count: counter!(FETCHES, "result" => result.label()),
-            seconds: histogram!(FETCH_SECONDS, "result" => result.label()),
+            count: counter!(FETCHES, "result" => result, "zone" => zone),
+            seconds: histogram!(FETCH_SECONDS, "result" => result, "zone" => zone),
         }
     }
 }
@@ -516,11 +607,8 @@ impl FetchSeries {
     /// Registers every series.
     pub(crate) fn new() -> Self {
         Self {
-            ok: Ended::new(Fetched::Ok),
-            digest_mismatch: Ended::new(Fetched::DigestMismatch),
-            busy: Ended::new(Fetched::Busy),
-            timeout: Ended::new(Fetched::Timeout),
-            error: Ended::new(Fetched::Error),
+            ended: ByProximity::new(Results::new),
+            bytes: ByProximity::new(|zone| counter!(FETCH_BYTES, "zone" => zone.label())),
             hedges: counter!(HEDGES),
             tag_peer: counter!(TAG_LOOKUPS, "result" => "peer"),
             tag_miss: counter!(TAG_LOOKUPS, "result" => "miss"),
@@ -528,17 +616,16 @@ impl FetchSeries {
         }
     }
 
-    /// Counts a request to a peer that ended as `result` after `took`.
-    pub(crate) fn fetched(&self, result: Fetched, took: Duration) {
-        let ended = match result {
-            Fetched::Ok => &self.ok,
-            Fetched::DigestMismatch => &self.digest_mismatch,
-            Fetched::Busy => &self.busy,
-            Fetched::Timeout => &self.timeout,
-            Fetched::Error => &self.error,
-        };
+    /// Counts a request to a peer in `zone` that ended as `result` after `took`.
+    pub(crate) fn fetched(&self, result: Fetched, zone: Proximity, took: Duration) {
+        let ended = self.ended.get(zone).get(result);
         ended.count.increment(1);
         ended.seconds.record(took);
+    }
+
+    /// Counts blob bytes received from a peer in `zone`.
+    pub(crate) fn received(&self, zone: Proximity, bytes: u64) {
+        self.bytes.get(zone).increment(bytes);
     }
 
     /// Counts a hedged request.

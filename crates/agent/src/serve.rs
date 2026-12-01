@@ -739,6 +739,7 @@ impl fetch::Lookup for Holders {
                     .map(|peer| Holder {
                         node: peer.node,
                         address: peer.address,
+                        zone: peer.zone,
                     })
                     .collect(),
                 // No reflector yet, or one that fails: the pull falls through (D66).
@@ -957,6 +958,7 @@ fn open_sharing(
         mirror.fetcher.link(
             Arc::new(Holders(client.lookups())),
             Arc::clone(&credentials),
+            links.zone.subscribe(),
         );
         if let Some(up) = &links.up {
             let mut last_up = client.last_up();

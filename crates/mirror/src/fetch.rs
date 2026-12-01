@@ -1,10 +1,11 @@
 //! Fetching a digest the node lacks from the peers that announced it (D7, D24, D52, D73, D102).
 //!
-//! A lookup names the holders. The fetcher asks the first, and one more at each hedge delay, up to [`WIDTH`] at once;
-//! a peer that fails, answers 503 or 404 gives its turn to the next at once. The first good head wins and the others
-//! are dropped. A body that breaks off, or is silent for `peer.stall_timeout`, resumes from the next peer with `Range`.
-//! Each connection requires the certificate of the node the lookup named (D16). Content whose digest does not match
-//! denies, for `peer.deny_ttl`, every peer that sent part of it (D52).
+//! A lookup names the holders, those of the agent's zone first (D196). The fetcher asks them in that order: the first,
+//! and one more at each hedge delay, up to [`WIDTH`] at once; a peer that fails, answers 503 or 404 gives its turn to
+//! the next at once. The first good head wins and the others are dropped, to be asked again after the holders of their
+//! zone not asked yet (D222). A body that breaks off, or is silent for `peer.stall_timeout`, resumes from the next
+//! peer with `Range`. Each connection requires the certificate of the node the lookup named (D16). Content whose
+//! digest does not match denies, for `peer.deny_ttl`, every peer that sent part of it (D52).
 //!
 //! The hedge after a lookup's answer follows Spegel v0.8.0 (`pkg/registry/registry.go:132`): delays at the 80th, 85th
 //! and 90th percentiles of the time peers took to answer, with 50 ms as the floor.
@@ -29,14 +30,16 @@ use rustls::pki_types::ServerName;
 use speculaire_oci::hash::Hash;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
+use speculaire_reflect::Zone;
 use speculaire_runtime::content::Blob;
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsConnector;
 use tracing::{Instrument as _, Span, debug, debug_span, field, info, warn};
 
-use crate::metrics::{FetchSeries, Fetched};
+use crate::metrics::{FetchSeries, Fetched, Proximity};
 use crate::request::Kind;
 use crate::space::{Claim, Space};
 
@@ -69,11 +72,14 @@ pub struct Holder {
     pub node: String,
     /// The peer API's address.
     pub address: SocketAddr,
+    /// Its zone, as the lookup said: `None` for none, or from a reflector that sends no zones (D219).
+    pub zone: Option<Zone>,
 }
 
 /// Who holds a digest.
 pub trait Lookup: Send + Sync + 'static {
-    /// The holders of `digest`, best first; none when the reflectors do not answer.
+    /// The holders of `digest`, best first, which the fetcher asks in that order; none when the reflectors do not
+    /// answer.
     fn holders<'a>(
         &'a self,
         digest: &'a Digest,
@@ -113,6 +119,8 @@ struct Shared {
 struct Link {
     lookup: Arc<dyn Lookup>,
     credentials: Arc<Credentials>,
+    /// The agent's zone, live: each download reads it once.
+    zone: watch::Receiver<Option<Zone>>,
 }
 
 impl Fetcher {
@@ -141,13 +149,19 @@ impl Fetcher {
         *lock(&self.0.settings)
     }
 
-    /// Starts fetching: holders come from `lookup`, and connections present the identity of `credentials`. A second
-    /// link is ignored.
-    pub fn link(&self, lookup: Arc<dyn Lookup>, credentials: Arc<Credentials>) {
+    /// Starts fetching: holders come from `lookup`, connections present the identity of `credentials`, and `zone` holds
+    /// the agent's zone, which the peer metrics compare with each holder's. A second link is ignored.
+    pub fn link(
+        &self,
+        lookup: Arc<dyn Lookup>,
+        credentials: Arc<Credentials>,
+        zone: watch::Receiver<Option<Zone>>,
+    ) {
         // Only the first link counts: P2P starts once.
         let _ = self.0.link.set(Link {
             lookup,
             credentials,
+            zone,
         });
     }
 
@@ -190,14 +204,17 @@ impl Fetcher {
     /// with [`Download::finish`].
     pub async fn download(&self, kind: Kind, digest: &Digest) -> Option<Download> {
         let link = self.0.link.get()?;
-        let mut waiting: VecDeque<Ranked> = link
-            .lookup
-            .holders(digest)
-            .await
+        let holders = link.lookup.holders(digest).await;
+        let here = link.zone.borrow().clone();
+        let mut waiting: VecDeque<Ranked> = holders
             .into_iter()
             .enumerate()
             .filter(|(_, holder)| self.0.allowed(&holder.node))
-            .map(|(rank, holder)| Ranked { rank, holder })
+            .map(|(rank, holder)| Ranked {
+                rank,
+                zone: Proximity::between(here.as_ref(), holder.zone.as_ref()),
+                holder,
+            })
             .collect();
         if waiting.is_empty() {
             return None;
@@ -386,10 +403,11 @@ struct Current {
     contributed: bool,
 }
 
-/// A holder, and its place in the lookup's answer.
+/// A holder, its place in the lookup's answer, and where it is from the agent.
 #[derive(Clone)]
 struct Ranked {
     rank: usize,
+    zone: Proximity,
     holder: Holder,
 }
 
@@ -418,7 +436,7 @@ impl Attempt {
 
     fn end(self, series: &FetchSeries, result: Fetched) {
         self.span.record("result", result.label());
-        series.fetched(result, self.started.elapsed());
+        series.fetched(result, self.ranked.zone, self.started.elapsed());
     }
 }
 
@@ -481,6 +499,11 @@ impl Download {
                             self.contributors.push(current.attempt.holder().clone());
                         }
                         self.received += length;
+                        if self.kind == Kind::Blob {
+                            self.shared
+                                .series
+                                .received(current.attempt.ranked.zone, length);
+                        }
                         return Some(Some(data));
                     }
                     // Longer than its head said: the peer is broken.
@@ -515,7 +538,7 @@ impl Download {
 type Asking = Pin<Box<dyn Future<Output = (Attempt, Result<(Incoming, u64), Fetched>)> + Send>>;
 
 /// The first good head of `digest` from `offset` among `waiting`, hedged; `size`, when known, is what it must say.
-/// Holders that failed leave `waiting`; those still asked when another won go back to its end.
+/// Holders that failed leave `waiting`; those still asked when another won go back, as [`requeue`] places them.
 async fn race(
     shared: &Shared,
     credentials: &Arc<Credentials>,
@@ -583,8 +606,18 @@ async fn race(
             }
         }
     };
-    waiting.extend(asked);
+    requeue(waiting, asked);
     won
+}
+
+/// Puts back in `waiting` the holders `asked` that lost a race: the agent's zone first, then the others, each group in
+/// the lookup's order but for the losers, which go behind the holders not asked yet (D222).
+fn requeue(waiting: &mut VecDeque<Ranked>, asked: Vec<Ranked>) {
+    waiting.extend(asked);
+    // A stable sort: the lookup's order stands within each group.
+    waiting
+        .make_contiguous()
+        .sort_by_key(|ranked| ranked.zone != Proximity::Same);
 }
 
 /// When a denial for `ttl` from now ends, as the warning and the audit event print it.

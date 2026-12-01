@@ -315,7 +315,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M8):** `e2e/tests/prewarm.rs`, kind with containerd 2.4.2: a seed holding 2 layers of the image without their blobs refetches both, and every node holds the image 1.2 s after the write; before, the wave waited for `prewarm.seed_timeout`. The gate suite's prewarm is back to the 300 s timeout (#269).
 - **Revisit when:** a runtime's pull fetches the blob of a layer it holds unpacked.
 
-## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221)
+## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221, D222)
 
 - **Decision:**
   - **Zone:** each agent learns its zone from the live key `zone` of `[peer]`. `"auto"` (default) reads the `topology.kubernetes.io/zone` label of its own `Node` from the apiserver with the kubelet credentials (D16), again until the label exists; any other string is the zone; `""` means none. The agent sends its zone in `Hello`.
@@ -393,3 +393,17 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** `just bench-micro lookup`, 10k agents, aarch64 laptop, median: zone-less 455 ns, 3 zones `"prefer"` 508 ns (1.12×), `"only"` 497 ns (1.09×); with a bitmap per zone, 1.9×. `just load` without zones, before → after: peak RSS 306 → 304 MiB, lookup p99 266 → 290 µs (adjacent buckets of the native histogram), resync 29.8 → 24.5 s.
 - **Cost:** a side of few holders among many walks every holder once, under the index lock.
 - **Revisit when:** a zone's holders are so rare among many that the walk shows in the lookup p99.
+
+## D222: The fetcher keeps the lookup's order, and peer fetches count by zone (amends D34, D102, D196)
+
+- **Decision:**
+  - **Order:** the fetcher asks the holders in the order of the lookup's answer, which puts the asker's zone first (D196), and sorts nothing itself. A holder that fails, answers `503` or `404` gives its turn to the next in that order (D102). Holders still asked when another wins go back behind the holders of their zone not asked yet and ahead of the other zones, so a resume stays in the agent's zone while it can. A lookup takes one member's answer whole (D98), so nothing merges; a reflector that sends no zones keeps its order, as reflectors upgrade first (D40).
+  - **Holder:** `speculaire_mirror::fetch::Holder` carries the zone the lookup gave, `zone: Option<Zone>`. `Fetcher::link` takes the agent's zone as D219's `watch` receiver, which each download reads once.
+  - **Metrics:** `speculaire_peer_fetches_total` and `speculaire_peer_fetch_seconds` gain `zone`, `same`, `other` or `none`; `none` when the agent or the peer has no zone. The new counter `speculaire_peer_fetch_bytes_total{zone}` counts blob bytes received from peers. Each series is keyed by `result` and `zone`: 15 per metric, and a zone name is never a label (D34). Uploads keep no `zone`: the peer API does not know the asker's zone, and telling it is a peer API change for one metric.
+  - **Artifacts:** artifacts fetched from peers go through the same fetcher, in the same order; `speculaire_artifact_fetches_total` gains no label.
+- **Because:**
+  - The reflector sees both zones and `zones = "only"`, so it owns the order; a second sort on the agent would repeat it.
+  - A loser of a hedge was slow once, but a peer in another zone is slow and billed on every byte.
+  - `none` keeps agents without a zone out of `other`, so `other` is the traffic zones are meant to cut; bytes, not requests, are what a cloud bills between zones.
+- **Cost:** `speculaire-mirror` depends on `speculaire-reflect` for `Zone`, and the fetch series triple.
+- **Revisit when:** an operator needs the zone of uploads, or the agent must rank holders by its own answer times over their zone.
