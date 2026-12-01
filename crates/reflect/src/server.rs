@@ -552,7 +552,7 @@ mod schedules {
                     let (mut ours, mut theirs) = tokio::io::duplex(1 << 16);
                     let pushes = Pushes::default();
                     let node: Arc<str> = Arc::from("a");
-                    let outbox = pushes.streams().open(&node);
+                    let outbox = pushes.streams().open(&node, None);
                     // The loop of `exchange`, which answers each `Ping`, until the agent closes.
                     let exchange = shuttle::future::spawn(async move {
                         let mut reader = Reader::new(frame::LIMIT);

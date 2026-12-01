@@ -634,7 +634,7 @@ pub struct Member {
 pub struct Prewarm {
     /// Image references every node pulls ahead of use, checked when the agent pulls them (D26, D187).
     pub images: PrewarmImages,
-    /// How many agents pull each image from upstream before the rest pull from peers (D51).
+    /// How many agents of each zone pull each image from upstream before the rest pull from peers (D51, D220).
     pub seeds: NonZeroU32,
     /// How long a round of a wave waits for its agents to announce the image before the next is sent it (D185).
     pub seed_timeout: Interval,

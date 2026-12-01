@@ -43,7 +43,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - The user set the 500 µs and 256 MiB figures and accepted the others.
 - **Revisit when:** a target fails. Then revisit D2.
 
-## D51: Every member picks the same prewarm seeds (amends D2; amended by D181, D185, D186, D188, D192, D193, D196)
+## D51: Every member picks the same prewarm seeds (amends D2; amended by D181, D185, D186, D188, D192, D193, D196, D220)
 
 - **Decision:**
   - For each image of `prewarm.images`, every member picks the same seeds: the `prewarm.seeds` agents (default 2, live) with the highest rendezvous hash of (image reference, node identity), among the agents streaming to it.
@@ -222,7 +222,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Revisit when:** something other than a member must push, or a third protocol version drops version 1.
 
 
-## D185: A wave is released in rounds, each once the one before announced the image or `prewarm.seed_timeout` passed (amends D51; amended by D195)
+## D185: A wave is released in rounds, each once the one before announced the image or `prewarm.seed_timeout` passed (amends D51; amended by D195, D220)
 
 - **Decision:**
   - **Resolution:** a member resolves each `prewarm.images` entry through the *registry config* (D17), its own mirror left out, to the image's platform manifests and their layer digests. An index gives its image manifests, at most 32; a nested index is an error. The member checks each manifest's digest, and nothing else: the agents verify what they pull (D26).
@@ -315,7 +315,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M8):** `e2e/tests/prewarm.rs`, kind with containerd 2.4.2: a seed holding 2 layers of the image without their blobs refetches both, and every node holds the image 1.2 s after the write; before, the wave waited for `prewarm.seed_timeout`. The gate suite's prewarm is back to the 300 s timeout (#269).
 - **Revisit when:** a runtime's pull fetches the blob of a layer it holds unpacked.
 
-## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219)
+## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220)
 
 - **Decision:**
   - **Zone:** each agent learns its zone from the live key `zone` of `[peer]`. `"auto"` (default) reads the `topology.kubernetes.io/zone` label of its own `Node` from the apiserver with the kubelet credentials (D16), again until the label exists; any other string is the zone; `""` means none. The agent sends its zone in `Hello`.
@@ -365,3 +365,16 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - A zone outside a label value's alphabet is a typo or a hostile agent: refused at the boundary, it never reaches a metric label or a lookup.
 - **Cost:** a zone change resends each stream's whole snapshot (D98), as a reconnect does.
 - **Revisit when:** zones change often enough that the resent snapshots show in the reflector's load.
+
+## D220: Prewarm picks seeds and runs rounds per zone (amends D51, D185, D196)
+
+- **Decision:**
+  - **Seeds:** a wave groups the agents streaming to a member by the zone their `Hello` said (D219); the agents without a zone are one more group. Each group gets `prewarm.seeds` seeds, picked by D181's rank over the group's agents, so the image's upstream pulls grow from `prewarm.seeds` to `prewarm.seeds` × the groups: 3 zones and the default 2 seeds make 6.
+  - **Rounds:** each group runs D185's rounds alone. Its next round is up to 4 of its agents per agent of the group already sent the image, released once its own last round announced or after `prewarm.seed_timeout`; a slow zone holds back only itself. The wave ends, and later streams get the `Prewarm` after their `Hello` (D186), once every group sent to all its agents. An agent joining a group that has ended waits for that.
+  - **Unchanged:** with one group the wave is D185's: `crates/reflect/src/wave.rs` test `without_zones_ten_thousand_agents_get_the_rounds_of_the_load_scenario` keeps D193's 2, 8, 40, 200, 1000, 5000, 3750. `zones = "only"` changes lookups, not prewarm. `speculaire_reflector_prewarm_rounds_total` and `speculaire_reflector_prewarm_sent_total` stay without a zone label (D34), and count each group's rounds.
+  - **Where:** each stream's outbox keeps its zone, and a wave reads the zones from the streams once a tick, never from the index (D107). A zone change reopens the stream (D219), so a stream's zone is fixed.
+- **Because:**
+  - A round crossing zones moves every layer across them once per agent; seeds in each zone pull it from upstream once per zone, and the rest stays in the zone, which is what zones save.
+  - Two members with the same streams and zones still pick the same agents (D181), as each group's rank uses only its agents.
+- **Cost:** upstream pulls of each prewarmed image grow with the zones: 6, not 2, with 3 zones.
+- **Revisit when:** a registry's rate limits make `prewarm.seeds` × zones pulls too many, or an operator asks for seeds shared across zones.

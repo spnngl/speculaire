@@ -1,10 +1,12 @@
-//! The waves of `prewarm.images`: a `Prewarm` to the seeds, then rounds of up to [`FANOUT`] agents per agent sent the
-//! image before, until every agent streaming has it (D51, D185, D186).
+//! The waves of `prewarm.images`: in each zone, a `Prewarm` to its seeds, then rounds of up to [`FANOUT`] agents per
+//! agent of the zone sent the image before, until every agent streaming has it (D51, D185, D186, D220). The agents
+//! without a zone are one more zone.
 //!
 //! A member reads its waves once a [`TICK`], and never as it answers a `Lookup` (D107). Two members with the same
-//! stream set and list send the same `Prewarm`s: each pick is [`seeds`] over the agents not sent the image yet.
+//! streams, zones and list send the same `Prewarm`s: each pick is [`seeds`] over the zone's agents not sent the image
+//! yet.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,10 +21,11 @@ use tracing::{debug, warn};
 
 use crate::index::Index;
 use crate::metrics::{self, Cause, Release, Stage};
-use crate::outbox::Streams;
+use crate::outbox::{Streams, Zones};
 use crate::prewarm::{Failure, Image, Plan, Resolution, Resolve};
 use crate::push::PrewarmList;
 use crate::seed::seeds;
+use crate::zone::Zone;
 
 /// How many agents a round sends the image to per agent sent it before (D185).
 const FANOUT: usize = 4;
@@ -64,17 +67,36 @@ enum Next {
 enum Wave {
     /// Due: the wave starts with the entry's first resolution.
     Due(Cause),
-    /// Started: it sends to the seeds once the image is resolved and some agent streams.
-    Started,
-    /// The image was sent to `sent`; the agents of the round, `waiting`, were sent it at `since` and have not all
-    /// announced it.
-    Round {
+    /// Started: the image was sent to `sent`, and each zone in `zones` runs its rounds. Once the image is resolved, a
+    /// zone not there yet is sent to its seeds when one of its agents streams.
+    Started {
         sent: HashSet<Arc<str>>,
-        waiting: Vec<Arc<str>>,
-        since: Instant,
+        zones: HashMap<Option<Zone>, Round>,
     },
     /// Every agent streaming was sent the image; a stream that opens later is sent it after its `Hello`.
     Done,
+}
+
+/// The rounds of one zone.
+enum Round {
+    /// `count` of the zone's agents were sent the image; those of its latest round, `waiting`, at `since`, and they
+    /// have not all announced it.
+    Waiting {
+        count: usize,
+        waiting: Vec<Arc<str>>,
+        since: Instant,
+    },
+    /// Every agent of the zone streaming was sent the image.
+    Ended,
+}
+
+impl Wave {
+    fn started() -> Self {
+        Self::Started {
+            sent: HashSet::new(),
+            zones: HashMap::new(),
+        }
+    }
 }
 
 impl Waves {
@@ -124,14 +146,14 @@ impl Waves {
 
     /// Moves each wave on at `now`, and returns the images to resolve, each with its last resolution.
     pub(crate) fn step(&mut self, now: Instant) -> Vec<(Image, Option<Resolution>)> {
-        let nodes = self.streams.nodes();
-        let streaming: HashSet<&str> = nodes.iter().map(|node| &**node).collect();
+        let zones = self.streams.zones();
+        let streaming: HashSet<&str> = zones.values().flatten().map(|node| &**node).collect();
         let mut asks = Vec::new();
         for entry in &mut self.entries {
             if entry.due(now, self.plan.refresh) {
                 if let Wave::Due(cause) = entry.wave {
                     metrics::wave(cause);
-                    entry.wave = Wave::Started;
+                    entry.wave = Wave::started();
                 }
                 entry.next = Next::Flight;
                 asks.push((entry.image.clone(), entry.resolution.clone()));
@@ -139,7 +161,7 @@ impl Waves {
             entry.advance(
                 now,
                 &self.plan,
-                (&nodes, &streaming),
+                (&zones, &streaming),
                 &self.index,
                 &self.streams,
             );
@@ -173,7 +195,7 @@ impl Waves {
                 {
                     metrics::wave(Cause::Refresh);
                     self.streams.withdraw(image.reference());
-                    entry.wave = Wave::Started;
+                    entry.wave = Wave::started();
                 }
                 entry.resolution = Some(resolution);
             }
@@ -218,14 +240,14 @@ impl Entry {
         }
     }
 
-    /// Sends to the seeds once the wave started and the image is resolved, then to the next round once the last
-    /// announced the image or `prewarm.seed_timeout` passed (D185). `nodes` are the agents streaming, as `streaming`
-    /// too.
+    /// In each zone, sends to the next round once the last announced the image or `prewarm.seed_timeout` passed
+    /// (D185), and to the seeds once the wave started and the image is resolved (D220). `zones` are the agents
+    /// streaming, as `streaming` too.
     fn advance(
         &mut self,
         now: Instant,
         plan: &Plan,
-        (nodes, streaming): (&[Arc<str>], &HashSet<&str>),
+        (zones, streaming): (&Zones, &HashSet<&str>),
         index: &Index,
         streams: &Streams,
     ) {
@@ -233,60 +255,78 @@ impl Entry {
             return;
         };
         let image = &self.image;
-        match &mut self.wave {
-            Wave::Due(_) | Wave::Done => {}
-            Wave::Started => {
-                let seeds = pick(image, nodes, &HashSet::new(), plan.seeds);
-                if seeds.is_empty() {
-                    return;
-                }
-                send(streams, &seeds, image.reference(), Stage::Seed);
-                self.wave = Wave::Round {
-                    sent: seeds.iter().cloned().collect(),
-                    waiting: seeds,
-                    since: now,
-                };
-            }
-            Wave::Round {
-                sent,
+        let Wave::Started {
+            sent,
+            zones: rounds,
+        } = &mut self.wave
+        else {
+            return;
+        };
+        for (zone, round) in &mut *rounds {
+            let Round::Waiting {
+                count,
                 waiting,
                 since,
-            } => {
-                // An agent whose stream closed no longer holds the round.
-                waiting
-                    .retain(|node| streaming.contains(&**node) && !holds(index, node, resolution));
-                let release = if waiting.is_empty() {
-                    Release::Announced
-                } else if since
-                    .checked_add(plan.seed_timeout)
-                    .is_some_and(|end| end <= now)
-                {
-                    Release::Timeout
-                } else {
-                    return;
-                };
-                metrics::round(release);
-                let count = u32::try_from(sent.len().saturating_mul(FANOUT))
-                    .ok()
-                    .and_then(NonZeroU32::new)
-                    .unwrap_or(NonZeroU32::MAX);
-                let round = pick(image, nodes, sent, count);
-                if round.is_empty() {
-                    // Streams that opened since the last pick: none is sent it twice.
-                    let rest: Vec<_> = streams
-                        .release(image.reference())
-                        .into_iter()
-                        .filter(|node| !sent.contains(node))
-                        .collect();
-                    send(streams, &rest, image.reference(), Stage::Release);
-                    self.wave = Wave::Done;
-                    return;
-                }
-                send(streams, &round, image.reference(), Stage::Release);
-                sent.extend(round.iter().cloned());
-                *waiting = round;
-                *since = now;
+            } = round
+            else {
+                continue;
+            };
+            // An agent whose stream closed no longer holds the round.
+            waiting.retain(|node| streaming.contains(&**node) && !holds(index, node, resolution));
+            let release = if waiting.is_empty() {
+                Release::Announced
+            } else if since
+                .checked_add(plan.seed_timeout)
+                .is_some_and(|end| end <= now)
+            {
+                Release::Timeout
+            } else {
+                continue;
+            };
+            metrics::round(release);
+            let size = u32::try_from(count.saturating_mul(FANOUT))
+                .ok()
+                .and_then(NonZeroU32::new)
+                .unwrap_or(NonZeroU32::MAX);
+            let nodes = zones.get(zone).map_or(&[][..], Vec::as_slice);
+            let next = pick(image, nodes, sent, size);
+            if next.is_empty() {
+                *round = Round::Ended;
+                continue;
             }
+            send(streams, &next, image.reference(), Stage::Release);
+            sent.extend(next.iter().cloned());
+            *count += next.len();
+            *waiting = next;
+            *since = now;
+        }
+        for (zone, nodes) in zones {
+            if rounds.contains_key(zone) {
+                continue;
+            }
+            // Empty when each of the zone's agents was sent the image in another zone.
+            let seeds = pick(image, nodes, sent, plan.seeds);
+            if seeds.is_empty() {
+                continue;
+            }
+            send(streams, &seeds, image.reference(), Stage::Seed);
+            sent.extend(seeds.iter().cloned());
+            let round = Round::Waiting {
+                count: seeds.len(),
+                waiting: seeds,
+                since: now,
+            };
+            rounds.insert(zone.clone(), round);
+        }
+        if !rounds.is_empty() && rounds.values().all(|round| matches!(round, Round::Ended)) {
+            // Streams that opened since the last pick: none is sent it twice.
+            let rest: Vec<_> = streams
+                .release(image.reference())
+                .into_iter()
+                .filter(|node| !sent.contains(node))
+                .collect();
+            send(streams, &rest, image.reference(), Stage::Release);
+            self.wave = Wave::Done;
         }
     }
 }
@@ -373,6 +413,7 @@ mod tests {
     use crate::index::Stream;
     use crate::outbox::Outbox;
     use crate::prewarm::{Images, Platform, Resolving};
+    use crate::zone::Zone;
 
     const TIMEOUT: Duration = Duration::from_secs(300);
     const REFRESH: Duration = Duration::from_secs(3600);
@@ -381,28 +422,49 @@ mod tests {
     struct Member {
         index: Arc<Index>,
         streams: Arc<Streams>,
-        agents: BTreeMap<String, (Stream, Arc<Outbox>)>,
+        agents: BTreeMap<String, Agent>,
+    }
+
+    struct Agent {
+        stream: Stream,
+        outbox: Arc<Outbox>,
+        zone: Option<Zone>,
     }
 
     impl Member {
         fn new(nodes: impl IntoIterator<Item = String>) -> Self {
+            Self::zoned(nodes.into_iter().map(|node| (node, None)))
+        }
+
+        fn zoned(nodes: impl IntoIterator<Item = (String, Option<Zone>)>) -> Self {
             let mut member = Self {
                 index: Arc::default(),
                 streams: Arc::default(),
                 agents: BTreeMap::new(),
             };
-            for node in nodes {
-                member.connect(&node);
+            for (node, zone) in nodes {
+                member.join(&node, zone);
             }
             member
         }
 
         fn connect(&mut self, node: &str) {
-            let stream = self
-                .index
-                .join(node, SocketAddr::from(([10, 0, 0, 1], 9000)), None);
-            let outbox = self.streams.open(&Arc::from(node));
-            self.agents.insert(node.to_owned(), (stream, outbox));
+            self.join(node, None);
+        }
+
+        fn join(&mut self, node: &str, zone: Option<Zone>) {
+            let stream =
+                self.index
+                    .join(node, SocketAddr::from(([10, 0, 0, 1], 9000)), zone.clone());
+            let outbox = self.streams.open(&Arc::from(node), zone.clone());
+            self.agents.insert(
+                node.to_owned(),
+                Agent {
+                    stream,
+                    outbox,
+                    zone,
+                },
+            );
         }
 
         fn waves(&self, plan: Plan, now: Instant) -> Waves {
@@ -415,21 +477,34 @@ mod tests {
         }
 
         fn disconnect(&mut self, node: &str) {
-            let (stream, outbox) = self.agents.remove(node).unwrap();
-            self.index.leave(&stream);
-            self.streams.close(node, &outbox);
+            let agent = self.agents.remove(node).unwrap();
+            self.index.leave(&agent.stream);
+            self.streams.close(node, &agent.outbox);
         }
 
         fn announce(&self, node: &str, keys: &[Key]) {
-            let (stream, _) = &self.agents[node];
+            let stream = &self.agents[node].stream;
             self.index.apply(stream, keys, &[], usize::MAX).unwrap();
+        }
+
+        /// `nodes` by the zone of each.
+        fn by_zone<'a>(
+            &self,
+            nodes: impl IntoIterator<Item = &'a String>,
+        ) -> BTreeMap<Option<&str>, BTreeSet<&'a str>> {
+            let mut zones: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+            for node in nodes {
+                let zone = self.agents[node].zone.as_ref().map(Zone::as_str);
+                zones.entry(zone).or_default().insert(node.as_str());
+            }
+            zones
         }
 
         /// The images each node was sent since the last call, by node, leaving out lists.
         fn sent(&self) -> BTreeMap<String, Vec<Reference>> {
             self.agents
                 .iter()
-                .map(|(node, (_, outbox))| (node.clone(), outbox.take().images))
+                .map(|(node, agent)| (node.clone(), agent.outbox.take().images))
                 .filter(|(_, images)| !images.is_empty())
                 .collect()
         }
@@ -438,7 +513,7 @@ mod tests {
         fn lists(&self) -> Vec<usize> {
             self.agents
                 .values()
-                .filter_map(|(_, outbox)| outbox.take().list)
+                .filter_map(|agent| agent.outbox.take().list)
                 .map(|list| list.images().len())
                 .collect()
         }
@@ -446,6 +521,19 @@ mod tests {
 
     fn nodes(count: usize) -> impl DoubleEndedIterator<Item = String> {
         (0..count).map(|n| format!("node-{n}"))
+    }
+
+    /// `count` agents in each zone of `zones`, named after it; `None` is the agents without a zone.
+    fn zoned(zones: &[(Option<&str>, usize)]) -> Vec<(String, Option<Zone>)> {
+        zones
+            .iter()
+            .flat_map(|&(zone, count)| {
+                (0..count).map(move |n| {
+                    let node = format!("{}-{n}", zone.unwrap_or("none"));
+                    (node, zone.map(|zone| zone.parse().unwrap()))
+                })
+            })
+            .collect()
     }
 
     fn plan(images: &[&str], seeds: u32) -> Plan {
@@ -584,7 +672,8 @@ mod tests {
     }
 
     /// Runs the wave of `text` over `member`'s agents, each announcing the image once it is sent it, and returns the
-    /// rounds, the seeds first. Each checks that a round is sent only once the one before all announced the image.
+    /// rounds, the seeds first, each zone's together. Each checks that a zone's round is sent only once the zone's
+    /// round before all announced the image.
     fn rounds(member: &Member, text: &str, app: &Resolution) -> Vec<BTreeSet<String>> {
         let start = Instant::now();
         let mut waves = member.waves(plan(&[text], 2), start);
@@ -596,15 +685,21 @@ mod tests {
             if round.is_empty() {
                 return rounds;
             }
-            let mut nodes = round.iter();
-            let last = nodes.next_back().unwrap();
-            for node in nodes {
-                member.announce(node, layers(app));
+            // The last agent of each zone holds that zone's next round back.
+            let mut lasts = Vec::new();
+            for nodes in member.by_zone(&round).into_values() {
+                let mut nodes = nodes.into_iter();
+                lasts.push(nodes.next_back().unwrap());
+                for node in nodes {
+                    member.announce(node, layers(app));
+                }
             }
             now += TICK;
             waves.step(now);
             assert!(member.sent().is_empty(), "sent before the round announced");
-            member.announce(last, layers(app));
+            for node in lasts {
+                member.announce(node, layers(app));
+            }
             now += TICK;
             waves.step(now);
             rounds.push(round);
@@ -622,6 +717,66 @@ mod tests {
         // The other member's agents connected in the opposite order.
         let second = rounds(&Member::new(nodes(1000).rev()), text, &app);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn without_zones_ten_thousand_agents_get_the_rounds_of_the_load_scenario() {
+        let app = resolution(1, &[2, 3]);
+        let rounds = rounds(&Member::new(nodes(10_000)), "registry.example/app:1", &app);
+        let sizes: Vec<usize> = rounds.iter().map(BTreeSet::len).collect();
+        // D193's measured wave.
+        assert_eq!(sizes, [2, 8, 40, 200, 1000, 5000, 3750]);
+    }
+
+    #[test]
+    fn each_zone_gets_its_own_seeds_and_rounds_and_two_members_send_the_same() {
+        let agents = zoned(&[(Some("a"), 5), (Some("b"), 5), (None, 5)]);
+        let member = Member::zoned(agents.clone());
+        let app = resolution(1, &[2]);
+        let text = "registry.example/app:1";
+        let first = rounds(&member, text, &app);
+        let two = NonZeroU32::new(2).unwrap();
+        let seeded = member.by_zone(&first[0]);
+        assert_eq!(seeded.len(), 3, "{seeded:?}");
+        for (zone, sent) in seeded {
+            let names = member
+                .agents
+                .iter()
+                .filter(|(_, agent)| agent.zone.as_ref().map(Zone::as_str) == zone)
+                .map(|(node, _)| node.as_str());
+            assert_eq!(sent, seeds(text, names, two).collect(), "{zone:?}");
+        }
+        // Each zone's next round is the rest of its agents, up to 8 for its 2 seeds.
+        assert_eq!(first.len(), 2);
+        let released = member.by_zone(&first[1]);
+        assert_eq!(
+            released.values().map(BTreeSet::len).collect::<Vec<_>>(),
+            [3, 3, 3]
+        );
+        let second = rounds(&Member::zoned(agents.into_iter().rev()), text, &app);
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_zone_whose_seeds_have_not_announced_holds_only_its_own_round() {
+        let member = Member::zoned(zoned(&[(Some("a"), 12), (Some("b"), 12)]));
+        let start = Instant::now();
+        let app = resolution(1, &[2]);
+        let mut waves = member.waves(plan(&["registry.example/app:1"], 2), start);
+        let now = start + SETTLE;
+        step(&mut waves, now, &app);
+        let seeds: Vec<String> = member.sent().into_keys().collect();
+        assert_eq!(seeds.len(), 4, "{seeds:?}");
+        for seed in seeds.iter().filter(|seed| seed.starts_with("a-")) {
+            member.announce(seed, layers(&app));
+        }
+        waves.step(now + TICK);
+        let released: Vec<String> = member.sent().into_keys().collect();
+        assert_eq!(released.len(), 8, "{released:?}");
+        assert!(
+            released.iter().all(|node| node.starts_with("a-")),
+            "{released:?}"
+        );
     }
 
     #[test]
@@ -699,7 +854,7 @@ mod tests {
             sent = member.sent().into_keys().collect();
         }
         member.connect("late");
-        let late = member.agents["late"].1.take();
+        let late = member.agents["late"].outbox.take();
         assert_eq!(late.images.len(), 1);
         assert!(late.list.is_some());
         assert!(member.sent().is_empty());
@@ -720,7 +875,7 @@ mod tests {
         waves.step(now + TICK);
         waves.set(plan(&["registry.example/db:1"], 1), now);
         member.connect("late");
-        let late = member.agents["late"].1.take();
+        let late = member.agents["late"].outbox.take();
         let images: Vec<String> = late.images.iter().map(ToString::to_string).collect();
         assert_eq!(images, ["registry.example/db:1"]);
     }
