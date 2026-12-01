@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use speculaire_load::{Pulls, Scenario, Settings, Targets};
+use speculaire_reflect::Zones;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_blob_comes_whole_from_a_peer_each_time() {
@@ -36,6 +37,8 @@ fn small(prewarm: bool) -> Settings {
             steady: Duration::from_secs(2),
             seed: 1,
             prewarm,
+            zones: 0,
+            lookup_zones: Zones::Prefer,
         },
         targets: Targets {
             rss: 1 << 30,
@@ -72,9 +75,39 @@ async fn a_small_wave_over_two_reflectors_keeps_to_its_rounds() {
     assert!(report.passed(), "{markdown}");
     let wave = report.measured.wave.as_ref().unwrap();
     // 2 seeds, then up to 4 agents for each agent sent the image before: 8, then the last 10.
-    assert_eq!(wave.rounds, [vec![2, 8, 10], vec![2, 8, 10]], "{markdown}");
+    assert_eq!(
+        wave.rounds,
+        [[vec![2, 8, 10]], [vec![2, 8, 10]]],
+        "{markdown}"
+    );
     assert!(
         markdown.starts_with("## Load: two reflectors"),
         "{markdown}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_load_in_zones_gets_its_answers_in_zone_order() {
+    for lookup_zones in [Zones::Prefer, Zones::Only] {
+        let mut settings = small(false);
+        settings.scenario.zones = 3;
+        settings.scenario.lookup_zones = lookup_zones;
+        let report = speculaire_load::run(&settings).await.unwrap();
+        let markdown = report.markdown();
+        assert!(report.passed(), "{markdown}");
+        assert_eq!(report.measured.misordered, Some(0), "{markdown}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_wave_in_zones_keeps_to_each_zones_rounds() {
+    let mut settings = small(true);
+    settings.scenario.zones = 3;
+    let report = speculaire_load::run(&settings).await.unwrap();
+    let markdown = report.markdown();
+    assert!(report.passed(), "{markdown}");
+    let wave = report.measured.wave.as_ref().unwrap();
+    // Zones of 7, 7 and 6 agents: each its 2 seeds, then the rest.
+    let rounds = [vec![2, 5], vec![2, 5], vec![2, 4]];
+    assert_eq!(wave.rounds, [rounds.clone(), rounds], "{markdown}");
 }

@@ -12,6 +12,7 @@ publish.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 speculaire-load.workspace = true
+speculaire-reflect.workspace = true
 speculaire-time.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true

@@ -163,9 +163,9 @@ impl Received {
         self.receipts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the wave of `image` did across `members` and `agents` agents.
-    pub(crate) fn wave(&self, image: &str, members: &[&str], agents: usize) -> Wave {
-        Wave::of(&self.receipts(), image, members, agents)
+    /// What the wave of `image` did across `members` and `agents` agents in `zones` zones.
+    pub(crate) fn wave(&self, image: &str, members: &[&str], agents: usize, zones: u16) -> Wave {
+        Wave::of(&self.receipts(), image, members, agents, zones)
     }
 }
 
@@ -213,25 +213,36 @@ pub(crate) fn answer_prewarm(
 /// What a wave did, from the `Prewarm`s the agents received.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wave {
-    /// Whether each member's first round was the same 2 agents, those D181's rank picks among all.
+    /// Whether each member's first round in each zone was the same 2 agents, those D181's rank picks among the zone's
+    /// (D220).
     pub seeds_agree: bool,
     /// The agents that received one `Prewarm` from each member, no more.
     pub once_each: usize,
     /// The agents of the run.
     pub agents: usize,
-    /// The size of each member's rounds, the seeds' first, by member: a round ends at a pause of 2 s.
-    pub rounds: Vec<Vec<usize>>,
-    /// The largest round over the agents sent the image before it, across members: D185 allows 4.
+    /// The size of each member's rounds, the seeds' first, by member then zone (the zone-less agents are one zone): a
+    /// round ends at a pause of 2 s.
+    pub rounds: Vec<Vec<Vec<usize>>>,
+    /// The largest round over the zone's agents sent the image before it, across members and zones: D185 allows 4.
     pub fanout: Option<f64>,
     /// From the first `Prewarm` to the last.
     pub took: Duration,
 }
 
 impl Wave {
-    fn of(receipts: &[Receipt], image: &str, members: &[&str], agents: usize) -> Self {
+    fn of(receipts: &[Receipt], image: &str, members: &[&str], agents: usize, zones: u16) -> Self {
         let names: Vec<String> = (0..agents).map(agents::name).collect();
-        let seeds: BTreeSet<&str> =
-            speculaire_reflect::seeds(image, names.iter().map(String::as_str), SEEDS).collect();
+        let zone = |agent: usize| agents::zone_number(agent, zones).unwrap_or(0);
+        let seeds: Vec<BTreeSet<&str>> = (0..usize::from(zones.max(1)))
+            .map(|z| {
+                let theirs = names
+                    .iter()
+                    .enumerate()
+                    .filter(|&(agent, _)| zone(agent) == z);
+                speculaire_reflect::seeds(image, theirs.map(|(_, name)| name.as_str()), SEEDS)
+                    .collect()
+            })
+            .collect();
         let mut counts: BTreeMap<(usize, &str), usize> = BTreeMap::new();
         for receipt in receipts {
             *counts.entry((receipt.agent, &receipt.member)).or_default() += 1;
@@ -247,25 +258,34 @@ impl Wave {
         let mut fanout: Option<f64> = None;
         let mut rounds = Vec::with_capacity(members.len());
         for member in members {
-            let mut theirs: Vec<&Receipt> =
-                receipts.iter().filter(|r| r.member == *member).collect();
-            theirs.sort_by_key(|receipt| receipt.at);
-            let split = split(&theirs);
-            let first: BTreeSet<&str> = split
-                .first()
-                .map(|round| round.iter().map(|r| names[r.agent].as_str()).collect())
-                .unwrap_or_default();
-            seeds_agree &= first == seeds;
-            let mut sent = 0_usize;
-            for round in &split {
-                if sent > 0 {
-                    #[expect(clippy::cast_precision_loss, reason = "counts stay far below 2^53")]
-                    let ratio = round.len() as f64 / sent as f64;
-                    fanout = Some(fanout.map_or(ratio, |max| max.max(ratio)));
+            let mut by_zone = Vec::with_capacity(seeds.len());
+            for (z, seeds) in seeds.iter().enumerate() {
+                let mut theirs: Vec<&Receipt> = receipts
+                    .iter()
+                    .filter(|r| r.member == *member && zone(r.agent) == z)
+                    .collect();
+                theirs.sort_by_key(|receipt| receipt.at);
+                let split = split(&theirs);
+                let first: BTreeSet<&str> = split
+                    .first()
+                    .map(|round| round.iter().map(|r| names[r.agent].as_str()).collect())
+                    .unwrap_or_default();
+                seeds_agree &= first == *seeds;
+                let mut sent = 0_usize;
+                for round in &split {
+                    if sent > 0 {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "counts stay far below 2^53"
+                        )]
+                        let ratio = round.len() as f64 / sent as f64;
+                        fanout = Some(fanout.map_or(ratio, |max| max.max(ratio)));
+                    }
+                    sent += round.len();
                 }
-                sent += round.len();
+                by_zone.push(split.iter().map(Vec::len).collect());
             }
-            rounds.push(split.iter().map(Vec::len).collect());
+            rounds.push(by_zone);
         }
         let times = receipts.iter().map(|r| r.at);
         let took = times
@@ -308,32 +328,39 @@ mod tests {
 
     const IMAGE: &str = "127.0.0.1:5000/load/prewarm:1";
 
-    /// The receipts of a wave each of `members` sends in the rounds of D185, by rank, `PULL` apart.
-    fn wave(members: &[&str], agents: usize, start: Instant) -> Vec<Receipt> {
+    /// The receipts of a wave each of `members` sends to `agents` in `zones` zones: each zone's in the rounds of D185,
+    /// by rank among the zone's agents, `PULL` apart, every zone's at once (D220).
+    fn wave(members: &[&str], agents: usize, zones: u16, start: Instant) -> Vec<Receipt> {
         let names: Vec<String> = (0..agents).map(agents::name).collect();
-        let ranked: Vec<usize> = speculaire_reflect::seeds(
-            IMAGE,
-            names.iter().map(String::as_str),
-            NonZeroU32::new(u32::try_from(agents).unwrap()).unwrap(),
-        )
-        .map(|name| names.iter().position(|n| n == name).unwrap())
-        .collect();
         let mut receipts = Vec::new();
-        for member in members {
-            let (mut sent, mut at) = (0, start);
-            let mut size = 2;
-            while sent < agents {
-                let round = size.min(agents - sent);
-                for (i, &agent) in ranked[sent..sent + round].iter().enumerate() {
-                    receipts.push(Receipt {
-                        agent,
-                        member: (*member).to_owned(),
-                        at: at + Duration::from_millis(u64::try_from(i).unwrap()),
-                    });
+        for z in 0..usize::from(zones.max(1)) {
+            let theirs: Vec<&str> = (0..agents)
+                .filter(|&agent| agents::zone_number(agent, zones).unwrap_or(0) == z)
+                .map(|agent| names[agent].as_str())
+                .collect();
+            let ranked: Vec<usize> = speculaire_reflect::seeds(
+                IMAGE,
+                theirs.iter().copied(),
+                NonZeroU32::new(u32::try_from(theirs.len()).unwrap()).unwrap(),
+            )
+            .map(|name| names.iter().position(|n| n == name).unwrap())
+            .collect();
+            for member in members {
+                let (mut sent, mut at) = (0, start);
+                let mut size = 2;
+                while sent < ranked.len() {
+                    let round = size.min(ranked.len() - sent);
+                    for (i, &agent) in ranked[sent..sent + round].iter().enumerate() {
+                        receipts.push(Receipt {
+                            agent,
+                            member: (*member).to_owned(),
+                            at: at + Duration::from_millis(u64::try_from(i).unwrap()),
+                        });
+                    }
+                    sent += round;
+                    size = sent * 4;
+                    at += PULL + Duration::from_secs(1);
                 }
-                sent += round;
-                size = sent * 4;
-                at += PULL + Duration::from_secs(1);
             }
         }
         receipts
@@ -343,11 +370,11 @@ mod tests {
     fn a_wave_is_read_in_rounds_from_the_receipts() {
         let start = Instant::now();
         let members = ["a", "b"];
-        let wave = Wave::of(&wave(&members, 1000, start), IMAGE, &members, 1000);
+        let wave = Wave::of(&wave(&members, 1000, 0, start), IMAGE, &members, 1000, 0);
         assert!(wave.seeds_agree, "{wave:?}");
         assert_eq!(
             wave.rounds,
-            [vec![2, 8, 40, 200, 750], vec![2, 8, 40, 200, 750]]
+            [[vec![2, 8, 40, 200, 750]], [vec![2, 8, 40, 200, 750]]]
         );
         assert_eq!(wave.fanout, Some(4.0));
         assert_eq!(wave.once_each, 1000);
@@ -355,6 +382,28 @@ mod tests {
             wave.took,
             (PULL + Duration::from_secs(1)) * 4 + Duration::from_millis(749)
         );
+    }
+
+    #[test]
+    fn a_wave_in_zones_is_read_in_rounds_per_zone_from_seeds_per_zone() {
+        let start = Instant::now();
+        let members = ["a", "b"];
+        let wave = Wave::of(&wave(&members, 1000, 3, start), IMAGE, &members, 1000, 3);
+        assert!(wave.seeds_agree, "{wave:?}");
+        let zone = |last| vec![2, 8, 40, 200, last];
+        let rounds = [zone(84), zone(83), zone(83)];
+        assert_eq!(wave.rounds, [rounds.clone(), rounds]);
+        assert_eq!(wave.fanout, Some(4.0));
+        assert_eq!(wave.once_each, 1000);
+        // Seeds picked among all the agents are not each zone's.
+        let wave = Wave::of(
+            &self::wave(&members, 1000, 0, start),
+            IMAGE,
+            &members,
+            1000,
+            3,
+        );
+        assert!(!wave.seeds_agree, "{wave:?}");
     }
 
     #[test]
@@ -376,28 +425,28 @@ mod tests {
     fn other_seeds_a_second_prewarm_and_a_larger_round_show() {
         let start = Instant::now();
         let members = ["a", "b"];
-        let mut receipts = wave(&members, 100, start);
+        let mut receipts = wave(&members, 100, 0, start);
         // Member b's seeds are another agent and its first.
         let seed = receipts.iter().position(|r| r.member == "b").unwrap();
         receipts[seed].agent = (receipts[seed].agent + 1) % 100;
-        let wave = Wave::of(&receipts, IMAGE, &members, 100);
+        let wave = Wave::of(&receipts, IMAGE, &members, 100, 0);
         assert!(!wave.seeds_agree && wave.once_each == 98, "{wave:?}");
 
-        let mut receipts = self::wave(&members, 100, start);
+        let mut receipts = self::wave(&members, 100, 0, start);
         receipts.push(receipts[0].clone());
-        let wave = Wave::of(&receipts, IMAGE, &members, 100);
+        let wave = Wave::of(&receipts, IMAGE, &members, 100, 0);
         assert!(wave.seeds_agree && wave.once_each == 99, "{wave:?}");
 
         // Member a sends its third round with its second: 48 agents for the 2 seeds.
-        let mut receipts = self::wave(&members, 100, start);
+        let mut receipts = self::wave(&members, 100, 0, start);
         let step = PULL + Duration::from_secs(1);
         for receipt in receipts.iter_mut().filter(|r| r.member == "a") {
             if receipt.at >= start + step * 2 {
                 receipt.at -= step;
             }
         }
-        let wave = Wave::of(&receipts, IMAGE, &members, 100);
-        assert_eq!(wave.rounds, [vec![2, 48, 50], vec![2, 8, 40, 50]]);
+        let wave = Wave::of(&receipts, IMAGE, &members, 100, 0);
+        assert_eq!(wave.rounds, [[vec![2, 48, 50]], [vec![2, 8, 40, 50]]]);
         assert_eq!(wave.fanout, Some(24.0));
     }
 

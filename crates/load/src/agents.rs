@@ -1,5 +1,5 @@
-//! D33's simulated agents: each a reflector client of its own (D98), with its own node certificate, announcing its
-//! share of a pool of digests, and the paced lookups and deltas they send.
+//! D33's simulated agents: each a reflector client of its own (D98), with its own node certificate and zone, announcing
+//! its share of a pool of digests, and the paced lookups and deltas they send.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -11,8 +11,9 @@ use anyhow::Context as _;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_pki::testing::Cluster;
-use speculaire_reflect::client::{Client, Config, Holdings, Lookups, Pushed, Source};
-use tokio::sync::mpsc;
+use speculaire_reflect::client::{Client, Config, Holdings, Lookups, Peer, Pushed, Source};
+use speculaire_reflect::{Zone, Zones};
+use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 
@@ -25,11 +26,14 @@ const TICK: Duration = Duration::from_millis(1);
 pub(crate) struct Fleet {
     pool: Arc<[Digest]>,
     agents: Vec<Agent>,
+    /// Which holders the reflector answers, which each lookup's answer is checked against.
+    lookup_zones: Zones,
 }
 
-/// One simulated agent's identity and digests.
+/// One simulated agent's identity, zone and digests.
 struct Agent {
     credentials: Arc<Credentials>,
+    zone: Option<Zone>,
     holdings: Arc<Holdings>,
     /// What `holdings` holds, as indices into the pool, for the deltas to swap.
     held: Mutex<Vec<usize>>,
@@ -73,15 +77,20 @@ impl Fleet {
             holdings.replace(Source::Content, held.iter().map(|&i| &pool[i]));
             agents.push(Agent {
                 credentials,
+                zone: zone(index, scenario.zones),
                 holdings,
                 held: Mutex::new(held.into_iter().collect()),
             });
         }
-        Ok(Self { pool, agents })
+        Ok(Self {
+            pool,
+            agents,
+            lookup_zones: scenario.lookup_zones,
+        })
     }
 
-    /// Starts each agent's client with `config`, evenly over `join`. Each hands what members push to the channel
-    /// `pushes` gives for the agent's index and holdings.
+    /// Starts each agent's client with `config` and its own zone, evenly over `join`. Each hands what members push to
+    /// the channel `pushes` gives for the agent's index and holdings.
     pub(crate) async fn connect(
         self,
         config: &Config,
@@ -94,8 +103,13 @@ impl Fleet {
         for (index, agent) in self.agents.iter().enumerate() {
             let nth = u32::try_from(index).unwrap_or(u32::MAX);
             tokio::time::sleep_until(start + join / count.max(1) * nth).await;
+            // The sender gone keeps the zone.
+            let zone = watch::channel(agent.zone.clone()).1;
             clients.push(Client::spawn(
-                config.clone(),
+                Config {
+                    zone,
+                    ..config.clone()
+                },
                 Arc::clone(&agent.credentials),
                 Arc::clone(&agent.holdings),
                 pushes(index, &agent.holdings),
@@ -126,6 +140,49 @@ pub(crate) fn name(index: usize) -> String {
     format!("load-agent-{index:05}")
 }
 
+/// The index of the agent [`name`] named.
+fn index(name: &str) -> Option<usize> {
+    name.strip_prefix("load-agent-")?.parse().ok()
+}
+
+/// The number of the zone of the agent at `index` among `zones`, `i mod zones`; `None` when there are none.
+pub(crate) fn zone_number(index: usize, zones: u16) -> Option<usize> {
+    (zones > 0).then(|| index % usize::from(zones))
+}
+
+/// The zone of the agent at `index` among `zones`.
+pub(crate) fn zone(index: usize, zones: u16) -> Option<Zone> {
+    zone_number(index, zones).map(|n| {
+        format!("load-zone-{n}")
+            .parse()
+            .expect("load-zone-<n> is a label value")
+    })
+}
+
+/// Whether `answer`, to a lookup by an agent in zone `asker`, lists every holder of that zone before any other, and
+/// under [`Zones::Only`] none other (D221). Each holder must say the zone of its node, which `zone_of` gives; a node
+/// it does not know is a wrong answer.
+fn in_order<'a>(
+    answer: &[Peer],
+    asker: Option<&Zone>,
+    lookup_zones: Zones,
+    zone_of: impl Fn(&str) -> Option<Option<&'a Zone>>,
+) -> bool {
+    let mut others = false;
+    answer.iter().all(|peer| {
+        let said = peer.zone.as_ref();
+        if zone_of(&peer.node) != Some(said) {
+            return false;
+        }
+        if said == asker {
+            !others
+        } else {
+            others = true;
+            lookup_zones == Zones::Prefer
+        }
+    })
+}
+
 /// The fleet with its clients running.
 pub(crate) struct Connected {
     fleet: Arc<Fleet>,
@@ -139,10 +196,13 @@ pub(crate) struct Counts {
     pub(crate) failed: AtomicU64,
     /// Deltas sent: each digest added or removed.
     pub(crate) deltas: AtomicU64,
+    /// Answers out of zone order ([`in_order`]).
+    pub(crate) misordered: AtomicU64,
 }
 
 impl Connected {
-    /// Looks a random pool digest up through a random agent, `rate` times a second, until aborted.
+    /// Looks a random pool digest up through a random agent, `rate` times a second, until aborted, and checks each
+    /// answer's zone order.
     pub(crate) fn look_up(
         &self,
         rate: u32,
@@ -150,15 +210,25 @@ impl Connected {
         counts: &Arc<Counts>,
     ) -> JoinHandle<()> {
         let lookups: Arc<[Lookups]> = self.clients.iter().map(Client::lookups).collect();
-        let pool = Arc::clone(&self.fleet.pool);
         let counts = Arc::clone(counts);
+        let fleet = Arc::clone(&self.fleet);
         tokio::spawn(pace(rate, move || {
-            let agent = lookups[rng.usize(..lookups.len())].clone();
-            let digest = pool[rng.usize(..pool.len())].clone();
-            let counts = Arc::clone(&counts);
+            let asker = rng.usize(..lookups.len());
+            let agent = lookups[asker].clone();
+            let digest = fleet.pool[rng.usize(..fleet.pool.len())].clone();
+            let (counts, fleet) = (Arc::clone(&counts), Arc::clone(&fleet));
             tokio::spawn(async move {
-                if agent.lookup(&digest).await.is_err() {
+                let Ok(answer) = agent.lookup(&digest).await else {
                     counts.failed.fetch_add(1, Ordering::Relaxed);
+                    return;
+                };
+                let zone_of = |node: &str| {
+                    let agent = fleet.agents.get(index(node)?)?;
+                    Some(agent.zone.as_ref())
+                };
+                let asker = fleet.agents[asker].zone.as_ref();
+                if !in_order(&answer, asker, fleet.lookup_zones, zone_of) {
+                    counts.misordered.fetch_add(1, Ordering::Relaxed);
                 }
             });
         }))
@@ -311,6 +381,51 @@ mod tests {
     fn names_sort_in_index_order() {
         assert_eq!(name(7), "load-agent-00007");
         assert!(name(9) < name(10));
+        assert_eq!(index(&name(7)), Some(7));
+        assert_eq!(index("load-reflector"), None);
+    }
+
+    #[test]
+    fn agent_i_sits_in_zone_i_mod_zones() {
+        assert_eq!(zone(4, 0), None);
+        assert_eq!(zone(4, 3).unwrap().as_str(), "load-zone-1");
+        assert_eq!(zone_number(5, 3), Some(2));
+        let fleet = fleet(4, 1, 1, 7).unwrap();
+        assert!(fleet.agents.iter().all(|agent| agent.zone.is_none()));
+    }
+
+    #[test]
+    fn an_answer_lists_the_askers_zone_first_and_under_only_alone() {
+        let zones: Vec<Option<Zone>> = (0..6).map(|i| zone(i, 2)).collect();
+        let zone_of = |node: &str| Some(zones.get(index(node)?)?.as_ref());
+        let answer = |agents: &[usize]| -> Vec<Peer> {
+            agents
+                .iter()
+                .map(|&i| Peer {
+                    node: name(i),
+                    address: ([127, 0, 0, 1], 7481).into(),
+                    zone: zones.get(i).cloned().flatten(),
+                })
+                .collect()
+        };
+        let asker = zones[0].as_ref();
+        let check = |peers: &[Peer], lookup_zones| in_order(peers, asker, lookup_zones, zone_of);
+        assert!(check(&answer(&[0, 2, 4, 1, 3]), Zones::Prefer));
+        assert!(check(&answer(&[1, 3]), Zones::Prefer));
+        assert!(check(&[], Zones::Only));
+        assert!(check(&answer(&[4, 2]), Zones::Only));
+        assert!(!check(&answer(&[0, 1, 2]), Zones::Prefer));
+        assert!(!check(&answer(&[0, 1]), Zones::Only));
+        // A holder must say its node's zone, and be a node of the run.
+        let mut lying = answer(&[0, 2]);
+        lying[1].zone = zones[1].clone();
+        assert!(!check(&lying, Zones::Prefer));
+        let mut stranger = answer(&[0]);
+        stranger[0].node = "load-reflector".to_owned();
+        assert!(!check(&stranger, Zones::Prefer));
+        // Without zones, every holder is in the asker's.
+        let none = |node: &str| index(node).map(|_| None);
+        assert!(in_order(&answer(&[6, 7]), None, Zones::Only, none));
     }
 
     #[tokio::test(start_paused = true)]
