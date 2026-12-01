@@ -37,7 +37,7 @@ use tokio::time::{Duration, Interval, MissedTickBehavior, interval};
 use tracing::{debug, error, info, warn};
 
 use crate::cache::{Caches, Saver};
-use crate::config::{self, Config, PeerAddress, Role};
+use crate::config::{self, Config, PeerAddress, PeerZone, Role};
 use crate::followed::Followed;
 use crate::gate::Gate;
 use crate::gate::decision::Verifier;
@@ -49,7 +49,7 @@ use crate::prewarm::Resolver;
 use crate::pulls::Prewarm;
 use crate::refetch::Refetch;
 use crate::status::{self, Status};
-use crate::{listen, open_files, systemd, telemetry, trust};
+use crate::{listen, open_files, systemd, telemetry, trust, zone};
 
 /// Runs the agent with the config at `path`.
 ///
@@ -194,9 +194,18 @@ async fn serve(
     // Discovery waits for a reflector stream, so that it asks peers before upstream, and asks a root again soon when it
     // failed just after one came up (D126, D134). Without `reflector.url` the sender drops: discovery waits for none.
     let (up, last_up) = watch::channel(None);
+    // The zone task alone sets the zone; the agent tells it where the zone comes from (D223).
+    let (zone, known) = watch::channel(config.peer.zone.zone());
+    let (source, sources) = watch::channel(zone_source(&config, &identity));
+    let api = zone::Api::new(
+        |name| std::env::var(name).ok(),
+        PathBuf::from(zone::KUBELET_CONF),
+        &config.identity,
+    );
+    tokio::spawn(zone::follow(sources, zone, api));
     let links = Links {
         up: config.reflector.url.get().get().is_some().then_some(up),
-        zone: watch::channel(config.peer.zone.zone()).0,
+        zone: known,
     };
     let (store, verifier, saver) = start_discovery(
         &config,
@@ -283,10 +292,10 @@ async fn serve(
             .verdicts
             .set_stale_max(config.verify.stale_max.get());
         gate.set(&config.gate);
-        // The waves take an unchanged plan as a no-op, and the client an unchanged zone.
+        // The waves take an unchanged plan as a no-op; the zone task reads the node again only on a new source.
         plan.send_replace(config.prewarm.plan());
         zones.send_replace(config.peer.zones.into());
-        links.zone.send_replace(config.peer.zone.zone());
+        zone::replace(&source, zone_source(&config, &identity));
         if let Some(sharing) = &sharing {
             sharing.prewarm.set_limit(config.prewarm.max_disk_percent);
         }
@@ -909,8 +918,21 @@ struct Sharing {
 struct Links {
     /// When a stream last came up, for discovery; `None` without `reflector.url` (D126).
     up: Option<watch::Sender<Option<tokio::time::Instant>>>,
-    /// The node's zone, which the agent keeps as `peer.zone` reloads (D219).
-    zone: watch::Sender<Option<Zone>>,
+    /// The node's zone, as the zone task keeps it (D219, D223).
+    zone: watch::Receiver<Option<Zone>>,
+}
+
+/// Where the zone comes from: `peer.zone`, or with `"auto"` the label of the node the identity names (D223).
+fn zone_source(config: &Config, identity: &Identity) -> zone::Source {
+    match &config.peer.zone {
+        PeerZone::Auto => zone::Source::Node(
+            identity
+                .credentials()
+                .identity()
+                .map(|identity| identity.node().to_owned()),
+        ),
+        fixed => zone::Source::Fixed(fixed.zone()),
+    }
 }
 
 /// The pushes the client hands the prewarm worker before it waits for the worker to take one.
@@ -930,7 +952,7 @@ fn open_sharing(
     if sharing.is_some() || !identity.enabled(SystemTime::now()) {
         return;
     }
-    if let Some(settings) = client_config(config, links.zone.subscribe()) {
+    if let Some(settings) = client_config(config, links.zone.clone()) {
         let credentials = Arc::clone(identity.credentials());
         let (pushes, taken) = tokio::sync::mpsc::channel(PUSHES);
         let listed = mirror.listed.clone();
@@ -958,7 +980,7 @@ fn open_sharing(
         mirror.fetcher.link(
             Arc::new(Holders(client.lookups())),
             Arc::clone(&credentials),
-            links.zone.subscribe(),
+            links.zone.clone(),
         );
         if let Some(up) = &links.up {
             let mut last_up = client.last_up();

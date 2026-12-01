@@ -9,7 +9,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use speculaire_runtime::registries::Endpoint;
 
-use super::{Api, DaemonSet, Pods, Progress, endpoint};
+use super::{Api, DaemonSet, Pods, Progress, authority};
 
 const UID: &str = "ds-uid";
 
@@ -214,19 +214,11 @@ async fn an_unknown_daemonset_is_waited_on_with_the_server_s_reason() {
 }
 
 #[test]
-fn the_api_server_is_asked_at_its_root_over_https_trusting_the_cluster_ca_alone() {
-    let ca = Bytes::from_static(b"cluster CA");
-    let server = endpoint("10.96.0.1", "443", ca.clone());
-    assert!(server.https);
-    assert_eq!(server.authority, "10.96.0.1:443");
-    assert_eq!(server.root, "");
-    assert_eq!(server.tls.roots, [ca]);
-    assert_eq!(
-        endpoint("fd00::1", "443", Bytes::new()).authority,
-        "[fd00::1]:443"
-    );
+fn an_ipv6_api_server_is_bracketed() {
+    assert_eq!(authority("fd00::1", "443"), "[fd00::1]:443");
 }
 
+/// The API server is asked at its root over HTTPS, trusting the cluster CA alone.
 #[test]
 fn in_a_pod_the_api_is_asked_as_its_service_account_in_its_namespace() {
     let account = tempfile::tempdir().unwrap();
@@ -244,7 +236,9 @@ fn in_a_pod_the_api_is_asked_as_its_service_account_in_its_namespace() {
     };
     let api = Api::in_pod(env, account.path()).unwrap();
     assert_eq!(api.namespace, "speculaire");
+    assert!(api.endpoint.https);
     assert_eq!(api.endpoint.authority, "10.96.0.1:443");
+    assert_eq!(api.endpoint.root, "");
     assert_eq!(api.endpoint.tls.roots, [Bytes::from_static(b"cluster CA")]);
     let [(name, value)] = &api.endpoint.headers[..] else {
         panic!("one header");

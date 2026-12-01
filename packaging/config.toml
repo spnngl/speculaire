@@ -99,8 +99,8 @@
 # How long a peer that sent a wrong digest is skipped (D52).
 #deny_ttl = 600
 # The node's zone, which the agent says to each reflector: a zone of up to 63 letters, digits, "-", "_" and ".", or
-# "" for none. "auto" is the node's topology.kubernetes.io/zone label; no zone until the agent reads it (D196,
-# D219).
+# "" for none. "auto" is the node's topology.kubernetes.io/zone label, which the agent reads from the API server with
+# the kubelet certificate, again every minute while the node has none (D196, D219, D223).
 #zone = "auto"
 # Which holders a reflector's lookup answers: "prefer" lists those in the asking node's zone first, then the others;
 # "only" lists those in its zone alone. Agents without a zone form one more zone. Read by reflectors (D196, D221).

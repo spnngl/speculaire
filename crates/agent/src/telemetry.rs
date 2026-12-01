@@ -31,6 +31,10 @@ pub const PREWARM_REFETCHED: &str = "speculaire_prewarm_refetched_total";
 pub const P2P_ENABLED: &str = "speculaire_p2p_enabled";
 /// `speculaire_identity_expiry_timestamp_seconds`: when the node identity in use expires, once one is loaded (D16).
 pub const IDENTITY_EXPIRY: &str = "speculaire_identity_expiry_timestamp_seconds";
+/// `speculaire_zone_known`: 1 while the agent has a zone (D223).
+pub const ZONE_KNOWN: &str = "speculaire_zone_known";
+/// `speculaire_zone_reads_total`: reads of the node's zone label from its `Node`, by what they answered (D223).
+pub const ZONE_READS: &str = "speculaire_zone_reads_total";
 /// `speculaire_trust_root_expiry_timestamp_seconds`: when the trust root in use stops verifying, `0` while none is held
 /// (D143).
 pub const TRUST_ROOT_EXPIRY: &str = "speculaire_trust_root_expiry_timestamp_seconds";
@@ -98,6 +102,10 @@ pub fn install() -> anyhow::Result<PrometheusHandle> {
     }
     counter!(PREWARM_REFETCHED).absolute(0);
     gauge!(P2P_ENABLED).set(0);
+    gauge!(ZONE_KNOWN).set(0);
+    for result in ["found", "absent", "denied", "error"] {
+        counter!(ZONE_READS, "result" => result).absolute(0);
+    }
     speculaire_mirror::metrics::describe();
     speculaire_mirror::metrics::describe_peer();
     speculaire_reflect::metrics::describe_client();
@@ -166,6 +174,11 @@ fn describe() {
     describe_gauge!(
         IDENTITY_EXPIRY,
         "When the kubelet certificate in use expires, in seconds since the epoch"
+    );
+    describe_gauge!(ZONE_KNOWN, "1 while the agent has a zone");
+    describe_counter!(
+        ZONE_READS,
+        "Reads of the node's topology.kubernetes.io/zone label: found, absent, denied by the API server, or error"
     );
     describe_gauge!(
         TRUST_ROOT_EXPIRY,

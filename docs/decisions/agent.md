@@ -464,7 +464,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The kubelet sends a hung process `SIGTERM` and waits the pod's grace before `SIGKILL`: the agent ran again 49.5 s after `kill -STOP`, then 34.9 s with the probe's 5 s. A hung agent cannot drain, and `shutdown.drain_timeout` is 10 s, so 5 s costs a live agent the probe misjudged its drain and at most the last second of its cache, which it saves once a second (D31).
 - **Revisit when:** the chart's default seccomp profile is the agent's own, or a runtime mounts nothing of other containers below its socket's directory.
 
-## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84)
+## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223)
 
 - **Decision:**
   - **Uninstall:** a `pre-delete` hook. A `DaemonSet` per component, `<component>-unconfigure`, on the nodes of that component, with the agent's image, mounts, tolerations and tolerate annotation, runs `unconfigure` in its init container, then `speculaire sleep`. A pod runs `speculaire wait-daemonset` on both, as a hook ServiceAccount whose Role may `get` them and `list` the namespace's pods. Both subcommands are hidden. Hook weights: the account, its Role and RoleBinding -1, the `DaemonSet`s 0, the pod 1; delete policy `before-hook-creation,hook-succeeded`.
