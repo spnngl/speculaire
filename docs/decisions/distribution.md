@@ -248,7 +248,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `crictl pull docker.io/library/busybox:1.36.0` sent the mirror a manifest request that counted as `fall_through`, and the pull succeeded, on containerd 2.4 and CRI-O 1.37; a client without the certificate, and one that did not trust the CA, were refused.
 - **Revisit when:** a node needs a mirror on TLS 1.2, or the suite's `results.yaml` panic is fixed upstream: then `check` reads `junit.xml`.
 
-## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129)
+## D88: The upstream client is our own on hyper; the relay on CRI-O keeps a blob cache and tokens per host and scope (amends D17, D53, D67, D83; amended by D111, D119, D123, D129, D218)
 
 - **Decision:**
   - **Client:** crate `speculaire-registry`, our own on `hyper` 1 and `tokio-rustls`, not `oci-client`. It asks an *endpoint* (D89) for one `GET` or `HEAD` and returns the status, the headers and the body still to be read, so the relay streams a blob to CRI-O and to a temporary file while hashing it (D7, D67). TLS is built per endpoint from its own trust (the CA files, a client certificate, `insecure`), on the system's roots (`rustls-native-certs`) and aws-lc-rs; one connection pool per distinct trust. TLS 1.2 is enabled for the upstream client only: registries that a runtime reaches may speak nothing newer, and the mirror's server config still names 1.3 alone (D85).
@@ -492,3 +492,10 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Decision:** `containerd::hosts` reads the host directories into `Tree` (D91) and resolves a host there, as containerd's `ConfigureHosts` does on disk at each pull (v2.4.2 `core/remotes/docker/config/hosts.go:78`). The disk path, `resolve` and `host_dir`, is gone. `load_host_dir` refuses a `hosts.toml` that does not parse, as the tree does, where containerd logs it and reads the certificate files (`loadHostDir`, `hosts.go:315`). The differential test compares `parse_hosts_file`, `load_host_dir` where containerd decodes the file, and `Tree::resolve` where the tree loads, with containerd.
 - **Because:** the request path never reads the host directories from disk (D91), so the disk path ran only in tests, as a second copy that the tree was checked against. The oracle is containerd itself.
 - **Revisit when:** the agent must resolve a host from disk outside the snapshot.
+
+## D218: A token request carries none of the endpoint's headers (amends D88)
+
+- **Decision:** the request for a Bearer token to a challenge's `realm` carries neither `registry.headers` nor the `header` of the endpoint's `hosts.toml` host, wherever the realm is (`crates/registry/src/client.rs:267-270`). Those headers go only to the endpoint's own `host:port` (D88). containerd v2.3.7 differs: it gives a host's headers to its authorizer (`core/remotes/docker/config/hosts.go:204-205`), which sets them on every token request (`core/remotes/docker/auth/fetch.go:127`, `:178`).
+- **Because:** headers can hold secrets, and the registry's challenge picks the realm, which may be on any host; sending them there lets whoever controls the challenge collect them. No registry we know of needs them on its token server.
+- **Cost:** a registry whose token server needs a header fails to authenticate through the mirror and is pulled by the runtime straight from upstream, without peers.
+- **Revisit when:** a user reports a registry whose token server needs the headers. Then send them to a realm on the endpoint's own `host:port` first, before any realm as containerd does.
