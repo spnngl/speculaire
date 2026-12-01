@@ -20,6 +20,9 @@ pub struct Measured {
     pub deltas_per_second: Option<f64>,
     /// Lookups that failed over the steady phase, at the agents.
     pub failed_lookups: Option<u64>,
+    /// Answers out of zone order over the whole run: a holder of another zone before one of the asker's, or under
+    /// `zones = "only"` at all (D221).
+    pub misordered: Option<u64>,
     /// From the first agent's start to the reflectors holding every agent's digests.
     pub first_fill: Option<Duration>,
     /// From the reflector's restart to it holding every agent's digests again; with one reflector only.
@@ -104,6 +107,12 @@ impl Report {
                 target: format!("≥ {:.0}/s", f64::from(scenario.deltas) * RATE_FLOOR),
                 verdict: floor(measured.deltas_per_second, scenario.deltas),
             },
+            Row {
+                measure: "Lookup answers out of zone order",
+                value: measured.misordered.map(|n| n.to_string()),
+                target: "0".to_owned(),
+                verdict: verdict(measured.misordered == Some(0)),
+            },
         ];
         if scenario.prewarm {
             rows.extend(wave_rows(measured.wave.as_ref()));
@@ -129,8 +138,18 @@ impl Report {
         };
         let mut out = format!(
             "## Load: {title}\n\n{} agents × {} blobs from {} digests, {} lookups/s and {} deltas/s for \
-             {:?} after {:?} of warm-up, on {} CPUs.\n\n| Measure | Value | Target | Result |\n|---|---|---|---|\n",
-            s.agents, s.blobs, s.pool, s.lookups, s.deltas, s.steady, s.warmup, self.cpus
+             {:?} after {:?} of warm-up, on {} CPUs. Agents in {} zones, lookups `{:?}`.\n\n\
+             | Measure | Value | Target | Result |\n|---|---|---|---|\n",
+            s.agents,
+            s.blobs,
+            s.pool,
+            s.lookups,
+            s.deltas,
+            s.steady,
+            s.warmup,
+            self.cpus,
+            s.zones,
+            s.lookup_zones
         );
         for row in self.rows() {
             let result = match row.verdict {
@@ -157,7 +176,7 @@ impl Report {
             m.first_fill
                 .map_or("not measured".into(), |d| format!("{d:.1?}")),
             m.wave.as_ref().map_or(String::new(), |wave| format!(
-                " The wave took {:.1?}, in rounds of {:?} by reflector.",
+                " The wave took {:.1?}, in rounds of {:?} by reflector and zone.",
                 wave.took, wave.rounds
             )),
             if self.passed() {
@@ -230,6 +249,7 @@ mod tests {
             lookups_per_second: Some(4750.0),
             deltas_per_second: Some(950.0),
             failed_lookups: Some(0),
+            misordered: Some(0),
             first_fill: Some(Duration::from_secs(12)),
             resync: Some(Duration::from_secs(60)),
             wave: None,
@@ -250,12 +270,17 @@ mod tests {
             "{markdown}"
         );
         assert!(markdown.contains("**Every target met.**"), "{markdown}");
-        assert!(markdown.contains("on 4 CPUs"), "{markdown}");
+        assert!(
+            markdown.contains("on 4 CPUs. Agents in 0 zones, lookups `Prefer`."),
+            "{markdown}"
+        );
     }
 
     #[test]
     fn each_target_missed_fails_the_run() {
-        let misses: [fn(&mut Measured); 6] = [
+        let misses: [fn(&mut Measured); 8] = [
+            |m| m.misordered = Some(1),
+            |m| m.misordered = None,
             |m| m.peak_rss = Some((1 << 30) + 1),
             |m| m.lookup_p99 = Some(Duration::from_micros(501)),
             |m| m.resync = None,

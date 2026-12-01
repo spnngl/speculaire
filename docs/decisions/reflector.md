@@ -27,7 +27,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Reflector RSS exceeds 1 GiB.
   - Keeping `reflector.members` in sync by hand becomes painful. Then derive it from control-plane `Node` objects.
 
-## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206)
+## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224)
 
 - **Decision:**
   - After a stream drops, the agent waits a random delay between 0 and 5 s, then retries with exponential backoff and full jitter, from 1 s up to 60 s.
@@ -105,7 +105,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M3 step 06):** `e2e/tests/outage.rs` passes on containerd 2.4 and CRI-O 1.37 in 33 s. After a reflector restarts, its lookups find every holder 0.6 to 5.3 s after it is ready: the agents' 0 to 5 s wait after a drop (D33). An agent started with both reflectors down opens its peer API 0.6 to 3.9 s after one is ready, and 9.4 to 9.5 s after its certificate appears (`config.poll_interval`, 10 s). Stopping an agent that serves a 16 MiB layer at 32 Mbit/s takes it out of lookups in 160 to 350 ms, and the unit stops in 3.1 to 3.8 s while the peer's pull completes from it. Before the drain change, that pull went upstream.
 - **Revisit when:** a reflector keeps its index across restarts.
 
-## D104: The load scenario is a library under `speculaire-loadgen`, and the reflector bounds what each agent costs it (amends D27, D33, D97; amended by D105, D116, D193, D202)
+## D104: The load scenario is a library under `speculaire-loadgen`, and the reflector bounds what each agent costs it (amends D27, D33, D97; amended by D105, D116, D193, D202, D224)
 
 - **Decision:**
   - **Place:** `apps/loadgen`, the package `speculaire-loadgen`, parses arguments and prints the report (D62). The library `crates/load`, `speculaire-load`, holds the scenario. It makes a test CA with `speculaire-pki`'s `testing` feature, starts the reflector as a child `speculaire agent` with `role = "reflector"` on a fake containerd, and runs one `crates/reflect` client per simulated agent, each with its own node certificate.
@@ -284,7 +284,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** in e2e on containerd 2.4, kind arm64, a list that drops the image unpins it on all 3 nodes 0.54 s after the write; the case takes 2.2 to 2.5 s.
 - **Revisit when:** CRI-O gains a pin that does not edit its configuration, or the kubelet frees pinned images.
 
-## D193: Prewarm at scale is checked nightly on a 20-node kind cluster, and at D33's 10k agents by the load scenario (amends D51, D63, D104)
+## D193: Prewarm at scale is checked nightly on a 20-node kind cluster, and at D33's 10k agents by the load scenario (amends D51, D63, D104; amended by D224)
 
 - **Decision:**
   - **Cluster:** `scale.yml` runs the prewarm suite each night on kind with one control plane and 19 workers, containerd 2.4 and the newest Kubernetes, on an amd64 runner. `SPECULAIRE_E2E_WORKERS` (default 2) sets the workers `e2e-up` writes into the kind config, and `SPECULAIRE_E2E_SUITE` the one suite `e2e-test` runs. The reflectors stay on the control plane and the first worker (D94), and the suites read the nodes from the cluster. The other suites and the CRI-O legs keep 3 nodes. The workflow is dispatchable, with `workers` as input.
@@ -422,3 +422,17 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - A fresh client per read avoids the shared client's pool keyed by TLS config, which would keep each rotated key for the life of the agent.
 - **Cost:** each agent without the label sends the API server one `GET` a minute. The client also trusts the system store, as the hook's does: a server that passes for the API server can only order lookups (D7).
 - **Revisit when:** a cluster's API server refuses the read, or the reads show in its load.
+
+## D224: The load scenario runs with agents in 3 zones, and checks each lookup's zone order (amends D33, D104, D193)
+
+- **Decision:**
+  - **Zones:** `Scenario::zones` places agent `i` in zone `load-zone-<i mod N>`; 0, D33's default, places none. `speculaire-loadgen --zones N` sets it, and `--zones-only` writes `[peer]` `zones = "only"` into each reflector's config (D221).
+  - **Order:** each simulated agent checks every lookup's answer: each holder says its node's zone, and holders of the asker's zone come before the others; under `"only"` no other comes. The report counts the answers out of order, with 0 as target, so one fails the run.
+  - **Prewarm:** the wave's checks of D193 read each zone apart (D220): each member's first round in a zone is the 2 seeds D181's rank picks among that zone's agents, and the rounds are reported by member and zone.
+  - **Nightly:** `load.yml` runs four scenarios on each architecture: one reflector, and the prewarm wave over two, each without zones and with `--zones 3`. `scale.yml` stays zone-less: no 20-node zoned kind run.
+- **Because:**
+  - Zones change the reflector's lookup walk (D221) and its wave groups (D220), not the cluster. The load scenario drives both at D33's 10k agents; 20 kind nodes reach neither.
+  - A wrong order costs traffic between zones, not a failed pull, so only a check of each answer sees it.
+- **Measured:** `load.yml`, amd64 / arm64 (runs 46751880191, 46751901215). One reflector without zones: peak RSS 305 / 307 MiB, lookup p99 67 / 112 µs, resync 34.7 / 44.2 s. In 3 zones, `"prefer"`: 309 / 307 MiB, 103 / 133 µs, 44.0 / 47.9 s; `"only"`: 309 / 308 MiB, 86 / 122 µs, 47.2 / 42.2 s. No answer out of order. The wave over two reflectors took 27.3 to 27.6 s without zones and 22.4 to 23.1 s in 3 zones, each zone in rounds of 2, 8, 40, 200, 1000 and 2084, at a peak of 310 to 314 and 311 to 312 MiB.
+- **Cost:** the nightly load takes 8 jobs, not 4.
+- **Revisit when:** a zoned reflector misses a D33 target, or a cluster reports a wave whose rounds cross zones.

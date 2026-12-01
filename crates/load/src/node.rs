@@ -12,6 +12,7 @@ use secrecy::ExposeSecret as _;
 use speculaire_fake_runtime::{Answers, Fake};
 use speculaire_pki::mirror::{Mirror, Part};
 use speculaire_pki::testing::Cluster;
+use speculaire_reflect::Zones;
 use speculaire_runtime::containerd::CONTENT_PLUGIN;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpSocket, TcpStream};
@@ -60,16 +61,22 @@ pub(crate) struct Node {
 impl Node {
     /// Writes the files of a reflector whose certificate `cluster` issues, its own one member.
     pub(crate) fn new(cluster: &Cluster) -> anyhow::Result<Self> {
-        Self::reflectors(cluster, &[NODE])?
+        Self::reflectors(cluster, &[NODE], Zones::Prefer)?
             .pop()
             .context("no reflector written")
     }
 
-    /// Writes the files of the reflectors `names`, each a member of the others, whose certificates `cluster` issues.
+    /// Writes the files of the reflectors `names`, each a member of the others, whose certificates `cluster` issues,
+    /// and whose lookups answer by `lookup_zones`.
     pub(crate) fn reflectors(
         cluster: &Cluster,
         names: &[&'static str],
+        lookup_zones: Zones,
     ) -> anyhow::Result<Vec<Self>> {
+        let zones = match lookup_zones {
+            Zones::Prefer => "prefer",
+            Zones::Only => "only",
+        };
         let held = names
             .iter()
             .map(|_| hold_port())
@@ -94,6 +101,7 @@ impl Node {
                     // and the rounds would run together.
                     &format!(
                         "[config]\npoll_interval = 86400\n\n\
+                         [peer]\nzones = \"{zones}\"\n\
                          [reflector]\nlisten = \"{listen}\"\nmembers = [{members}]\n"
                     ),
                 )

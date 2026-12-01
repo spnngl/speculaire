@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use speculaire_load::{Pulls, Scenario, Settings, Targets};
+use speculaire_reflect::Zones;
 
 /// Run D33's load against one reflector, or two with `--prewarm`, print the report as Markdown, and exit 1 when a target is missed. Every
 /// option defaults to D33's value; Linux only.
@@ -77,6 +78,12 @@ struct Load {
     /// Run two reflectors, and a prewarm wave of one image over the steady phase (D193).
     #[arg(long)]
     prewarm: bool,
+    /// Zones the agents sit in, agent `i` in zone `i mod N`; 0: none (D196).
+    #[arg(long)]
+    zones: Option<u16>,
+    /// Have the reflectors answer holders of the asker's zone alone, `[peer]` `zones = "only"` (D221).
+    #[arg(long)]
+    zones_only: bool,
     /// Target of the reflector's peak RSS, in MiB.
     #[arg(long)]
     rss_mib: Option<u64>,
@@ -132,6 +139,12 @@ async fn main() -> anyhow::Result<ExitCode> {
             steady: cli.steady.unwrap_or(d33.steady),
             seed: cli.seed.unwrap_or(d33.seed),
             prewarm: cli.prewarm,
+            zones: cli.zones.unwrap_or(d33.zones),
+            lookup_zones: if cli.zones_only {
+                Zones::Only
+            } else {
+                d33.lookup_zones
+            },
         },
         targets: Targets {
             rss: cli.rss_mib.map_or(targets.rss, |mib| mib << 20),

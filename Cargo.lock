@@ -2591,6 +2591,7 @@ dependencies = [
  "clap",
  "mimalloc",
  "speculaire-load",
+ "speculaire-reflect",
  "speculaire-time",
  "tokio",
  "tracing-subscriber",

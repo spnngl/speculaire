@@ -2,13 +2,14 @@
 //! targets (D104, D193); and a blob pulled from a peer again and again, for profiles ([`pull`], D116).
 //!
 //! [`run`] starts the reflector as a process of its own on a fake containerd, two members of one set with
-//! [`Scenario::prewarm`], connects the simulated agents, each a reflector client (D98) with its own node certificate,
-//! and then:
+//! [`Scenario::prewarm`], connects the simulated agents, each a reflector client (D98) with its own node certificate
+//! and zone ([`Scenario::zones`]), and then:
 //!
 //! 1. waits until each reflector holds every agent's digests;
 //! 2. sends lookups and deltas at the scenario's rates, warms up, and measures over the steady phase the reflectors'
 //!    lookup p99 from their native histograms and their RSS from `/proc`. With [`Scenario::prewarm`], the steady
-//!    phase starts a wave of one image on both and lasts until every agent announced it (D185);
+//!    phase starts a wave of one image on both and lasts until every agent announced it (D185). Every lookup's answer
+//!    is checked for zone order (D221) until the agents stop;
 //! 3. stops the deltas and, with one reflector, restarts it with SIGTERM and times until it holds every digest again;
 //! 4. stops the agents, then the reflectors, which must exit with success.
 //!
@@ -31,6 +32,7 @@ pub use peer::{Pulls, Timings, pull};
 pub use prewarm::Wave;
 pub use report::{Measured, Report};
 use speculaire_pki::testing::Cluster;
+use speculaire_reflect::Zones;
 use speculaire_reflect::client::Config;
 use tokio::time::Instant;
 
@@ -61,6 +63,10 @@ pub struct Scenario {
     pub seed: u64,
     /// Two reflectors, and a wave of one image over the steady phase (D193).
     pub prewarm: bool,
+    /// The zones the agents sit in, agent `i` in zone `i mod zones`; 0: none (D196).
+    pub zones: u16,
+    /// The reflectors' `[peer]` `zones`: which holders a lookup answers (D221).
+    pub lookup_zones: Zones,
 }
 
 impl Scenario {
@@ -77,6 +83,8 @@ impl Scenario {
         steady: Duration::from_mins(1),
         seed: 33,
         prewarm: false,
+        zones: 0,
+        lookup_zones: Zones::Prefer,
     };
 }
 
@@ -138,7 +146,7 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
         .context("cannot read /proc/self/limits: the load runs on Linux")?;
     ensure_descriptors(&limits, scenario.agents, names.len())?;
     let cluster = Arc::new(Cluster::new("speculaire-load"));
-    let nodes = Node::reflectors(&cluster, names)?;
+    let nodes = Node::reflectors(&cluster, names, scenario.lookup_zones)?;
     let first = nodes.first().context("no reflector")?;
     let mut reflectors = start(&settings.reflector, &nodes).await?;
     // Another seed than the pool's: the image's layers are none of the digests the deltas swap.
@@ -159,7 +167,7 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
         host: first.address.ip().to_string(),
         port: first.address.port(),
         peer: None,
-        // The simulated agents say no zone; the sender gone keeps it.
+        // Each agent says its own zone instead.
         zone: tokio::sync::watch::channel(None).1,
     };
     tracing::info!("connecting the agents");
@@ -217,6 +225,7 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
             .map(|_| restart.elapsed());
     }
     lookups.abort();
+    m.misordered = Some(counts.misordered.load(Ordering::Relaxed));
     tracing::info!(resync = ?m.resync, "stopping");
     fleet.stop().await;
     let resync_peak = peak_rss(&reflectors)?;
@@ -267,7 +276,7 @@ async fn measure(
             tracing::warn!(within = ?FILL, "not every agent announced the image");
         }
         let names = names(scenario.prewarm);
-        m.wave = Some(received.wave(&registry.image(), names, scenario.agents));
+        m.wave = Some(received.wave(&registry.image(), names, scenario.agents, scenario.zones));
         tracing::info!(wave = ?m.wave, "the wave is done");
     }
     let mut answered = 0;
