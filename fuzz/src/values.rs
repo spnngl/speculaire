@@ -191,6 +191,20 @@ pub(crate) const KEYS: &[(&str, &[&str])] = &[
     ),
     ("peer.stall_timeout", SPANS),
     ("peer.deny_ttl", SPANS),
+    (
+        "peer.zone",
+        &[
+            r#""auto""#,
+            r#""""#,
+            r#""eu-west-1a""#,
+            r#""A.b_c-9""#,
+            r#""AUTO ""#,
+            r#""-a""#,
+            r#""eu west""#,
+            r#""aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""#,
+            "1",
+        ],
+    ),
     ("blob_cache.max_size", SIZES),
     ("metrics.address", ADDRESSES),
     (

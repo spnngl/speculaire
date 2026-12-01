@@ -26,6 +26,7 @@ use crate::prewarm::{Plan, Resolve};
 use crate::proto::{self, reflector_message};
 use crate::session::{Rejection, Reply, Session};
 use crate::wave::{self, Waves};
+use crate::zone::Zone;
 
 /// The protocol version this reflector speaks (D97, D184).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -482,6 +483,11 @@ fn lookup(api: &Api, node: &str, lookup: &Lookup) -> proto::LookupResponse {
         .map(|holder| proto::Peer {
             node: holder.node.to_string(),
             address: holder.peer.to_string(),
+            zone: holder
+                .zone
+                .as_ref()
+                .map(Zone::to_string)
+                .unwrap_or_default(),
         })
         .collect();
     api.series.lookup.record(start.elapsed());

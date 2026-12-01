@@ -23,7 +23,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::client::{self, Client, Holdings, LookupError, Lookups, Source};
 use speculaire_reflect::prewarm::{Plan, Resolve};
-use speculaire_reflect::{Member, Reflector, Settings};
+use speculaire_reflect::{Member, Reflector, Settings, Zone};
 use speculaire_runtime::content::Content;
 use speculaire_runtime::inventory::{Change, Inventory, Update};
 use speculaire_runtime::registries::{self, Registries, Reloaded};
@@ -32,6 +32,7 @@ use speculaire_runtime::{Fallback, Node as RuntimeNode, NodeContent, images};
 use speculaire_verify::{Engine, Policies, Running, Signatures};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::watch;
 use tokio::time::{Duration, Interval, MissedTickBehavior, interval};
 use tracing::{debug, error, info, warn};
 
@@ -192,8 +193,11 @@ async fn serve(
     let (mirror, fetched) = start_mirror(&config, &node, Arc::clone(&registries)).await?;
     // Discovery waits for a reflector stream, so that it asks peers before upstream, and asks a root again soon when it
     // failed just after one came up (D126, D134). Without `reflector.url` the sender drops: discovery waits for none.
-    let (up, last_up) = tokio::sync::watch::channel(None);
-    let up = client_config(&config).map(|_| up);
+    let (up, last_up) = watch::channel(None);
+    let links = Links {
+        up: config.reflector.url.get().get().is_some().then_some(up),
+        zone: watch::channel(config.peer.zone.zone()).0,
+    };
     let (store, verifier, saver) = start_discovery(
         &config,
         &node,
@@ -234,7 +238,7 @@ async fn serve(
         &mirror,
         &node,
         &store,
-        up.as_ref(),
+        &links,
         &mut sharing,
     );
     systemd::watchdog();
@@ -256,7 +260,7 @@ async fn serve(
                 policy.reload(config.verify.policy.get());
                 trust.reload();
                 open_reflector(&config, &identity, (&resolver, &plans), &mut reflector, &status).await;
-                open_sharing(&config, &identity, &mirror, &node, &store, up.as_ref(), &mut sharing);
+                open_sharing(&config, &identity, &mirror, &node, &store, &links, &mut sharing);
             }
             _ = poll.tick() => {
                 if let Some(now) = watch.changed() {
@@ -271,15 +275,16 @@ async fn serve(
                 policy.poll(config.verify.policy.get());
                 trust.poll();
                 open_reflector(&config, &identity, (&resolver, &plans), &mut reflector, &status).await;
-                open_sharing(&config, &identity, &mirror, &node, &store, up.as_ref(), &mut sharing);
+                open_sharing(&config, &identity, &mirror, &node, &store, &links, &mut sharing);
             }
         }
         verifier
             .verdicts
             .set_stale_max(config.verify.stale_max.get());
         gate.set(&config.gate);
-        // The waves take an unchanged plan as a no-op.
+        // The waves take an unchanged plan as a no-op, and the client an unchanged zone.
         plan.send_replace(config.prewarm.plan());
+        links.zone.send_replace(config.peer.zone.zone());
         if let Some(sharing) = &sharing {
             sharing.prewarm.set_limit(config.prewarm.max_disk_percent);
         }
@@ -891,6 +896,14 @@ struct Sharing {
     prewarm: Prewarm,
 }
 
+/// What the agent shares with the reflector client it opens.
+struct Links {
+    /// When a stream last came up, for discovery; `None` without `reflector.url` (D126).
+    up: Option<watch::Sender<Option<tokio::time::Instant>>>,
+    /// The node's zone, which the agent keeps as `peer.zone` reloads (D219).
+    zone: watch::Sender<Option<Zone>>,
+}
+
 /// The pushes the client hands the prewarm worker before it waits for the worker to take one.
 const PUSHES: usize = 16;
 
@@ -902,13 +915,13 @@ fn open_sharing(
     mirror: &Mirror,
     node: &RuntimeNode,
     store: &Arc<Store>,
-    up: Option<&tokio::sync::watch::Sender<Option<tokio::time::Instant>>>,
+    links: &Links,
     sharing: &mut Option<Sharing>,
 ) {
     if sharing.is_some() || !identity.enabled(SystemTime::now()) {
         return;
     }
-    if let Some(settings) = client_config(config) {
+    if let Some(settings) = client_config(config, links.zone.subscribe()) {
         let credentials = Arc::clone(identity.credentials());
         let (pushes, taken) = tokio::sync::mpsc::channel(PUSHES);
         let listed = mirror.listed.clone();
@@ -937,7 +950,7 @@ fn open_sharing(
             Arc::new(Holders(client.lookups())),
             Arc::clone(&credentials),
         );
-        if let Some(up) = up {
+        if let Some(up) = &links.up {
             let mut last_up = client.last_up();
             // A stream may already be up.
             last_up.mark_changed();
@@ -963,8 +976,8 @@ fn open_sharing(
     }
 }
 
-/// The client's settings: the host and port of `reflector.url`, and `peer.address` (D2, D56).
-fn client_config(config: &Config) -> Option<client::Config> {
+/// The client's settings: the host and port of `reflector.url`, `peer.address`, and `zone` (D2, D56, D219).
+fn client_config(config: &Config, zone: watch::Receiver<Option<Zone>>) -> Option<client::Config> {
     let url = config.reflector.url.get().get()?;
     // `ReflectorUrl` holds an `https://` URL with a host; an IPv6 host comes in brackets.
     let host = url.host()?.trim_start_matches('[').trim_end_matches(']');
@@ -975,6 +988,7 @@ fn client_config(config: &Config) -> Option<client::Config> {
             PeerAddress::Auto => None,
             PeerAddress::Fixed(address) => Some(*address),
         },
+        zone,
     })
 }
 
@@ -1018,7 +1032,8 @@ mod tests {
 
     #[test]
     fn the_client_reads_the_host_and_port_of_the_url_and_the_peer_address() {
-        let client = |text: &str| client_config(&config::parse(text).unwrap());
+        let client =
+            |text: &str| client_config(&config::parse(text).unwrap(), watch::channel(None).1);
         assert!(client("").is_none());
         let found = client("[reflector]\nurl = \"https://reflector.example\"\n").unwrap();
         assert_eq!(

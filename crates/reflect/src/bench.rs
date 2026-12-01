@@ -31,6 +31,7 @@ impl Filled {
             let stream = index.join(
                 &format!("agent-{agent}"),
                 SocketAddr::from((Ipv4Addr::LOCALHOST, 1)),
+                None,
             );
             let held: Vec<Key> = std::iter::repeat_with(|| pool[rng.usize(..pool.len())])
                 .take(blobs)

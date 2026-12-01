@@ -5,6 +5,7 @@ use std::net::SocketAddr;
 use crate::key::Key;
 use crate::metrics::Reason;
 use crate::proto::{self, agent_message};
+use crate::zone::{InvalidZone, Zone};
 
 /// One message of an agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub struct Hello {
     pub node: String,
     /// Where its peers reach the agent's peer API.
     pub peer: SocketAddr,
+    /// The node's zone; `None` when it has none, or the agent predates zones (D219).
+    pub zone: Option<Zone>,
 }
 
 /// A chunk of every digest the agent holds.
@@ -84,6 +87,9 @@ pub enum Malformed {
     /// A string is not a digest.
     #[error("{0:?} is not a digest")]
     Digest(String),
+    /// The zone is neither empty nor a zone.
+    #[error(transparent)]
+    Zone(#[from] InvalidZone),
 }
 
 impl Malformed {
@@ -92,7 +98,7 @@ impl Malformed {
     pub const fn reason(&self) -> Reason {
         match self {
             Self::Address(_) => Reason::Address,
-            Self::Empty | Self::Digest(_) => Reason::Malformed,
+            Self::Empty | Self::Digest(_) | Self::Zone(_) => Reason::Malformed,
         }
     }
 }
@@ -109,6 +115,7 @@ impl TryFrom<proto::AgentMessage> for Request {
                         .peer_address
                         .parse()
                         .map_err(|_| Malformed::Address(hello.peer_address))?,
+                    zone: Zone::optional(&hello.zone)?,
                     node: hello.node,
                 }))
             }
@@ -145,6 +152,7 @@ impl From<Request> for proto::AgentMessage {
                     protocol_version: hello.version,
                     node: hello.node,
                     peer_address: hello.peer.to_string(),
+                    zone: hello.zone.as_ref().map(Zone::to_string).unwrap_or_default(),
                 })
             }
             Request::Announcement(Announcement::Snapshot(snapshot)) => {
@@ -190,7 +198,27 @@ fn digests(texts: Vec<String>) -> Result<Vec<Key>, Malformed> {
 
 #[cfg(test)]
 mod tests {
+    use prost::Message as _;
+
     use super::*;
+
+    /// The messages of `reflect.proto` before zones, as an agent or a reflector still on it reads them (D219).
+    #[expect(
+        dead_code,
+        unreachable_pub,
+        unnameable_types,
+        clippy::pedantic,
+        reason = "generated for the whole file, of which the tests read two messages"
+    )]
+    mod previous {
+        include!(concat!(
+            env!("OUT_DIR"),
+            "/previous/speculaire.reflect.v1.rs"
+        ));
+    }
+
+    /// A frame an agent sent before zones: `Hello { protocol_version: 2, node: "a", peer_address: "10.0.0.1:7481" }`.
+    const RECORDED_HELLO: &[u8] = b"\x00\x00\x00\x16\x0a\x14\x08\x02\x12\x01a\x1a\x0d10.0.0.1:7481";
 
     const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -200,24 +228,89 @@ mod tests {
         }
     }
 
-    fn hello(address: &str) -> proto::AgentMessage {
+    fn hello(address: &str, zone: &str) -> proto::AgentMessage {
         message(agent_message::Message::Hello(proto::Hello {
             protocol_version: 1,
             node: "a".to_owned(),
             peer_address: address.to_owned(),
+            zone: zone.to_owned(),
         }))
     }
 
     #[test]
     fn a_peer_address_is_an_ip_literal_with_a_port() {
         for address in ["10.0.0.1:7484", "[fd00::1]:7484"] {
-            let parsed = Request::try_from(hello(address)).unwrap();
-            assert_eq!(proto::AgentMessage::from(parsed), hello(address));
+            let parsed = Request::try_from(hello(address, "")).unwrap();
+            assert_eq!(proto::AgentMessage::from(parsed), hello(address, ""));
         }
         for address in ["10.0.0.1", "node-a:7484", "fd00::1:7484", ""] {
-            let refused = Request::try_from(hello(address)).unwrap_err();
+            let refused = Request::try_from(hello(address, "")).unwrap_err();
             assert_eq!(refused.reason(), Reason::Address, "{address}");
         }
+    }
+
+    #[test]
+    fn a_hello_from_before_zones_has_no_zone() {
+        let (length, body) = RECORDED_HELLO.split_at(4);
+        assert_eq!(length, u32::try_from(body.len()).unwrap().to_be_bytes());
+        let parsed = Request::try_from(proto::AgentMessage::decode(body).unwrap()).unwrap();
+        assert_eq!(
+            parsed,
+            Request::Announcement(Announcement::Hello(Hello {
+                version: 2,
+                node: "a".to_owned(),
+                peer: SocketAddr::from(([10, 0, 0, 1], 7481)),
+                zone: None,
+            }))
+        );
+    }
+
+    #[test]
+    fn a_hello_zone_is_a_zone_or_empty_for_none() {
+        let parsed = Request::try_from(hello("10.0.0.1:7484", "eu-west-1a")).unwrap();
+        let Request::Announcement(Announcement::Hello(Hello { zone, .. })) = &parsed else {
+            panic!("{parsed:?} parsed from a Hello");
+        };
+        assert_eq!(zone.as_ref().map(Zone::as_str), Some("eu-west-1a"));
+        assert_eq!(
+            proto::AgentMessage::from(parsed),
+            hello("10.0.0.1:7484", "eu-west-1a")
+        );
+        let refused = Request::try_from(hello("10.0.0.1:7484", "-a")).unwrap_err();
+        assert!(matches!(refused, Malformed::Zone(_)), "{refused:?}");
+        assert_eq!(refused.reason(), Reason::Malformed);
+    }
+
+    #[test]
+    fn the_api_before_zones_reads_a_hello_and_a_lookup_answer_with_zones() {
+        let sent = proto::Hello {
+            protocol_version: 2,
+            node: "a".to_owned(),
+            peer_address: "10.0.0.1:7481".to_owned(),
+            zone: "eu-west-1a".to_owned(),
+        };
+        let read = previous::Hello::decode(sent.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(
+            (read.protocol_version, read.node, read.peer_address),
+            (sent.protocol_version, sent.node, sent.peer_address)
+        );
+        let sent = proto::LookupResponse {
+            peers: vec![proto::Peer {
+                node: "b".to_owned(),
+                address: "10.0.0.2:7481".to_owned(),
+                zone: "eu-west-1b".to_owned(),
+            }],
+            id: 7,
+        };
+        let read = previous::LookupResponse::decode(sent.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(read.id, 7);
+        assert_eq!(
+            read.peers,
+            [previous::Peer {
+                node: "b".to_owned(),
+                address: "10.0.0.2:7481".to_owned(),
+            }]
+        );
     }
 
     #[test]

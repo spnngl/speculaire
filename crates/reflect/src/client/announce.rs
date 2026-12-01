@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Notify, broadcast, mpsc, oneshot};
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -21,7 +21,7 @@ use crate::message::{Announcement, Delta, Hello, Lookup, Request, Snapshot};
 use crate::metrics::{CONNECTED, RECONNECTS};
 use crate::proto::{self, reflector_message};
 use crate::push::{Malformed, PrewarmList, Push};
-use crate::{Key, Member, PROTOCOL_VERSION, SNAPSHOT_CHUNK};
+use crate::{Key, Member, PROTOCOL_VERSION, SNAPSHOT_CHUNK, Zone};
 
 /// How long a connection must have been up for its end to count as a drop rather than a failed attempt (D98).
 const STEADY: Duration = Duration::from_secs(5);
@@ -38,6 +38,8 @@ enum Ended {
     Call(#[from] CallError),
     #[error("the node identity is not loaded")]
     NoIdentity,
+    #[error("the node's zone changed")]
+    Rezoned,
 }
 
 impl From<FrameError> for Ended {
@@ -66,7 +68,11 @@ pub(super) async fn run(member: Member, shared: Arc<Shared>, stop: CancellationT
         if up_for.is_some() {
             outage.ended();
         }
-        let wait = if dropped(up_for, &ended) {
+        let wait = if matches!(ended, Ended::Rezoned) {
+            // The agent ended the stream itself, to say its new zone at once (D219).
+            backoff.succeeded();
+            Duration::ZERO
+        } else if dropped(up_for, &ended) {
             shared.dropped.notify_one();
             backoff.dropped()
         } else {
@@ -125,10 +131,13 @@ async fn connection(
         *fixed = Some(peer);
         true
     });
+    let mut zones = shared.config.zone.clone();
+    let zone = zones.borrow_and_update().clone();
     let hello = Hello {
         version: PROTOCOL_VERSION,
         node: identity.node().to_owned(),
         peer,
+        zone: zone.clone(),
     };
     let (mut reading, writing) = tokio::io::split(link.tls);
     let pending = Pending::default();
@@ -163,6 +172,14 @@ async fn connection(
     tokio::select! {
         ended = answers(&mut reading, &pending, &resync, &member.node, &shared.pushes) => ended,
         ended = announce => ended,
+        () = rezoned(&mut zones, zone.as_ref()) => Ended::Rezoned,
+    }
+}
+
+/// Resolves once `zones` holds another zone than `sent`; never once its sender is gone, which keeps the last zone.
+async fn rezoned(zones: &mut watch::Receiver<Option<Zone>>, sent: Option<&Zone>) {
+    if zones.wait_for(|zone| zone.as_ref() != sent).await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -485,6 +502,7 @@ mod tests {
         let holder = proto::Peer {
             node: "b".to_owned(),
             address: "10.0.0.2:7481".to_owned(),
+            zone: String::new(),
         };
         let answer = proto::ReflectorMessage {
             message: Some(reflector_message::Message::Lookup(proto::LookupResponse {
@@ -507,6 +525,7 @@ mod tests {
             [Peer {
                 node: "b".to_owned(),
                 address: "10.0.0.2:7481".parse().unwrap(),
+                zone: None,
             }]
         );
         assert!(

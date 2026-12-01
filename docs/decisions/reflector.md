@@ -10,7 +10,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - A reflector outage degrades to *fall through*, never to a failed pull.
 - **Revisit when:** we need clusters without a stable control plane, or multi-cluster sharing (`docs/proposals/federation.md`).
 
-## D2: Reflector topology and protocol (amended by D33, D51, D97, D98, D105, D184, D196)
+## D2: Reflector topology and protocol (amended by D33, D51, D97, D98, D105, D184, D196, D219)
 
 - **Decision:**
   - **Placement:** reflectors are the agents on the control-plane nodes, with `role = "reflector"`. Every agent knows one URL, `reflector.url`: a load balancer in front of the control-plane nodes. It must be L4 TCP passthrough, because mTLS ends at the reflector.
@@ -54,7 +54,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - While an agent reconnects, members can disagree for a moment; the cost is one extra seed pulling from upstream.
 - **Revisit when:** benchmarks show extra upstream pulls during prewarm.
 
-## D97: The reflector's wire, index and limits (amends D2, D27, D76; amended by D104, D105, D184, D196)
+## D97: The reflector's wire, index and limits (amends D2, D27, D76; amended by D104, D105, D184, D196, D219)
 
 - **Decision:**
   - **Wire:** protobuf package `speculaire.reflect.v1`, in `crates/reflect/proto/`. `protocol_version` is an integer, 1 for now. Digests travel as their text, and the reflector parses each one as an OCI digest (sha256, sha384 or sha512).
@@ -136,7 +136,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - `just valgrind`, locally on aarch64: memcheck finds no error and no definite leak in either run.
 - **Revisit when:** a target is missed. In DHAT's profile, each agent's connection costs the reflector about 50 KiB of h2, tonic and rustls buffers, which comes before the index (D2). 24 KiB of it are h2's write buffer and its 8 KiB read buffer, which no setting changes (h2 0.4.20 `src/codec/framed_write.rs:67`).
 
-## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183)
+## D105: Agents and reflectors speak length-prefixed protobuf over TLS, not gRPC (amends D2, D13, D97, D98, D104; amended by D117, D183, D219)
 
 - **Decision:**
   - **Wire:** a TLS connection with the ALPN protocol `speculaire-reflect/1` (`frame::ALPN`). Each frame is a 4-byte big-endian length, then that many bytes of one protobuf message: an `AgentMessage` from the agent, a `ReflectorMessage` from the reflector (`crates/reflect/proto/`). There is no gRPC service; `protocol_version` stays 1.
@@ -315,7 +315,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M8):** `e2e/tests/prewarm.rs`, kind with containerd 2.4.2: a seed holding 2 layers of the image without their blobs refetches both, and every node holds the image 1.2 s after the write; before, the wave waited for `prewarm.seed_timeout`. The gate suite's prewarm is back to the 300 s timeout (#269).
 - **Revisit when:** a runtime's pull fetches the blob of a layer it holds unpacked.
 
-## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102)
+## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219)
 
 - **Decision:**
   - **Zone:** each agent learns its zone from the live key `zone` of `[peer]`. `"auto"` (default) reads the `topology.kubernetes.io/zone` label of its own `Node` from the apiserver with the kubelet credentials (D16), again until the label exists; any other string is the zone; `""` means none. The agent sends its zone in `Hello`.
@@ -351,3 +351,17 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - The user chose 384 MiB on 2026-11-23.
 - **Cost:** a reflector at D33's load needs a memory limit above 384 MiB, not 256 MiB.
 - **Revisit when:** the reflector must fit 256 MiB, or rustls's buffered API stops keeping a read buffer per connection.
+
+## D219: `Hello` and `Peer` carry the zone, and the protocol stays version 2 (amends D2, D97, D105, D196)
+
+- **Decision:**
+  - **Wire:** `Hello` gains `zone` (field 4), the agent's zone, and a `Lookup` answer's `Peer` gains `zone` (field 3), the zone its holder's `Hello` said. An empty string is no zone. `PROTOCOL_VERSION` stays 2: both fields are additive, and no message gains a variant, which a version 2 reflector refuses as malformed (`crates/reflect/src/message.rs`, `Malformed::Empty`).
+  - **Zone:** `speculaire_reflect::Zone` holds a Kubernetes label value: 1 to 63 ASCII letters, digits, `-`, `_` and `.`, with a letter or digit at each end. Text becomes a `Zone` once at each boundary (the config, the `Node`, `Hello`, `Peer`); no zone is `Option::None`, never an empty `Zone`. A `Hello` whose zone is neither empty nor a zone is refused with `REASON_MALFORMED` and counted under `reason="malformed"`; an answer's peer with such a zone is dropped.
+  - **Key:** `[peer]` `zone` is live: `"auto"` (default), `""` for none, or a zone. A value that is none of them fails the reload, and the previous config stays (D30). Until the agent reads its `Node`, `"auto"` is no zone.
+  - **Change:** the agent holds its zone in a `watch` channel that the client reads. A new zone ends each reflector stream at once, and the next stream's `Hello` says it; the index keeps each node's zone with its entry.
+- **Because:**
+  - prost skips unknown fields, so an agent and a reflector on either side of the change read each other's messages (tested against the previous `reflect.proto`, kept in `crates/reflect/tests/fixtures/`), and reflectors and agents upgrade in any order.
+  - A new `Hello` is the one message that says who a stream is (D97), so a new zone reuses it rather than adding a message a version 2 reflector refuses.
+  - A zone outside a label value's alphabet is a typo or a hostile agent: refused at the boundary, it never reaches a metric label or a lookup.
+- **Cost:** a zone change resends each stream's whole snapshot (D98), as a reconnect does.
+- **Revisit when:** zones change often enough that the resent snapshots show in the reflector's load.

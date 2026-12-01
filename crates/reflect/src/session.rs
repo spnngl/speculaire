@@ -111,7 +111,7 @@ impl Session {
             ));
         }
         Ok(Open {
-            stream: self.index.join(&self.peer, hello.peer),
+            stream: self.index.join(&self.peer, hello.peer, hello.zone.clone()),
             next: None,
             synced: false,
             outbox: (hello.version >= PUSH_VERSION).then(|| self.streams.open(&self.peer)),

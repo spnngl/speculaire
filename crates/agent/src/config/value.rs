@@ -8,6 +8,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use speculaire_reflect::Zone;
 use speculaire_reflect::prewarm::{Image, Images};
 
 /// A value that a key does not accept; the message says what the key expects.
@@ -38,6 +39,7 @@ string_conversions!(
     Loopback,
     RegistryName,
     PeerAddress,
+    PeerZone,
     Absolute,
     TrustedRoot,
     TufUrl,
@@ -312,6 +314,55 @@ impl fmt::Display for PeerAddress {
         match self {
             Self::Auto => f.write_str("auto"),
             Self::Fixed(addr) => addr.fmt(f),
+        }
+    }
+}
+
+/// The node's zone, which the agent says to each reflector (D196, D219).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum PeerZone {
+    /// The node's `topology.kubernetes.io/zone` label: no zone until the agent reads it.
+    #[default]
+    Auto,
+    /// No zone, `""`.
+    None,
+    /// This zone.
+    Named(Zone),
+}
+
+impl PeerZone {
+    /// The zone the agent says now.
+    #[must_use]
+    pub fn zone(&self) -> Option<Zone> {
+        match self {
+            Self::Auto | Self::None => None,
+            Self::Named(zone) => Some(zone.clone()),
+        }
+    }
+}
+
+impl FromStr for PeerZone {
+    type Err = InvalidValue;
+    fn from_str(s: &str) -> Result<Self, InvalidValue> {
+        match s {
+            "auto" => Ok(Self::Auto),
+            "" => Ok(Self::None),
+            _ => s.parse().map(Self::Named).map_err(|err| {
+                InvalidValue(format!(
+                    "expected \"auto\", \"\" for no zone, or a zone; {err}"
+                ))
+            }),
+        }
+    }
+}
+
+impl fmt::Display for PeerZone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auto => f.write_str("auto"),
+            Self::None => Ok(()),
+            Self::Named(zone) => zone.fmt(f),
         }
     }
 }
