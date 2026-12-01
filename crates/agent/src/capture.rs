@@ -35,7 +35,12 @@ impl Capture {
 
     /// The fields of each warning written.
     pub(crate) fn warnings(&self) -> Vec<serde_json::Map<String, serde_json::Value>> {
-        self.written(|event| event["level"] == "WARN")
+        self.at("WARN")
+    }
+
+    /// The fields of each event written at `level`, such as `"ERROR"`.
+    pub(crate) fn at(&self, level: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
+        self.written(|event| event["level"] == level)
     }
 
     /// The fields of each event written that `kept` keeps.

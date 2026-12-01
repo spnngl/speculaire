@@ -129,7 +129,7 @@ impl Source {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::os::unix::fs::symlink;
 
@@ -139,14 +139,14 @@ mod tests {
     use super::*;
 
     /// A node's files as kubelet lays them out: dated pairs, and a link to the current one.
-    struct Files {
+    pub(crate) struct Files {
         dir: tempfile::TempDir,
-        cluster: Cluster,
+        pub(crate) cluster: Cluster,
         pairs: usize,
     }
 
     impl Files {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let files = Self {
                 dir: tempfile::tempdir().unwrap(),
                 cluster: Cluster::new("kubernetes"),
@@ -156,17 +156,17 @@ mod tests {
             files
         }
 
-        fn current(&self) -> PathBuf {
+        pub(crate) fn current(&self) -> PathBuf {
             self.dir.path().join("kubelet-client-current.pem")
         }
 
-        fn ca(&self) -> PathBuf {
+        pub(crate) fn ca(&self) -> PathBuf {
             self.dir.path().join("ca.crt")
         }
 
         /// Writes a new dated pair and repoints the link to it, as kubelet's certificate store does (client-go
         /// `util/certificate/certificate_store.go:204-312`, kubernetes v1.38.0-alpha.3-218-ge3e26fc7ab7); returns it.
-        fn rotate(&mut self, pem: &str) -> String {
+        pub(crate) fn rotate(&mut self, pem: &str) -> String {
             self.pairs += 1;
             let pair = self
                 .dir

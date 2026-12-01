@@ -315,7 +315,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M8):** `e2e/tests/prewarm.rs`, kind with containerd 2.4.2: a seed holding 2 layers of the image without their blobs refetches both, and every node holds the image 1.2 s after the write; before, the wave waited for `prewarm.seed_timeout`. The gate suite's prewarm is back to the 300 s timeout (#269).
 - **Revisit when:** a runtime's pull fetches the blob of a layer it holds unpacked.
 
-## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221, D222)
+## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221, D222, D223)
 
 - **Decision:**
   - **Zone:** each agent learns its zone from the live key `zone` of `[peer]`. `"auto"` (default) reads the `topology.kubernetes.io/zone` label of its own `Node` from the apiserver with the kubelet credentials (D16), again until the label exists; any other string is the zone; `""` means none. The agent sends its zone in `Hello`.
@@ -407,3 +407,18 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - `none` keeps agents without a zone out of `other`, so `other` is the traffic zones are meant to cut; bytes, not requests, are what a cloud bills between zones.
 - **Cost:** `speculaire-mirror` depends on `speculaire-reflect` for `Zone`, and the fetch series triple.
 - **Revisit when:** an operator needs the zone of uploads, or the agent must rank holders by its own answer times over their zone.
+
+## D223: An agent whose zone is `"auto"` reads its own `Node` with the kubelet certificate (amends D16, D196, D212)
+
+- **Decision:**
+  - **Server:** `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` when both are set, as kubelet sets them in every pod; else `clusters[0].cluster.server` of `/etc/kubernetes/kubelet.conf`, kubeadm's; else none, and the read fails. The server is found again at each read, since kubeadm writes `kubelet.conf` after the node boots.
+  - **Read:** `GET /api/v1/nodes/<node>?resourceVersion=0`, `<node>` the kubelet certificate's `system:node:` name, with the kubelet certificate in use as the client certificate and the cluster CA of D16 as root, on the `speculaire-registry` client the hook uses (D212). Each read loads both files again and builds its own client, so a rotated certificate is presented at the next read. Of the answer, only `metadata.labels["topology.kubernetes.io/zone"]` is parsed: missing or empty is no zone.
+  - **When:** at start, when the identity first loads, and at each reload that makes `zone` `"auto"`; then every 60 s ±10 % while the label is absent or the read failed; never once a zone is found. A change from a zone to `"auto"` keeps the old zone until a read answers. One task alone writes the zone `watch` of D219: the main loop sends it the key and the identity's node.
+  - **Failures:** 403 logs one error per process naming the Node authorizer; any other failure warns once per failing streak; both keep the zone and retry. `speculaire_zone_known` and `speculaire_zone_reads_total{result}` count them.
+- **Because:**
+  - Every pod gets the service variables, `enableServiceLinks` or not (kubernetes v1.37.3 `pkg/kubelet/kubelet_pods.go:743-751`), and a host agent has the kubeconfig kubeadm writes for its kubelet (`cmd/kubeadm/app/phases/kubelet/kubeletfinalize.go:86-110`), so neither leg needs a token.
+  - The Node authorizer lets a node `get` its own `Node` (`plugin/pkg/auth/authorizer/node/node_authorizer.go:427-446`); `resourceVersion=0` is answered from the API server's cache.
+  - kubelet sets the label at registration, and nothing moves it while the node runs (`staging/src/k8s.io/api/core/v1/well_known_labels.go:35-37`, NodeRestriction `plugin/pkg/admission/noderestriction/admission.go:664`), so a found zone is never read again.
+  - A fresh client per read avoids the shared client's pool keyed by TLS config, which would keep each rotated key for the life of the agent.
+- **Cost:** each agent without the label sends the API server one `GET` a minute. The client also trusts the system store, as the hook's does: a server that passes for the API server can only order lookups (D7).
+- **Revisit when:** a cluster's API server refuses the read, or the reads show in its load.

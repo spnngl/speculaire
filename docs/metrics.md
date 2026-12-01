@@ -29,6 +29,8 @@ Every metric speculaire exports or will export. `Runtime` names the runtime whos
 | `speculaire_peer_upload_seconds` | histogram | — | both | Time from a peer's request to the last byte of a blob body sent whole, ranges included |
 | `speculaire_p2p_enabled` | gauge | — | both | 1 while the kubelet certificate and the cluster CA are loaded and the certificate has not expired, 0 otherwise (D16, D95) |
 | `speculaire_identity_expiry_timestamp_seconds` | gauge | — | both | When the kubelet certificate in use expires, as a Unix time; absent until one is loaded (D95) |
+| `speculaire_zone_known` | gauge | — | both | 1 while the node has a zone, from `peer.zone` or its `Node`'s label, 0 otherwise (D196, D223) |
+| `speculaire_zone_reads_total` | counter | `result` = `found`\|`absent`\|`denied`\|`error` | both | Reads of the node's `Node` for its zone label while `peer.zone` is "auto": `absent` when the `Node` has none, `denied` when the API server answers 403 (D196, D223) |
 
 ## Reflector client (every agent)
 

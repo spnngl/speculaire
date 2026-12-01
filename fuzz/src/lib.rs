@@ -45,6 +45,8 @@ pub const TARGETS: &[(&str, Entry)] = &[
     ("crio_inspect", crio_inspect),
     ("runtime_version", runtime_version),
     ("kube_status", kube_status),
+    ("kubeconfig", kubeconfig),
+    ("node_zone", node_zone),
     ("www_authenticate", www_authenticate),
     ("token_answer", token_answer),
     ("manifest", manifest),
@@ -434,6 +436,38 @@ pub fn kube_status(data: &[u8]) {
     let pods = Pods::parse(data);
     if let (Ok(daemonset), Ok(pods)) = (daemonset, pods) {
         let _ = Progress::of(&daemonset, &pods).to_string();
+    }
+}
+
+/// The kubelet's kubeconfig, which names the API server the agent reads its `Node` from (D223).
+///
+/// Reading never panics, and a server read is an authority with a port and a root that is empty or starts with `/`.
+///
+/// # Panics
+///
+/// When reading panics, or a server read breaks that shape.
+pub fn kubeconfig(data: &[u8]) {
+    if let Ok((authority, root)) = speculaire_agent::zone::kubeconfig_server(data) {
+        assert!(
+            authority
+                .rsplit_once(':')
+                .is_some_and(|(_, port)| port.parse::<u16>().is_ok()),
+            "{authority}"
+        );
+        assert!(root.is_empty() || root.starts_with('/'), "{root}");
+    }
+}
+
+/// What the API server answers the agent's read of its own `Node`: the zone its label names (D223).
+///
+/// Reading never panics, and a zone read prints back as the label value it came from.
+///
+/// # Panics
+///
+/// When reading panics.
+pub fn node_zone(data: &[u8]) {
+    if let Ok(Some(zone)) = speculaire_agent::zone::node_zone(data) {
+        assert_eq!(zone.as_str().parse(), Ok(zone));
     }
 }
 

@@ -95,7 +95,11 @@ impl Api {
         let token = SecretString::from(token.trim().to_owned());
         let namespace = String::from_utf8(read("namespace")?)
             .context("the service account namespace is not UTF-8")?;
-        let endpoint = endpoint(&host, &port, Bytes::from(read("ca.crt")?));
+        let tls = Tls {
+            roots: vec![Bytes::from(read("ca.crt")?)],
+            ..Tls::default()
+        };
+        let endpoint = endpoint(authority(&host, &port), tls);
         Ok(Self::new(endpoint, &token, namespace.trim().to_owned()))
     }
 
@@ -181,45 +185,58 @@ impl Api {
 
     /// The body of a 200 to `GET path`.
     async fn get(&self, path: &str) -> anyhow::Result<Bytes> {
-        let request = Request {
-            method: Method::GET,
-            path: path.to_owned(),
-            repository: String::new(),
-            headers: Vec::new(),
-        };
-        let response = self
-            .client
-            .send(&self.endpoint, &Credentials::Anonymous, &request)
-            .await?;
-        let status = response.status;
-        let body = Limited::new(response.body, MAX_BODY)
-            .collect()
-            .await
-            .map_err(|e| anyhow::anyhow!("GET {path}: {e}"))?
-            .to_bytes();
+        let (status, body) = get(&self.client, &self.endpoint, path).await?;
         if status != StatusCode::OK {
-            // The API server's `Status` names the missing object or permission; it holds no secret.
-            let reason = String::from_utf8_lossy(&body[..body.len().min(512)]).into_owned();
-            anyhow::bail!("GET {path}: {status}: {reason}");
+            anyhow::bail!("GET {path}: {status}: {}", reason(&body));
         }
         Ok(body)
     }
 }
 
-/// The API server at `host` and `port`, as the kubelet names it to a pod, over HTTPS trusting `ca` alone. Its paths
-/// start at the root, not at the distribution API's `/v2`.
-fn endpoint(host: &str, port: &str, ca: Bytes) -> Endpoint {
-    let authority = if host.contains(':') {
+/// The status and the body of `GET path` on the API server at `endpoint`. Nothing logs the request's headers (D37).
+pub(crate) async fn get(
+    client: &Client,
+    endpoint: &Endpoint,
+    path: &str,
+) -> anyhow::Result<(StatusCode, Bytes)> {
+    let request = Request {
+        method: Method::GET,
+        path: path.to_owned(),
+        repository: String::new(),
+        headers: Vec::new(),
+    };
+    let response = client
+        .send(endpoint, &Credentials::Anonymous, &request)
+        .await?;
+    let status = response.status;
+    let body = Limited::new(response.body, MAX_BODY)
+        .collect()
+        .await
+        .map_err(|e| anyhow::anyhow!("GET {path}: {e}"))?
+        .to_bytes();
+    Ok((status, body))
+}
+
+/// The start of an error's body: the API server's `Status` names the missing object or permission, and holds no secret.
+pub(crate) fn reason(body: &[u8]) -> String {
+    String::from_utf8_lossy(&body[..body.len().min(512)]).into_owned()
+}
+
+/// The authority of `host` and `port`, as the kubelet names the API server to a pod.
+pub(crate) fn authority(host: &str, port: &str) -> String {
+    if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
-    };
+    }
+}
+
+/// The API server at `authority`, over HTTPS with `tls`. Its paths start at the root, not at the distribution API's
+/// `/v2`.
+pub(crate) fn endpoint(authority: String, tls: Tls) -> Endpoint {
     Endpoint {
         root: String::new(),
-        tls: Tls {
-            roots: vec![ca],
-            ..Tls::default()
-        },
+        tls,
         ..Endpoint::new(true, authority)
     }
 }

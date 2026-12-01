@@ -21,5 +21,6 @@ mod systemd;
 pub mod telemetry;
 pub mod trust;
 pub mod verify;
+pub mod zone;
 
 pub use serve::run;

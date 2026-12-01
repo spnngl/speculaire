@@ -104,6 +104,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "kubeconfig"
+path = "fuzz_targets/kubeconfig.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "node_zone"
+path = "fuzz_targets/node_zone.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "runtime_version"
 path = "fuzz_targets/runtime_version.rs"
 test = false
