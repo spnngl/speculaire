@@ -23,7 +23,7 @@ use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::client::{self, Client, Holdings, LookupError, Lookups, Source};
 use speculaire_reflect::prewarm::{Plan, Resolve};
-use speculaire_reflect::{Member, Reflector, Settings, Zone};
+use speculaire_reflect::{Member, Reflector, Settings, Zone, Zones};
 use speculaire_runtime::content::Content;
 use speculaire_runtime::inventory::{Change, Inventory, Update};
 use speculaire_runtime::registries::{self, Registries, Reloaded};
@@ -222,11 +222,12 @@ async fn serve(
         config.mirror.address.get().get().to_string(),
     ));
     let (plan, plans) = tokio::sync::watch::channel(config.prewarm.plan());
+    let (zones, zoning) = tokio::sync::watch::channel(config.peer.zones.into());
     let mut reflector = None;
     open_reflector(
         &config,
         &identity,
-        (&resolver, &plans),
+        (&resolver, &plans, &zoning),
         &mut reflector,
         &status,
     )
@@ -259,7 +260,7 @@ async fn serve(
                 identity.reload();
                 policy.reload(config.verify.policy.get());
                 trust.reload();
-                open_reflector(&config, &identity, (&resolver, &plans), &mut reflector, &status).await;
+                open_reflector(&config, &identity, (&resolver, &plans, &zoning), &mut reflector, &status).await;
                 open_sharing(&config, &identity, &mirror, &node, &store, &links, &mut sharing);
             }
             _ = poll.tick() => {
@@ -274,7 +275,7 @@ async fn serve(
                 identity.poll();
                 policy.poll(config.verify.policy.get());
                 trust.poll();
-                open_reflector(&config, &identity, (&resolver, &plans), &mut reflector, &status).await;
+                open_reflector(&config, &identity, (&resolver, &plans, &zoning), &mut reflector, &status).await;
                 open_sharing(&config, &identity, &mirror, &node, &store, &links, &mut sharing);
             }
         }
@@ -284,6 +285,7 @@ async fn serve(
         gate.set(&config.gate);
         // The waves take an unchanged plan as a no-op, and the client an unchanged zone.
         plan.send_replace(config.prewarm.plan());
+        zones.send_replace(config.peer.zones.into());
         links.zone.send_replace(config.peer.zone.zone());
         if let Some(sharing) = &sharing {
             sharing.prewarm.set_limit(config.prewarm.max_disk_percent);
@@ -819,7 +821,11 @@ impl Peers {
 async fn open_reflector(
     config: &Config,
     identity: &Identity,
-    (resolver, plans): (&Arc<dyn Resolve>, &tokio::sync::watch::Receiver<Plan>),
+    (resolver, plans, zones): (
+        &Arc<dyn Resolve>,
+        &tokio::sync::watch::Receiver<Plan>,
+        &tokio::sync::watch::Receiver<Zones>,
+    ),
     reflector: &mut Option<Reflector>,
     status: &Status,
 ) {
@@ -840,8 +846,10 @@ async fn open_reflector(
             address: member.address,
         })
         .collect();
+    let mut settings = Settings::new(members);
+    settings.zones = zones.clone();
     let opened = match listen::listen(address).await {
-        Ok(listener) => Reflector::spawn(listener, identity.credentials(), Settings::new(members)),
+        Ok(listener) => Reflector::spawn(listener, identity.credentials(), settings),
         Err(err) => Err(err),
     };
     match opened {

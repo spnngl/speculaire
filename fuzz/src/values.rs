@@ -205,6 +205,10 @@ pub(crate) const KEYS: &[(&str, &[&str])] = &[
             "1",
         ],
     ),
+    (
+        "peer.zones",
+        &[r#""prefer""#, r#""only""#, r#""Only""#, r#""""#, "1"],
+    ),
     ("blob_cache.max_size", SIZES),
     ("metrics.address", ADDRESSES),
     (

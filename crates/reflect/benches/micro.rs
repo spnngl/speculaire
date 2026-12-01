@@ -12,7 +12,7 @@ use speculaire_reflect::bench::Filled;
 use speculaire_reflect::frame::{self, Reader};
 use speculaire_reflect::message::Request;
 use speculaire_reflect::proto::{AgentMessage, LookupRequest, Snapshot, agent_message};
-use speculaire_reflect::{SNAPSHOT_CHUNK, seeds};
+use speculaire_reflect::{SNAPSHOT_CHUNK, Zones, seeds};
 
 /// Counts each benchmark''s allocations, which D107 asks a hot path to avoid.
 #[global_allocator]
@@ -20,7 +20,13 @@ static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
 
 /// D33's fleet, from a pool where each digest has about 100 holders, as `speculaire-loadgen` draws it.
 static FLEET: LazyLock<Filled> = LazyLock::new(|| {
-    Filled::new(10_000, 2_000, 200_000, 33)
+    Filled::new(10_000, 2_000, 200_000, 0, 33)
+        .expect("2k digests a node are within the reflector's limit")
+});
+
+/// D33's fleet in 3 zones (D221).
+static ZONED: LazyLock<Filled> = LazyLock::new(|| {
+    Filled::new(10_000, 2_000, 200_000, 3, 33)
         .expect("2k digests a node are within the reflector's limit")
 });
 
@@ -46,20 +52,25 @@ fn seed(bencher: Bencher<'_, '_>) {
     });
 }
 
-#[divan::bench]
-fn lookup(bencher: Bencher<'_, '_>) {
-    let fleet = &*FLEET;
+/// A lookup in the fleet without zones, and in 3 zones as each `peer.zones` answers it (D221).
+#[divan::bench(args = ["zoneless", "prefer", "only"])]
+fn lookup(bencher: Bencher<'_, '_>, zones: &str) {
+    let (fleet, zones) = match zones {
+        "prefer" => (&*ZONED, Zones::Prefer),
+        "only" => (&*ZONED, Zones::Only),
+        _ => (&*FLEET, Zones::Prefer),
+    };
     let mut n = 0;
     bencher.bench_local(|| {
         n += 1;
-        fleet.lookup(n)
+        fleet.lookup(n, zones)
     });
 }
 
 /// The whole fleet announcing to an empty index, as after the reflector restarts: the index takes it under one lock.
 #[divan::bench(sample_count = 3, sample_size = 1)]
 fn fill() -> Option<Filled> {
-    Filled::new(10_000, 2_000, 200_000, 33)
+    Filled::new(10_000, 2_000, 200_000, 0, 33)
 }
 
 /// 100 lookups read off one connection, as the reflector reads them in D33's steady phase: per lookup, the

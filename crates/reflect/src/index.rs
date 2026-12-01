@@ -15,7 +15,7 @@ use roaring::RoaringBitmap;
 use crate::key::Key;
 use crate::metrics::IndexSeries;
 use crate::sync::{Mutex, MutexGuard};
-use crate::zone::Zone;
+use crate::zone::{Zone, Zones};
 
 /// The index, shared by every stream and lookup.
 #[derive(Debug, Default)]
@@ -63,14 +63,19 @@ struct Inner {
     holders: Vec<Option<Holders>>,
     free_holders: Vec<u32>,
     pairs: u64,
+    /// The zone numbers, the zone-less agents' included (D221).
+    zones: HashMap<Option<Zone>, u32>,
+    /// By zone number; `None` is free for the next zone.
+    zoned: Vec<Option<Zoned>>,
+    free_zones: Vec<u32>,
 }
 
 #[derive(Debug)]
 struct Agent {
     node: Arc<str>,
     peer: SocketAddr,
-    /// As the stream's `Hello` said (D219).
-    zone: Option<Zone>,
+    /// The number of its zone, as the stream's `Hello` said (D219).
+    zone: u32,
     stream: u64,
     digests: RoaringBitmap,
     /// The chunks of a snapshot not yet ended.
@@ -85,14 +90,27 @@ struct Holders {
     staging: u32,
 }
 
+/// A zone the index numbers.
+#[derive(Debug)]
+struct Zoned {
+    zone: Option<Zone>,
+    /// How many nodes are in it.
+    nodes: u32,
+}
+
 impl Index {
     /// Opens a stream for `node` in `zone`, whose peer API is at `peer`: it takes over the node's entry and empties it.
     pub(crate) fn join(&self, node: &str, peer: SocketAddr, zone: Option<Zone>) -> Stream {
         let mut inner = self.lock();
         inner.streams += 1;
         let id = inner.streams;
-        let node = if let Some(&slot) = inner.nodes.get(node) {
+        let existing = inner.nodes.get(node).copied();
+        if let Some(slot) = existing {
             inner.empty(slot);
+            inner.exit(slot);
+        }
+        let zone = inner.enter(zone);
+        let node = if let Some(slot) = existing {
             let agent = inner.agent(slot);
             agent.peer = peer;
             agent.zone = zone;
@@ -205,6 +223,7 @@ impl Index {
             return;
         };
         inner.empty(slot);
+        inner.exit(slot);
         inner.nodes.remove(&stream.node);
         inner.agents[at(slot)] = None;
         inner.free_agents.push(slot);
@@ -226,8 +245,15 @@ impl Index {
         drop(closed);
     }
 
-    /// Up to `limit` holders of `digest`, from a random one on and never `asking`: lookups spread over the holders.
-    pub(crate) fn lookup(&self, digest: &Key, asking: &str, limit: usize) -> Vec<Holder> {
+    /// Up to `limit` holders of `digest`, never `asking`: those in its zone from a random one on, then under `Prefer`
+    /// the others from a random one on. Lookups spread over the holders of each zone (D97, D221).
+    pub(crate) fn lookup(
+        &self,
+        digest: &Key,
+        asking: &str,
+        limit: usize,
+        zones: Zones,
+    ) -> Vec<Holder> {
         let inner = self.lock();
         let Some(holders) = inner
             .find(digest)
@@ -237,24 +263,18 @@ impl Index {
         else {
             return Vec::new();
         };
-        let nodes = &holders.nodes;
         let asking = inner.nodes.get(asking).copied();
-        let start = u32::try_from(nodes.len())
-            .ok()
-            .and_then(|len| nodes.select(fastrand::u32(..len)))
-            .unwrap_or_default();
-        nodes
-            .range(start..)
-            .chain(nodes.range(..start))
-            .filter(|&slot| Some(slot) != asking)
-            .take(limit)
-            .filter_map(|slot| inner.agents[at(slot)].as_ref())
-            .map(|agent| Holder {
-                node: Arc::clone(&agent.node),
-                peer: agent.peer,
-                zone: agent.zone.clone(),
-            })
-            .collect()
+        // An asker without a stream is in no zone.
+        let zone = match asking.and_then(|slot| inner.agents[at(slot)].as_ref()) {
+            Some(agent) => Some(agent.zone),
+            None => inner.zones.get(&None).copied(),
+        };
+        let mut found = Vec::with_capacity(limit);
+        inner.walk(&holders.nodes, (zone, true), asking, limit, &mut found);
+        if zones == Zones::Prefer {
+            inner.walk(&holders.nodes, (zone, false), asking, limit, &mut found);
+        }
+        found
     }
 
     /// Whether `node`'s stream announced every digest of `keys` (D185).
@@ -393,9 +413,108 @@ impl Inner {
             .expect("a digest number an agent holds or stages has holders")
     }
 
-    fn publish(&self, series: &IndexSeries) {
-        series.set(self.nodes.len(), self.digests.len(), self.pairs);
+    /// Adds to `found`, up to `limit`, the holders among `nodes` in zone number `zone` or, when not `inside`, out of
+    /// it, from a random one on and never `asking`.
+    fn walk(
+        &self,
+        nodes: &RoaringBitmap,
+        (zone, inside): (Option<u32>, bool),
+        asking: Option<u32>,
+        limit: usize,
+        found: &mut Vec<Holder>,
+    ) {
+        let wanted = limit.saturating_sub(found.len());
+        if wanted == 0 {
+            return;
+        }
+        // The agent's zone number, not a bitmap of the zone's nodes: one look instead of a search (D221).
+        let on_side = |agent: &Agent| (Some(agent.zone) == zone) == inside;
+        let Some(start) = start(nodes, |slot| {
+            self.agents[at(slot)].as_ref().is_some_and(on_side)
+        }) else {
+            return;
+        };
+        let holders = nodes
+            .range(start..)
+            .chain(nodes.range(..start))
+            .filter(|&slot| Some(slot) != asking)
+            .filter_map(|slot| self.agents[at(slot)].as_ref())
+            .filter(|agent| on_side(agent))
+            .take(wanted)
+            .map(|agent| Holder {
+                node: Arc::clone(&agent.node),
+                peer: agent.peer,
+                zone: self.zoned[at(agent.zone)]
+                    .as_ref()
+                    .and_then(|zoned| zoned.zone.clone()),
+            });
+        found.extend(holders);
     }
+
+    /// Counts one more node in `zone`, numbering the zone if new: its number.
+    fn enter(&mut self, zone: Option<Zone>) -> u32 {
+        let number = self.zones.get(&zone).copied().unwrap_or_else(|| {
+            let zoned = Zoned {
+                zone: zone.clone(),
+                nodes: 0,
+            };
+            let number = allocate(&mut self.zoned, &mut self.free_zones, zoned);
+            self.zones.insert(zone, number);
+            number
+        });
+        self.zoned_of(number).nodes += 1;
+        number
+    }
+
+    fn zoned_of(&mut self, number: u32) -> &mut Zoned {
+        self.zoned[at(number)]
+            .as_mut()
+            .expect("an agent's zone number has its nodes")
+    }
+
+    /// Takes node `slot` out of its zone, and forgets the zone once it has no node.
+    fn exit(&mut self, slot: u32) {
+        let number = self.agent(slot).zone;
+        let zoned = self.zoned_of(number);
+        zoned.nodes -= 1;
+        if zoned.nodes == 0
+            && let Some(zoned) = self.zoned[at(number)].take()
+        {
+            self.zones.remove(&zoned.zone);
+            self.free_zones.push(number);
+        }
+    }
+
+    fn publish(&self, series: &IndexSeries) {
+        // The zone-less agents are no zone.
+        let zones = self.zones.len() - usize::from(self.zones.contains_key(&None));
+        series.set(self.nodes.len(), self.digests.len(), self.pairs, zones);
+    }
+}
+
+/// How many holders a walk's start draws among all, before it counts those on its side: with a side of a third of the
+/// holders, 8 draws all miss once in 26 lookups.
+const DRAWS: usize = 8;
+
+/// A node among `nodes` on the walk's side, each as likely: where the walk starts.
+fn start(nodes: &RoaringBitmap, on_side: impl Fn(u32) -> bool) -> Option<u32> {
+    let len = u32::try_from(nodes.len()).ok()?;
+    // A node drawn among all is on the side as often as any other on it.
+    for _ in 0..DRAWS {
+        let slot = nodes.select(fastrand::u32(..len))?;
+        if on_side(slot) {
+            return Some(slot);
+        }
+    }
+    // A side of few nodes: count them and draw one.
+    let side = nodes.iter().filter(|&slot| on_side(slot)).count();
+    if side == 0 {
+        return None;
+    }
+    nodes
+        .iter()
+        .filter(|&slot| on_side(slot))
+        .nth(fastrand::usize(..side))
 }
 
 impl Holders {
@@ -459,6 +578,8 @@ impl Index {
         for (node, &slot) in &inner.nodes {
             let agent = inner.agents[at(slot)].as_ref().expect("an agent");
             assert_eq!(agent.node, *node);
+            let zoned = inner.zoned[at(agent.zone)].as_ref().expect("a zone");
+            assert_eq!(inner.zones.get(&zoned.zone), Some(&agent.zone));
             let digests = held
                 .entry(node.to_string())
                 .or_insert_with(std::collections::BTreeSet::new);
@@ -492,6 +613,19 @@ impl Index {
         }
         assert_eq!(inner.digests.len(), inner.holders.iter().flatten().count());
         assert_eq!(inner.nodes.len(), inner.agents.iter().flatten().count());
+        for (number, zoned) in inner.zoned.iter().enumerate() {
+            let Some(zoned) = zoned else { continue };
+            let number = u32::try_from(number).expect("a zone number");
+            let nodes = inner
+                .agents
+                .iter()
+                .flatten()
+                .filter(|agent| agent.zone == number)
+                .count();
+            assert!(nodes > 0, "{:?}", zoned.zone);
+            assert_eq!(usize::try_from(zoned.nodes), Ok(nodes));
+        }
+        assert_eq!(inner.zones.len(), inner.zoned.iter().flatten().count());
         held
     }
 }
@@ -573,7 +707,7 @@ mod tests {
         );
         index.leave(&first);
         assert_eq!(index.held(), held(&[("a", &[2])]));
-        let holders = index.lookup(&digest(2), "b", 8);
+        let holders = index.lookup(&digest(2), "b", 8, Zones::Prefer);
         assert_eq!(
             holders,
             [Holder {
@@ -591,7 +725,7 @@ mod tests {
         index.snapshot(&a, &[1, 2]).unwrap();
         let b = index.join("b", peer(2), None);
         index.stage(&b, &[digest(2), digest(3)], 2).unwrap();
-        assert_eq!(index.lookup(&digest(3), "c", 8), []);
+        assert_eq!(index.lookup(&digest(3), "c", 8, Zones::Prefer), []);
         // `a` gives digest 2 up while `b` stages it.
         index.snapshot(&a, &[1]).unwrap();
         assert_eq!(index.held(), held(&[("a", &[1]), ("b", &[])]));
@@ -629,6 +763,73 @@ mod tests {
         }
         let inner = index.lock();
         assert_eq!((inner.agents.len(), inner.holders.len()), (1, 2));
+    }
+
+    /// Streams of nodes `{prefix}0` to `{prefix}{count - 1}` in `zone`, each holding digest 1.
+    fn holding(index: &Index, prefix: &str, count: u8, zone: Option<&str>) -> Vec<Stream> {
+        (0..count)
+            .map(|n| {
+                let stream = index.join(&format!("{prefix}{n}"), peer(n), zone.map(self::zone));
+                index.snapshot(&stream, &[1]).unwrap();
+                stream
+            })
+            .collect()
+    }
+
+    fn nodes(holders: &[Holder]) -> BTreeSet<&str> {
+        holders.iter().map(|holder| &*holder.node).collect()
+    }
+
+    #[test]
+    fn a_lookup_answers_the_askers_zone_first_and_under_only_alone() {
+        let index = Index::default();
+        // `a0` asks, and holds the digest too.
+        let _a = holding(&index, "a", 4, Some("a"));
+        let _b = holding(&index, "b", 10, Some("b"));
+        let _none = holding(&index, "n", 5, None);
+        let _x = index.join("x", peer(99), None);
+        for _ in 0..100 {
+            let answer = index.lookup(&digest(1), "a0", 8, Zones::Prefer);
+            let (first, rest) = answer.split_at(3);
+            assert_eq!(nodes(first), BTreeSet::from(["a1", "a2", "a3"]));
+            assert_eq!(rest.len(), 5);
+            assert!(rest.iter().all(|holder| holder.zone != Some(zone("a"))));
+            let only = index.lookup(&digest(1), "a0", 8, Zones::Only);
+            assert_eq!(nodes(&only), BTreeSet::from(["a1", "a2", "a3"]));
+            let zoneless = index.lookup(&digest(1), "x", 8, Zones::Only);
+            assert_eq!(
+                nodes(&zoneless),
+                BTreeSet::from(["n0", "n1", "n2", "n3", "n4"])
+            );
+        }
+    }
+
+    #[test]
+    fn a_walk_starts_on_its_side_even_when_draws_miss_it() {
+        let nodes: RoaringBitmap = (0..1000).collect();
+        for _ in 0..20 {
+            assert_eq!(start(&nodes, |slot| slot == 500), Some(500));
+            assert_eq!(start(&nodes, |_| false), None);
+        }
+    }
+
+    #[test]
+    fn a_lookup_starts_at_each_holder_of_the_askers_zone_as_often() {
+        let index = Index::default();
+        // The other zone's nodes have the lower numbers: a start drawn among every holder favours `a0`.
+        let _b = holding(&index, "b", 200, Some("b"));
+        let _a = holding(&index, "a", 100, Some("a"));
+        let _asking = index.join("asking", peer(1), Some(zone("a")));
+        let mut firsts: HashMap<Arc<str>, u32> = HashMap::new();
+        for _ in 0..10_000 {
+            let answer = index.lookup(&digest(1), "asking", 8, Zones::Prefer);
+            *firsts.entry(Arc::clone(&answer[0].node)).or_default() += 1;
+        }
+        assert_eq!(firsts.len(), 100, "{firsts:?}");
+        assert!(
+            firsts.values().all(|n| (50..=150).contains(n)),
+            "{firsts:?}"
+        );
     }
 }
 

@@ -18,6 +18,16 @@ pub struct Zone(Arc<str>);
 )]
 pub struct InvalidZone(String);
 
+/// Which holders a lookup answers, by the asker's zone (D196, D221). An agent without a zone is in the zone-less one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Zones {
+    /// The holders in the asker's zone, then the others.
+    #[default]
+    Prefer,
+    /// The holders in the asker's zone alone.
+    Only,
+}
+
 impl Zone {
     /// The longest zone, as the longest label value.
     pub const MAX: usize = 63;

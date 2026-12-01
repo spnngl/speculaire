@@ -46,6 +46,7 @@ Every metric speculaire exports or will export. `Runtime` names the runtime whos
 | `speculaire_reflector_agents` | gauge | — | both | Connected agents |
 | `speculaire_reflector_digests` | gauge | — | both | Distinct digests in the index |
 | `speculaire_reflector_pairs` | gauge | — | both | (digest, node) pairs in the index |
+| `speculaire_reflector_zones` | gauge | — | both | Distinct zones of the connected agents; the agents without a zone count for none (D221) |
 | `speculaire_reflector_lookup_seconds` | histogram | — | both | Server-side `Lookup` latency (D33 target: p99 at most 500 µs) |
 | `speculaire_reflector_resync_seconds` | histogram | — | both | Time from accepting an agent's connection to holding its first snapshot, once per connection; after a restart, its largest sample is the refill (D103, D104) |
 | `speculaire_reflector_announce_rejected_total` | counter | `reason` = `identity`\|`version`\|`address`\|`size`\|`digests`\|`malformed` | both | Refused `Announce` streams (D2, D16, D97); `docs/operations.md` § Reflector refusals |

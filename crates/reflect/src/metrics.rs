@@ -11,6 +11,8 @@ pub const AGENTS: &str = "speculaire_reflector_agents";
 pub const DIGESTS: &str = "speculaire_reflector_digests";
 /// `speculaire_reflector_pairs`: (digest, node) pairs in the index.
 pub const PAIRS: &str = "speculaire_reflector_pairs";
+/// `speculaire_reflector_zones`: distinct zones of the agents with an open `Announce` stream (D221).
+pub const ZONES: &str = "speculaire_reflector_zones";
 /// `speculaire_reflector_lookup_seconds`: the time a `Lookup` takes in the reflector.
 pub const LOOKUP: &str = "speculaire_reflector_lookup_seconds";
 /// `speculaire_reflector_resync_seconds`: the time from accepting an agent's connection to holding its first
@@ -161,13 +163,17 @@ pub fn describe() {
     describe_gauge!(AGENTS, "Agents with an open Announce stream");
     describe_gauge!(DIGESTS, "Distinct digests in the reflector's index");
     describe_gauge!(PAIRS, "(digest, node) pairs in the reflector's index");
+    describe_gauge!(
+        ZONES,
+        "Distinct zones of the agents with an open Announce stream"
+    );
     describe_histogram!(LOOKUP, "Time a Lookup takes in the reflector");
     describe_histogram!(
         RESYNC,
         "Time from accepting an agent's connection to holding its first snapshot"
     );
     describe_counter!(REJECTED, "Announce streams the reflector refused");
-    for gauge in [AGENTS, DIGESTS, PAIRS] {
+    for gauge in [AGENTS, DIGESTS, PAIRS, ZONES] {
         gauge!(gauge).set(0.0);
     }
     // Registering a histogram makes its series exist before the first sample.
@@ -254,6 +260,7 @@ pub(crate) struct IndexSeries {
     agents: Gauge,
     digests: Gauge,
     pairs: Gauge,
+    zones: Gauge,
 }
 
 impl Default for IndexSeries {
@@ -263,6 +270,7 @@ impl Default for IndexSeries {
             agents: gauge!(AGENTS),
             digests: gauge!(DIGESTS),
             pairs: gauge!(PAIRS),
+            zones: gauge!(ZONES),
         }
     }
 }
@@ -273,9 +281,10 @@ impl IndexSeries {
         clippy::cast_precision_loss,
         reason = "a gauge is an f64; the index never nears 2^52 entries"
     )]
-    pub(crate) fn set(&self, agents: usize, digests: usize, pairs: u64) {
+    pub(crate) fn set(&self, agents: usize, digests: usize, pairs: u64, zones: usize) {
         self.agents.set(agents as f64);
         self.digests.set(digests as f64);
         self.pairs.set(pairs as f64);
+        self.zones.set(zones as f64);
     }
 }
