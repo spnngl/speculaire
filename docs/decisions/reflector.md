@@ -315,7 +315,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M8):** `e2e/tests/prewarm.rs`, kind with containerd 2.4.2: a seed holding 2 layers of the image without their blobs refetches both, and every node holds the image 1.2 s after the write; before, the wave waited for `prewarm.seed_timeout`. The gate suite's prewarm is back to the 300 s timeout (#269).
 - **Revisit when:** a runtime's pull fetches the blob of a layer it holds unpacked.
 
-## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221, D222, D223)
+## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221, D222, D223, D225)
 
 - **Decision:**
   - **Zone:** each agent learns its zone from the live key `zone` of `[peer]`. `"auto"` (default) reads the `topology.kubernetes.io/zone` label of its own `Node` from the apiserver with the kubelet credentials (D16), again until the label exists; any other string is the zone; `""` means none. The agent sends its zone in `Hello`.

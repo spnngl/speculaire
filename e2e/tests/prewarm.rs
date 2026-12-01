@@ -10,14 +10,12 @@
     reason = "the helpers of a test fail it by panicking"
 )]
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use e2e::logs::Entry;
-use e2e::node::addresses;
-use e2e::prewarm::Prewarm;
-use e2e::upstream::{Digest, Image, Kind, Upstream};
+use e2e::prewarm::{Prewarm, SEEDS};
+use e2e::upstream::{Digest, Kind, Upstream};
 use e2e::{Cluster, IpFamily, Runtime};
 
 /// How long after the write every node holds the image, the reflectors polling their config every second (§ M7,
@@ -53,15 +51,11 @@ fn cluster() -> Option<(Cluster, Vec<String>)> {
     Some((cluster, nodes))
 }
 
-/// The 2 seeds of `reference` among `nodes`, as each reflector picks them (D181).
+/// The [`SEEDS`] seeds of `reference` among `nodes`, as each reflector picks them (D181).
 fn seeds(reference: &str, nodes: &[String]) -> BTreeSet<String> {
-    speculaire_reflect::seeds(
-        reference,
-        nodes.iter().map(String::as_str),
-        NonZeroU32::new(2).unwrap(),
-    )
-    .map(str::to_owned)
-    .collect()
+    speculaire_reflect::seeds(reference, nodes.iter().map(String::as_str), SEEDS)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A repository no run pushed yet, `e2e/prewarm-<case>-…`, whose image `<upstream>/<repository>:1` has seeds that
@@ -145,42 +139,6 @@ fn streams(cluster: &Cluster, node: &str) -> usize {
     })
 }
 
-/// The blob `GET`s without `Range` upstream answered for `image` after its first `since` requests, by the node they
-/// came from.
-fn blob_gets(
-    cluster: &Cluster,
-    upstream: &Upstream,
-    image: &Image,
-    nodes: &[String],
-    since: usize,
-) -> BTreeMap<String, Vec<Digest>> {
-    let by_address: Vec<_> = nodes
-        .iter()
-        .map(|node| (node, addresses(node).unwrap()))
-        .collect();
-    let mut gets: BTreeMap<String, Vec<Digest>> = BTreeMap::new();
-    for request in upstream.requests().unwrap().into_iter().skip(since) {
-        // The log has no `Range`: the full answer is a 200, a range's a 206.
-        let Some(digest) = request
-            .blob()
-            .filter(|digest| request.status == 200 && image.blobs.contains(digest))
-        else {
-            continue;
-        };
-        let (node, _) = by_address
-            .iter()
-            .find(|(_, addresses)| addresses.contains(&request.client))
-            .unwrap_or_else(|| {
-                unreachable!(
-                    "{request:?} comes from no node of {}",
-                    cluster.reflectors()[0]
-                )
-            });
-        gets.entry((*node).clone()).or_default().push(digest);
-    }
-    gets
-}
-
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_blobs_from_upstream_to_its_seeds_alone()
@@ -199,7 +157,9 @@ fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_
         .map(|node| counter(&cluster, node, PULLED))
         .collect();
 
-    let written = prewarm.write(&[&image.reference], SEED_TIMEOUT).unwrap();
+    let written = prewarm
+        .write(&[&image.reference], SEEDS, SEED_TIMEOUT)
+        .unwrap();
     let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
     let took = held(&cluster, &all, &image.reference, written);
     eprintln!(
@@ -213,7 +173,7 @@ fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_
         wait(Duration::from_secs(5), &what, &mut || pulled() > before);
         assert_eq!(pulled(), before + 1, "{node}");
     }
-    let gets = blob_gets(&cluster, &upstream, &image, &nodes, 0);
+    let gets = upstream.blob_gets_by_node(&image, &nodes, 0).unwrap();
     let getters: BTreeSet<&String> = gets.keys().collect();
     assert!(
         !getters.is_empty() && getters.iter().all(|node| seeds.contains(*node)),
@@ -268,7 +228,7 @@ fn a_reflector_restarted_mid_wave_leaves_the_other_to_release_and_resends_nothin
         .collect();
 
     let up = streams(&cluster, &restarted);
-    let written = prewarm.write(&[reference], SEED_TIMEOUT).unwrap();
+    let written = prewarm.write(&[reference], SEEDS, SEED_TIMEOUT).unwrap();
     let what = || format!("{restarted} sent no seed {reference}");
     wait(WITHIN, &what, &mut || {
         counter(&cluster, &restarted, SENT_SEED) > seeded
@@ -366,7 +326,7 @@ fn a_seed_that_reaches_neither_upstream_nor_peers_holds_its_round_until_seed_tim
         cluster.reject_peers(&blocked).unwrap(),
     ];
 
-    let written = prewarm.write(&[reference], 10).unwrap();
+    let written = prewarm.write(&[reference], SEEDS, 10).unwrap();
     let late = held(&cluster, &[released], reference, written);
     let took = held(&cluster, &others, reference, written);
     eprintln!(
@@ -445,7 +405,7 @@ fn on_containerd_a_prewarmed_image_is_pinned_through_image_collection_and_unpinn
         "{others:?}"
     );
 
-    let written = prewarm.write(&[reference], SEED_TIMEOUT).unwrap();
+    let written = prewarm.write(&[reference], SEEDS, SEED_TIMEOUT).unwrap();
     let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
     held(&cluster, &all, reference, written);
     for node in &nodes {
@@ -455,7 +415,7 @@ fn on_containerd_a_prewarmed_image_is_pinned_through_image_collection_and_unpinn
     assert!(cluster.lists(&node, reference).unwrap());
     assert!(!cluster.lists(&node, &control.reference).unwrap());
 
-    let unlisted = prewarm.write(&[], SEED_TIMEOUT).unwrap();
+    let unlisted = prewarm.write(&[], SEEDS, SEED_TIMEOUT).unwrap();
     for node in &nodes {
         let within = UNPINNED.saturating_sub(unlisted.elapsed());
         pins(&cluster, node, reference, false, within);
@@ -513,7 +473,7 @@ impl Leftovers<'_> {
 
 impl Drop for Leftovers<'_> {
     fn drop(&mut self) {
-        let _ = self.prewarm.write(&[], SEED_TIMEOUT);
+        let _ = self.prewarm.write(&[], SEEDS, SEED_TIMEOUT);
         let _ = self
             .cluster
             .kubectl(&["delete", "pod", self.pod, "--now", "--timeout=60s"]);
@@ -542,7 +502,7 @@ fn on_crio_a_prewarmed_image_is_not_pinned_and_once_removed_its_pod_starts_with_
         .unwrap();
     let reference = image.reference.as_str();
 
-    let written = prewarm.write(&[reference], SEED_TIMEOUT).unwrap();
+    let written = prewarm.write(&[reference], SEEDS, SEED_TIMEOUT).unwrap();
     let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
     held(&cluster, &all, reference, written);
     assert!(!cluster.pinned(&node).unwrap().contains(reference));
@@ -559,7 +519,7 @@ fn on_crio_a_prewarmed_image_is_not_pinned_and_once_removed_its_pod_starts_with_
         image: reference,
     };
     leftovers.run(&node);
-    let gets = blob_gets(&cluster, &upstream, &image, &nodes, since);
+    let gets = upstream.blob_gets_by_node(&image, &nodes, since).unwrap();
     assert!(!gets.contains_key(&node), "{gets:?}");
     eprintln!("{reference}: the case took {:?}", begun.elapsed());
 }
@@ -617,7 +577,7 @@ fn on_containerd_a_seed_that_holds_the_layers_of_an_image_without_their_blobs_re
     cluster.wait_connected(&node).unwrap();
     let before = counter(&cluster, &node, REFETCHED);
 
-    let written = prewarm.write(&[reference], SEED_TIMEOUT).unwrap();
+    let written = prewarm.write(&[reference], SEEDS, SEED_TIMEOUT).unwrap();
     let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
     let took = held(&cluster, &all, reference, written);
     eprintln!(

@@ -174,6 +174,40 @@ impl Upstream {
         }
         Ok(gets)
     }
+
+    /// The blob `GET`s without `Range` answered for `image` after the first `since` requests, by the node of `nodes`
+    /// they came from.
+    ///
+    /// # Errors
+    ///
+    /// When `docker logs` or `docker inspect` fails, or a request comes from none of `nodes`.
+    pub fn blob_gets_by_node(
+        &self,
+        image: &Image,
+        nodes: &[String],
+        since: usize,
+    ) -> Result<BTreeMap<String, Vec<Digest>>, Failure> {
+        let by_address = nodes
+            .iter()
+            .map(|node| Ok((node, crate::node::addresses(node)?)))
+            .collect::<Result<Vec<_>, Failure>>()?;
+        let mut gets: BTreeMap<String, Vec<Digest>> = BTreeMap::new();
+        for request in self.requests()?.into_iter().skip(since) {
+            // The log has no `Range`: the full answer is a 200, a range's a 206.
+            let Some(digest) = request
+                .blob()
+                .filter(|digest| request.status == 200 && image.blobs.contains(digest))
+            else {
+                continue;
+            };
+            let (node, _) = by_address
+                .iter()
+                .find(|(_, addresses)| addresses.contains(&request.client))
+                .ok_or_else(|| fail(&self.name, &format!("{request:?} comes from no node")))?;
+            gets.entry((*node).clone()).or_default().push(digest);
+        }
+        Ok(gets)
+    }
 }
 
 /// The digests of an image manifest's config and layers, in that order.
