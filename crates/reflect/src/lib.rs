@@ -26,7 +26,7 @@ pub use seed::seeds;
 pub use server::{
     LOOKUP_PEERS, Limits, Member, PROTOCOL_VERSION, Reflector, SNAPSHOT_CHUNK, Settings,
 };
-pub use zone::{InvalidZone, Zone};
+pub use zone::{InvalidZone, Zone, Zones};
 
 mod index;
 mod key;

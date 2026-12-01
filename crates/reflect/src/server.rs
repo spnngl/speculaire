@@ -26,7 +26,7 @@ use crate::prewarm::{Plan, Resolve};
 use crate::proto::{self, reflector_message};
 use crate::session::{Rejection, Reply, Session};
 use crate::wave::{self, Waves};
-use crate::zone::Zone;
+use crate::zone::{Zone, Zones};
 
 /// The protocol version this reflector speaks (D97, D184).
 pub const PROTOCOL_VERSION: u32 = 2;
@@ -62,16 +62,20 @@ pub struct Settings {
     pub versions: RangeInclusive<u32>,
     /// What one agent may make the reflector hold.
     pub limits: Limits,
+    /// Which holders a lookup answers, read at each lookup: `peer.zones` (D221).
+    pub zones: watch::Receiver<Zones>,
 }
 
 impl Settings {
-    /// The settings of a reflector of `members`, at this protocol version and the default limits.
+    /// The settings of a reflector of `members`, at this protocol version, the default limits and default zones that never change.
     #[must_use]
     pub fn new(members: Vec<Member>) -> Self {
         Self {
             members,
             versions: PROTOCOL_VERSION.saturating_sub(1).max(1)..=PROTOCOL_VERSION,
             limits: Limits::default(),
+            // A receiver keeps the last value its dropped sender sent.
+            zones: watch::channel(Zones::default()).1,
         }
     }
 }
@@ -473,12 +477,13 @@ fn answer(
     })
 }
 
-/// Up to [`LOOKUP_PEERS`] holders of the digest other than `node`.
+/// Up to [`LOOKUP_PEERS`] holders of the digest other than `node`, as `zones` says now.
 fn lookup(api: &Api, node: &str, lookup: &Lookup) -> proto::LookupResponse {
     let start = Instant::now();
+    let zones = *api.settings.zones.borrow();
     let peers = api
         .index
-        .lookup(&lookup.digest, node, LOOKUP_PEERS)
+        .lookup(&lookup.digest, node, LOOKUP_PEERS, zones)
         .into_iter()
         .map(|holder| proto::Peer {
             node: holder.node.to_string(),

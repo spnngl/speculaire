@@ -18,7 +18,7 @@ use speculaire_reflect::frame::{self, FrameError, Reader};
 use speculaire_reflect::proto::{self, agent_message, reflector_message};
 use speculaire_reflect::push::{LIST_CAP, PrewarmList};
 use speculaire_reflect::{
-    Limits, Member, PROTOCOL_VERSION, PushError, Pushes, Reflector, Settings, connect,
+    Limits, Member, PROTOCOL_VERSION, PushError, Pushes, Reflector, Settings, Zones, connect,
 };
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -667,6 +667,26 @@ async fn a_lookup_names_the_zone_of_each_holder() {
             ("b".to_owned(), String::new())
         ]
     );
+    // The zone-less agents are no zone.
+    assert_eq!(test.metric("speculaire_reflector_zones"), "1");
+}
+
+#[tokio::test]
+async fn a_change_of_zones_changes_the_next_answer_and_no_connection() {
+    let (zones, read) = tokio::sync::watch::channel(Zones::Prefer);
+    let mut settings = settings();
+    settings.zones = read;
+    let test = Test::start(settings).await;
+    let mut a = test.zoned("a", "z1").await;
+    a.snapshot(vec![digest(1)], 0).await;
+    let mut b = test.zoned("b", "z2").await;
+    b.snapshot(vec![digest(1)], 0).await;
+    let mut asking = test.zoned("c", "z1").await;
+    asking.wait_lookup(&digest(1), &["a", "b"]).await;
+    zones.send_replace(Zones::Only);
+    assert_eq!(asking.lookup(&digest(1)).await, ["a"]);
+    zones.send_replace(Zones::Prefer);
+    assert_eq!(asking.lookup(&digest(1)).await, ["a", "b"]);
 }
 
 #[tokio::test]

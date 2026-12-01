@@ -132,6 +132,7 @@ impl Config {
                     stall_timeout: _,
                     deny_ttl: _,
                     zone: _,
+                    zones: _,
                 },
             blob_cache:
                 BlobCache {
@@ -566,6 +567,8 @@ pub struct Peer {
     pub deny_ttl: Span,
     /// The node's zone (D196, D219).
     pub zone: PeerZone,
+    /// Which holders a reflector's lookup answers (D196, D221).
+    pub zones: Zones,
 }
 
 impl Default for Peer {
@@ -576,6 +579,27 @@ impl Default for Peer {
             stall_timeout: Interval::from_secs(5),
             deny_ttl: Span::from_secs(600),
             zone: PeerZone::Auto,
+            zones: Zones::Prefer,
+        }
+    }
+}
+
+/// `peer.zones` (D221).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Zones {
+    /// The holders in the asking node's zone, then the others.
+    #[default]
+    Prefer,
+    /// The holders in the asking node's zone alone.
+    Only,
+}
+
+impl From<Zones> for speculaire_reflect::Zones {
+    fn from(zones: Zones) -> Self {
+        match zones {
+            Zones::Prefer => Self::Prefer,
+            Zones::Only => Self::Only,
         }
     }
 }
@@ -934,6 +958,21 @@ mod tests {
             [PeerZone::Auto, PeerZone::None, named].map(|zone| zone.to_string()),
             ["auto", "", "eu-west-1a"]
         );
+    }
+
+    #[test]
+    fn peer_zones_is_prefer_or_only() {
+        let zones =
+            |value: &str| parse(&format!("[peer]\nzones = \"{value}\"\n")).map(|c| c.peer.zones);
+        assert_eq!(parse("").unwrap().peer.zones, Zones::Prefer);
+        assert_eq!(
+            [zones("prefer").unwrap(), zones("only").unwrap()].map(speculaire_reflect::Zones::from),
+            [
+                speculaire_reflect::Zones::Prefer,
+                speculaire_reflect::Zones::Only
+            ]
+        );
+        assert!(zones("Only").is_err());
     }
 
     #[test]

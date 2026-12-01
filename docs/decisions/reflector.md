@@ -54,7 +54,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - While an agent reconnects, members can disagree for a moment; the cost is one extra seed pulling from upstream.
 - **Revisit when:** benchmarks show extra upstream pulls during prewarm.
 
-## D97: The reflector's wire, index and limits (amends D2, D27, D76; amended by D104, D105, D184, D196, D219)
+## D97: The reflector's wire, index and limits (amends D2, D27, D76; amended by D104, D105, D184, D196, D219, D221)
 
 - **Decision:**
   - **Wire:** protobuf package `speculaire.reflect.v1`, in `crates/reflect/proto/`. `protocol_version` is an integer, 1 for now. Digests travel as their text, and the reflector parses each one as an OCI digest (sha256, sha384 or sha512).
@@ -315,7 +315,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured (M8):** `e2e/tests/prewarm.rs`, kind with containerd 2.4.2: a seed holding 2 layers of the image without their blobs refetches both, and every node holds the image 1.2 s after the write; before, the wave waited for `prewarm.seed_timeout`. The gate suite's prewarm is back to the 300 s timeout (#269).
 - **Revisit when:** a runtime's pull fetches the blob of a layer it holds unpacked.
 
-## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220)
+## D196: Peers prefer holders in their own zone (amends D2, D51, D97, D102; amended by D219, D220, D221)
 
 - **Decision:**
   - **Zone:** each agent learns its zone from the live key `zone` of `[peer]`. `"auto"` (default) reads the `topology.kubernetes.io/zone` label of its own `Node` from the apiserver with the kubelet credentials (D16), again until the label exists; any other string is the zone; `""` means none. The agent sends its zone in `Hello`.
@@ -378,3 +378,18 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Two members with the same streams and zones still pick the same agents (D181), as each group's rank uses only its agents.
 - **Cost:** upstream pulls of each prewarmed image grow with the zones: 6, not 2, with 3 zones.
 - **Revisit when:** a registry's rate limits make `prewarm.seeds` × zones pulls too many, or an operator asks for seeds shared across zones.
+
+## D221: A lookup reads the asker's zone from the index (amends D97, D196)
+
+- **Decision:**
+  - **Lookup:** the index reads the asker's zone from its own entry, never from the request. A lookup answers up to 8 holders (D97) in that zone, then, under `"prefer"`, holders out of it. Each side's walk starts at a holder of that side drawn at random, each as likely, so D97's spread holds within each zone. Agents without a zone form one more zone: under `"only"` they get zone-less holders alone.
+  - **Key:** `[peer]` `zones`, `"prefer"` (default) or `"only"`, is live and read by reflectors alone; the agent ignores it. A reload sends it through a `watch` channel, as `prewarm.*` reaches the waves, and the next lookup reads it: no stream reconnects.
+  - **Index:** the index numbers each zone and keeps the number in each agent's entry, with a count of nodes per zone; it keeps no bitmap of a zone's nodes. A walk's start draws up to 8 holders among all and keeps the first on its side; when all 8 miss, it counts its side and draws one of it.
+  - **Metric:** `speculaire_reflector_zones` gauges the distinct zones of connected agents, zone-less ones excluded.
+- **Because:**
+  - A start on the walk's side drawn uniformly keeps each holder of a zone first as often; a start drawn among all holders then walked to the side favours the holder after a long run of the other side, as node numbers follow join order.
+  - A zone's node bitmap answers `contains` by a binary search in an array container, while the walk already reads each holder's entry, and its zone number with it.
+  - `"only"` never sends a peer across zones, and an agent without a zone may sit in any zone.
+- **Measured:** `just bench-micro lookup`, 10k agents, aarch64 laptop, median: zone-less 455 ns, 3 zones `"prefer"` 508 ns (1.12×), `"only"` 497 ns (1.09×); with a bitmap per zone, 1.9×. `just load` without zones, before → after: peak RSS 306 → 304 MiB, lookup p99 266 → 290 µs (adjacent buckets of the native histogram), resync 29.8 → 24.5 s.
+- **Cost:** a side of few holders among many walks every holder once, under the index lock.
+- **Revisit when:** a zone's holders are so rare among many that the walk shows in the lookup p99.
