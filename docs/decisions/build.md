@@ -573,7 +573,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a one-second sample misses a peak shorter than a second, and a sampler per node runs through each set.
 - **Revisit when:** the agent pins page cache the kernel cannot reclaim, such as by locking or mapping blobs.
 
-## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104)
+## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230)
 
 - **Decision:**
   - **Metrics** (catalog in `docs/metrics.md`, D34):
@@ -1018,3 +1018,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - D109's unit test runs the `describe` function of every crate that has one, the artifact store's included, and fails unless the names described are exactly the rows. D182's reverse check requires every row of the leg's runtime.
 - **Because:** every milestone is done, yet `speculaire_artifact_fetches_total` and `speculaire_artifact_store_bytes` kept their `M4` cell after M4 built them, so neither test covered them. A mark that must be removed by hand hides a metric from both tests when forgotten. A metric's labels are agreed in its decision before the code, which the catalog only repeats.
 - **Revisit when:** —
+
+## D230: No profiler in the agent; node profiles come from perf or an eBPF profiler (amends D116)
+
+- **Decision:**
+  - The agent links no profiler and serves no `/debug/pprof`. A node's CPU profile comes from outside the process, through the frame pointers D116 keeps: `perf record --call-graph fp -p <pid>`, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf` (`docs/operations.md` § Profiling).
+  - Release binaries stay stripped, so such a profile names no function of the agent. A build with `CARGO_PROFILE_RELEASE_STRIP=debuginfo` keeps the symbol table; `just profile` (D116) has it.
+- **Because:**
+  - The user asked whether pprof fits. A prototype of the `pprof` crate 0.15 (`frame-pointer`, `prost-codec`) in a static-pie musl aarch64 binary of the build image sampled through musl's frames, but brought 19 crates new to `Cargo.lock`, a second `prost` (0.12, beside 0.14) and `prost-build`.
+  - Stripped as the release is, 3 s at 99 Hz gave 288 samples and no function name; names came only with the symbol table kept. In-process pprof needs the same symbols as an outside profiler, and adds a signal handler and an endpoint that costs CPU on D42's listener, which has no authentication.
+  - An outside profiler needs no code, setting or trust boundary, attaches to a running agent, and sees every process of the node.
+- **Revisit when:** a user needs CPU profiles where neither perf nor an eBPF profiler may run, or asks for function names on release nodes; the symbol table's cost on the agent is then to measure.
