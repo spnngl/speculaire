@@ -514,7 +514,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** lifetimes in parsed types, and `zerocopy` (a Google crate with no runtime dependencies) to vet (D71).
 - **Revisit when:** a lifetime spreads through more than one crate's public API, which then takes owned or `Bytes` data instead.
 
-## D109: Catalog rows of metrics not built yet name their milestone (amends D34; amended by D182)
+## D109: Catalog rows of metrics not built yet name their milestone (amends D34; amended by D182, D229)
 
 - **Decision:**
   - A row of `docs/metrics.md` whose metric no code emits yet gets a `Planned` cell naming the milestone that builds it (`M4`, …). The change that builds the metric removes the cell.
@@ -801,7 +801,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** `just bench` builds the e2e crate. The gate's p99 on kind carries no release bar, as D106's numbers.
 - **Revisit when:** the bench images are signed, or `spegel-org/benchmark` adds images outside `ghcr.io/spegel-org/benchmark`: the policy must still match and fail them.
 
-## D182: Each e2e leg must emit every catalog row of its runtime, read from protobuf scrapes taken before each agent stop and after the suites (amends D34, D109; amended by D200)
+## D182: Each e2e leg must emit every catalog row of its runtime, read from protobuf scrapes taken before each agent stop and after the suites (amends D34, D109; amended by D200, D229)
 
 - **Decision:**
   - **Runtime column:** each row of `docs/metrics.md` names the runtime whose agents emit it: `both`, `containerd` or `CRI-O`. Only `speculaire_blob_cache_bytes` and `speculaire_blob_cache_evictions_total` are `CRI-O` (D67).
@@ -1008,3 +1008,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** `bench.yml` with 4 rounds (D227) on `48112d8c` (run 46902473817): geometric mean of speculaire's pooled p50 over Spegel's, 1.04 on amd64 and 1.15 on arm64; the regression check before it read 1.05 / 1.04 on `bc112724` and 1.04 / 0.94 on `d69c5105`, a spread of one run. The gap that stays, in every run: a pull a peer serves is 0.1–0.25 s slower than Spegel's at the median for 100 MB, since D205 stages and checks the whole blob before the body goes out; CPU per 100 MB set 0.21–0.45 s against Spegel's 0.13–0.27 s (TLS between nodes, SHA-256 of every blob, staging, and each pull verified under the audit policy); peak `anon` 31–38 MiB against 21–23 MiB (D217). D35's real-cluster tier has not run: the sandbox cluster needs containerd's `config_path`.
 - **Cost:** each release adds a tag and notes by hand, and three repositories move in order: tag, image, chart.
 - **Revisit when:** a release needs its own artifacts (D194), or D35's real-cluster bench runs.
+
+
+## D229: The metrics catalog lists only built metrics (amends D109, D182)
+
+- **Decision:**
+  - A row of `docs/metrics.md` comes with the change that builds its metric; the `Planned` column is gone.
+  - D109's unit test runs the `describe` function of every crate that has one, the artifact store's included, and fails unless the names described are exactly the rows. D182's reverse check requires every row of the leg's runtime.
+- **Because:** every milestone is done, yet `speculaire_artifact_fetches_total` and `speculaire_artifact_store_bytes` kept their `M4` cell after M4 built them, so neither test covered them. A mark that must be removed by hand hides a metric from both tests when forgotten. A metric's labels are agreed in its decision before the code, which the catalog only repeats.
+- **Revisit when:** —

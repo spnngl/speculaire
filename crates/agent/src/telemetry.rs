@@ -260,23 +260,16 @@ mod tests {
         }
     }
 
-    /// The metrics `docs/metrics.md` lists, less those whose `Planned` cell names a milestone (D109).
-    fn built() -> BTreeSet<String> {
+    /// The metrics `docs/metrics.md` lists.
+    fn listed() -> BTreeSet<String> {
         include_str!("../../../docs/metrics.md")
             .lines()
-            .filter_map(|row| {
-                let (name, rest) = row.strip_prefix("| `")?.split_once("` | ")?;
-                let last = rest.strip_suffix(" |")?.rsplit(" | ").next()?;
-                let planned = last
-                    .strip_prefix('M')
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-                (!planned).then(|| name.to_owned())
-            })
+            .filter_map(|row| Some(row.strip_prefix("| `")?.split_once('`')?.0.to_owned()))
             .collect()
     }
 
     #[test]
-    fn the_catalog_lists_every_metric_described_and_no_other_built_one() {
+    fn the_catalog_lists_every_metric_described_and_no_other() {
         let names = Names::default();
         metrics::with_local_recorder(&names, || {
             super::describe();
@@ -287,11 +280,12 @@ mod tests {
             speculaire_reflect::metrics::describe();
             speculaire_reflect::metrics::describe_client();
             speculaire_verify::metrics::describe();
+            speculaire_artifacts::metrics::describe();
         });
         let described = names
             .0
             .into_inner()
             .expect("no test panics holding the lock");
-        assert_eq!(described, built());
+        assert_eq!(described, listed());
     }
 }
