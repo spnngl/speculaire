@@ -87,7 +87,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D77 [build](build.md): RAPx analyses the workspace on each pull request that changes Rust and every week, outside `required`; the dev image gains no RAPx (amends D27; amended by D140)
 - D78 [distribution](distribution.md): one `registry-config` crate holds both runtimes' parsers and reads what containerd reads: versions 1 to 4, any key case, credentials per host as secrets, ignored keys ignored (amends D17; amended by D115, D119, D158, D216)
 - D79 [build](build.md): `just oracle` also runs the Rust differential tests against the binary, mutated fuzz seeds included; the oracle reaches containerd's unexported parsers by linkname (amends D29, D70)
-- D80 [distribution](distribution.md): the CRI-O module reads what go.podman.io/image reads, from the files its `configfile` searches; credential helpers are not run, aliases are not parsed (amends D66, D70; amended by D89)
+- D80 [distribution](distribution.md): the CRI-O module reads what go.podman.io/image reads, from the files its `configfile` searches; credential helpers are not run, aliases are not parsed (amends D66, D70; amended by D89, D235)
 - D81 [gate](gate.md): references and platforms are parsed as containerd's CRI plugin parses them (`ParseDockerRef`, `platforms.Only`), by a port that only its parser can build (amends D11, D15, D70)
 - D82 [agent](agent.md): `configure` makes one set of four certificate files, edits every `hosts.toml` under `config_path` with the mirror first, and `unconfigure` removes only what it added (amends D14, D32, D55, D56; amended by D85, D101, D123)
 - D83 [distribution](distribution.md): the CRI-O drop-in copies the admin's entry of every mirrored registry (`mirror.registries` and the admin's prefixes), with the mirror's location the entry's own (amends D66; amended by D88)
@@ -244,3 +244,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D232 [build](build.md): one debug span per unit of work outside the mirror's: slow-path gate request, NRI connection, verification per root and key, discovery, store collection, prewarm pull, refetch, reflector stream, lookup, zone and file reads; none on the gate's fast path (amends D116)
 - D233 [build](build.md): spans of the agent's crates to an OpenTelemetry collector over OTLP/gRPC without TLS when `trace.endpoint` is set, sampled by `trace.sample_percent`; off by default (amends D37, D116; amended by D234)
 - D234 [build](build.md): a peer fetch sends its exported span as `traceparent`; the peer API's `peer request` span links to it, trusting it for nothing else (amends D233)
+- D235 [distribution](distribution.md): the CRI-O module follows no environment variable nor `registries_conf_dir`; the oracle unsets them (amends D80)

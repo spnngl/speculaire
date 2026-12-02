@@ -559,15 +559,12 @@ fn search_paths(ctx: &Context) -> configfile::SearchPaths {
             extension: "conf",
             bare: false,
             custom_file: ctx.registries_conf.as_deref(),
-            env_file: ctx.env_registries_conf.as_deref(),
-            custom_dir: ctx.registries_conf_dir.as_deref(),
-            env_override: ctx.env_registries_conf_override.as_deref(),
         },
     )
 }
 
-/// Where [`load`] looks for `ctx`, whether or not anything is there: the main files, the drop-in directories and the
-/// file read last. A change to any of them can change what [`load`] returns.
+/// Where [`load`] looks for `ctx`, whether or not anything is there: the main files and the drop-in directories.
+/// A change to any of them can change what [`load`] returns.
 #[must_use]
 pub fn watched(ctx: &Context) -> Vec<PathBuf> {
     let paths = search_paths(ctx);
@@ -575,8 +572,6 @@ pub fn watched(ctx: &Context) -> Vec<PathBuf> {
         .main_files
         .into_iter()
         .chain(paths.drop_in_dirs)
-        .chain(paths.extra_override)
-        .filter(|path| !path.as_os_str().is_empty())
         .collect()
 }
 

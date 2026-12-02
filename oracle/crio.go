@@ -28,22 +28,16 @@ func dockerCertDir(sys *types.SystemContext, hostPort string) (string, error)
 // CrioEnv is what go.podman.io/image reads from the process and from CRI-O's settings, for one case. Paths are
 // relative to the case's root; a nil pointer is a variable that is not set.
 type CrioEnv struct {
-	Root                      string            `json:"root"`
-	Files                     map[string]string `json:"files"`
-	UID                       int               `json:"uid"`
-	Home                      string            `json:"home"`
-	XDGConfigHome             *string           `json:"xdg_config_home"`
-	XDGRuntimeDir             *string           `json:"xdg_runtime_dir"`
-	DockerConfig              *string           `json:"docker_config"`
-	EnvRegistriesConf         *string           `json:"env_registries_conf"`
-	EnvRegistriesConfOverride *string           `json:"env_registries_conf_override"`
-	RegistriesConf            *string           `json:"registries_conf"`
-	RegistriesConfDir         *string           `json:"registries_conf_dir"`
-	AuthFile                  *string           `json:"auth_file"`
+	Root           string            `json:"root"`
+	Files          map[string]string `json:"files"`
+	UID            int               `json:"uid"`
+	Home           string            `json:"home"`
+	RegistriesConf *string           `json:"registries_conf"`
+	AuthFile       *string           `json:"auth_file"`
 }
 
-// apply lays out the files, sets the environment the library reads and returns the system context, and the function
-// that restores the environment.
+// apply lays out the files, sets the environment the library reads, with none of the variables the agent cannot see
+// (D235), and returns the system context, and the function that restores the environment.
 func (e CrioEnv) apply() (*types.SystemContext, func(), error) {
 	if err := materialise(e.Root, e.Files); err != nil {
 		return nil, nil, err
@@ -56,17 +50,16 @@ func (e CrioEnv) apply() (*types.SystemContext, func(), error) {
 	}
 	restore := setEnv(map[string]*string{
 		"HOME":                                ptr(filepath.Join(e.Root, e.Home)),
-		"XDG_CONFIG_HOME":                     ptrIf(e.XDGConfigHome, abs),
-		"XDG_RUNTIME_DIR":                     ptrIf(e.XDGRuntimeDir, abs),
-		"DOCKER_CONFIG":                       ptrIf(e.DockerConfig, abs),
-		"CONTAINERS_REGISTRIES_CONF":          ptrIf(e.EnvRegistriesConf, abs),
-		"CONTAINERS_REGISTRIES_CONF_OVERRIDE": ptrIf(e.EnvRegistriesConfOverride, abs),
+		"XDG_CONFIG_HOME":                     nil,
+		"XDG_RUNTIME_DIR":                     nil,
+		"DOCKER_CONFIG":                       nil,
+		"CONTAINERS_REGISTRIES_CONF":          nil,
+		"CONTAINERS_REGISTRIES_CONF_OVERRIDE": nil,
 		"_CONTAINERS_ROOTLESS_UID":            ptr(strconv.Itoa(e.UID)),
 	})
 	sys := &types.SystemContext{
 		RootForImplicitAbsolutePaths: e.Root,
 		SystemRegistriesConfPath:     abs(e.RegistriesConf),
-		SystemRegistriesConfDirPath:  abs(e.RegistriesConfDir),
 		AuthFilePath:                 abs(e.AuthFile),
 	}
 	sysregistriesv2.InvalidateCache()
@@ -74,14 +67,6 @@ func (e CrioEnv) apply() (*types.SystemContext, func(), error) {
 }
 
 func ptr(s string) *string { return &s }
-
-// ptrIf is the path of p made absolute, or nil when p is nil.
-func ptrIf(p *string, abs func(*string) string) *string {
-	if p == nil {
-		return nil
-	}
-	return ptr(abs(p))
-}
 
 // setEnv sets each variable, or unsets it for nil, and returns what restores them.
 func setEnv(vars map[string]*string) func() {

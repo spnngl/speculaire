@@ -81,7 +81,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured (M2 step 00, arm64, Docker):** the differential tests send 1199 `hosts` cases and 1266 `config` cases, made of the cases of `hosts_test.go` and the config tests, the e2e node configs, and 400 mutations of each fuzz seed. All 1199 `hosts` cases and the 1250 `config` cases with a stable answer agree with containerd; the 16 others are the random-order merges. `just fuzz containerd_config 60` ran 116575 execs and `just fuzz hosts_toml 60` 495568, with no finding. Divergences the mutations found, now fixed: Go 1.27 `url.Parse` refuses `[` outside a leading IP literal, requires an IPv6 address inside brackets and a single colon in an `http(s)` host; `filepath.Match` no longer checks the rest of a pattern once the name cannot match; go-toml refuses a byte order mark. CI run 43124137467 (the `oracle` job) shows the same two lines. A planted fault, the port swapping the first two hosts of a `hosts.toml` (throwaway PR 36, closed), turned the `oracle` job red in run 43123600342: `340 of 1199 hosts cases differ from containerd`.
 - **Revisit when:** a containerd release changes the loader or `hosts.go` (the oracle's `containerd` pin moves, D70): the differential tests show the difference.
 
-## D80: The CRI-O module reads what go.podman.io/image reads, from the files it searches (amends D66, D70; amended by D89)
+## D80: The CRI-O module reads what go.podman.io/image reads, from the files it searches (amends D66, D70; amended by D89, D235)
 
 - **Decision:**
   - `crates/registry-config`'s `crio` module ports, from go.podman.io/image v5.40.0 (the version of CRI-O v1.37.2, as vendored there) and go.podman.io/storage v1.63.0: `registries.conf` and its drop-ins (`registries`), the per-host certificate directories (`certs`) and the credential files (`auth`). The search paths are `pkg/configfile`'s, for Linux, and are not what D66 listed:
@@ -499,3 +499,10 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Because:** headers can hold secrets, and the registry's challenge picks the realm, which may be on any host; sending them there lets whoever controls the challenge collect them. No registry we know of needs them on its token server.
 - **Cost:** a registry whose token server needs a header fails to authenticate through the mirror and is pulled by the runtime straight from upstream, without peers.
 - **Revisit when:** a user reports a registry whose token server needs the headers. Then send them to a realm on the endpoint's own `host:port` first, before any realm as containerd does.
+
+
+## D235: The CRI-O module follows no environment variable (amends D80)
+
+- **Decision:** `crio::Context` holds the root, the uid, `$HOME`, `registries_conf` and `global_auth_file`. `$XDG_CONFIG_HOME`, `$XDG_RUNTIME_DIR`, `$DOCKER_CONFIG`, `$CONTAINERS_REGISTRIES_CONF[_OVERRIDE]` and `registries_conf_dir` are not ported: the user's files are under `$HOME/.config`, the runtime file is `/run/containers/<uid>/auth.json`, and the drop-ins are the default directories. The oracle unsets the variables in every case.
+- **Because:** the agent cannot see CRI-O's environment or command line (D80), so `Context::root()` never set them; their code and differential cases checked paths no node takes.
+- **Revisit when:** a setting names CRI-O's `registries_conf_dir` or one of the variables.
