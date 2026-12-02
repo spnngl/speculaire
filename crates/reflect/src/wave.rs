@@ -188,10 +188,11 @@ impl Waves {
             Ok(resolution) => {
                 entry.failures = 0;
                 entry.next = Next::Resolved(now);
+                // A platform manifest's digest fixes its layers.
                 if entry
                     .resolution
                     .as_ref()
-                    .is_some_and(|known| !known.same_platforms(&resolution))
+                    .is_some_and(|known| known.platforms != resolution.platforms)
                 {
                     metrics::wave(Cause::Refresh);
                     self.streams.withdraw(image.reference());

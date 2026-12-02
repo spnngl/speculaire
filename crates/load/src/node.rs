@@ -13,6 +13,7 @@ use speculaire_fake_runtime::{Answers, Fake};
 use speculaire_pki::mirror::{Mirror, Part};
 use speculaire_pki::testing::Cluster;
 use speculaire_reflect::Zones;
+use speculaire_reflect::metrics::{AGENTS, LOOKUP, PAIRS};
 use speculaire_runtime::containerd::CONTENT_PLUGIN;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpSocket, TcpStream};
@@ -338,8 +339,8 @@ impl Agent {
             loop {
                 let text = String::from_utf8(get(self.metrics, "/metrics", "").await?.1)?;
                 found = (
-                    exposition::gauge(&text, "speculaire_reflector_agents"),
-                    exposition::gauge(&text, "speculaire_reflector_pairs"),
+                    exposition::gauge(&text, AGENTS),
+                    exposition::gauge(&text, PAIRS),
                 );
                 // The gauges hold exact integers.
                 if found == (Some(wanted.0), Some(wanted.1)) {
@@ -364,7 +365,7 @@ impl Agent {
     pub(crate) async fn lookups(&self) -> anyhow::Result<Buckets> {
         let (status, body) = get(self.metrics, "/metrics", PROTOBUF).await?;
         ensure!(status == 200, "/metrics answered {status}");
-        Buckets::parse(&body, "speculaire_reflector_lookup_seconds")
+        Buckets::parse(&body, LOOKUP)
     }
 
     /// A size in `/proc/<pid>/status`, such as `VmRSS` or `VmHWM`, in bytes.

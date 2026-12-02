@@ -94,17 +94,6 @@ pub struct Resolution {
     pub platforms: Vec<Platform>,
 }
 
-impl Resolution {
-    /// Whether `other` names the same platform manifests: a new wave starts only when it does not (D186).
-    #[must_use]
-    pub fn same_platforms(&self, other: &Self) -> bool {
-        self.platforms
-            .iter()
-            .map(|platform| platform.manifest)
-            .eq(other.platforms.iter().map(|platform| platform.manifest))
-    }
-}
-
 /// An image manifest of a resolved image.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Platform {
