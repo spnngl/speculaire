@@ -10,4 +10,4 @@ In scope: any way to start a container that the policy should reject, to make a 
 
 ## Supported versions
 
-Only the latest minor release gets fixes, security fixes included (D40 in [`docs/decisions/build.md`](docs/decisions/build.md)). No release exists yet.
+Only the latest minor release gets fixes, security fixes included (D40 in [`docs/decisions/build.md`](docs/decisions/build.md)). Releases are the [GitHub releases](https://github.com/spnngl/speculaire/releases), the first 0.1.0 (D228).
