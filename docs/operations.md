@@ -213,15 +213,15 @@ Until step 6, the gate decides each container creation from memory, as when runn
 
 ## Metrics to alert on
 
-Histograms are native and served only over protobuf, so Prometheus must have native-histogram ingestion turned on (D34).
+Histograms are native and served only over protobuf, so Prometheus must have native-histogram ingestion turned on (D34). A native histogram has no `_count`, `_sum` or `_bucket` series: `histogram_count`, `histogram_sum` and `histogram_quantile` read it.
 
 | Metric | Alert when |
 |---|---|
 | `speculaire_gate_total{mode="enforce",result=~"rejected\|unverifiable\|pending\|unmatched"}` | The rate rises above its usual level |
 | `speculaire_peer_fetches_total{result="digest_mismatch"}` | It increases: a peer sent bytes that do not match their digest, and is skipped until `peer.deny_ttl` passes; the warning log `a peer sent content that is not its digest`, and the `peer` audit event if on, name its node. On containerd nothing of it was sent: the pull went on from another peer or upstream; on CRI-O it failed once and kubelet retried (D52, D102, D205) |
-| `speculaire_lookup_seconds_count{result="error"}` | It rises: lookups fail at every reflector asked, and pulls fall through to upstream (D102) |
-| `speculaire_lookup_seconds_count{result="no_reflector"}` | It rises: the agent streams to no reflector, asks nobody, and pulls fall through to upstream (D103) |
-| `speculaire_lookup_seconds_count{result="miss"}` | Its share of lookups rises while every `speculaire_reflector_connected` is 1: the reflectors answer, but lack what the nodes hold; look for refused streams (`speculaire_reflector_announce_rejected_total`) and for nodes whose `speculaire_p2p_enabled` is 0 (D103) |
+| `histogram_count(speculaire_lookup_seconds{result="error"})` | It rises: lookups fail at every reflector asked, and pulls fall through to upstream (D102) |
+| `histogram_count(speculaire_lookup_seconds{result="no_reflector"})` | It rises: the agent streams to no reflector, asks nobody, and pulls fall through to upstream (D103) |
+| `histogram_count(speculaire_lookup_seconds{result="miss"})` | Its share of lookups rises while every `speculaire_reflector_connected` is 1: the reflectors answer, but lack what the nodes hold; look for refused streams (`speculaire_reflector_announce_rejected_total`) and for nodes whose `speculaire_p2p_enabled` is 0 (D103) |
 | `speculaire_tag_conflicts_total` | It increases: two peers resolved one tag to different manifests; the warning log `two peers resolved a tag to different digests` names it. Usually a tag moved while nodes still hold the old image; else a node may lie (D123) |
 | `speculaire_mirror_requests_total{result="error"}` | It increases: the mirror could not read content it may hold, and answered 404; the warning log names the error (D85) |
 | `speculaire_mirror_requests_total{result="refused"}` | It rises on CRI-O: a registry limits the node (429) or fails (502), and pulls wait or fail; the warning logs name the host (D129) |
