@@ -1,6 +1,6 @@
 # Metrics
 
-Every metric speculaire exports or will export. `Runtime` names the runtime whose agents emit it: `both`, `containerd` or `CRI-O`. A row whose `Planned` cell names a milestone is not built yet, and the change that builds it removes the cell. Tests fail when the other rows and the metrics the code describes disagree, when `/metrics` holds a metric missing here or not for its runtime, and when the end-to-end suites of a leg never emit a row for its runtime (D34, D109, D182). Every histogram is native, so it appears only in the protobuf exposition. Labels hold only the values listed here. Alerts: `docs/operations.md`.
+Every metric speculaire exports; a new one is listed in the change that builds it (D229). `Runtime` names the runtime whose agents emit it: `both`, `containerd` or `CRI-O`. Tests fail when the rows and the metrics the code describes disagree, when `/metrics` holds a metric missing here or not for its runtime, and when the end-to-end suites of a leg never emit a row for its runtime (D34, D109, D182). Every histogram is native, so it appears only in the protobuf exposition. Labels hold only the values listed here. Alerts: `docs/operations.md`.
 
 ## Mirror
 
@@ -34,13 +34,13 @@ Every metric speculaire exports or will export. `Runtime` names the runtime whos
 
 ## Reflector client (every agent)
 
-| Metric | Type | Labels | Runtime | Meaning | Planned |
-|---|---|---|---|---|---|
-| `speculaire_reflector_connected` | gauge | `member` | both | 1 while the `Announce` stream to that reflector is up | |
-| `speculaire_reflector_reconnects_total` | counter | `member` | both | Stream reconnects (D33) | |
-| `speculaire_lookup_seconds` | histogram | `result` = `hit`\|`miss`\|`error`\|`no_reflector` | both | `Lookup` latency seen by the agent, hedge included; `miss` named no holder, `error` failed at every member asked, `no_reflector` asked nobody as no stream was up (D102, D103) | |
-| `speculaire_prewarm_pulls_total` | counter | `result` = `ok`\|`failed`\|`dropped`\|`no_space` | both | Images members pushed to prewarm: pulled, failed, dropped as listed or in flight, or skipped while the image filesystem is over `prewarm.max_disk_percent` (D188) | |
-| `speculaire_prewarm_refetched_total` | counter | — | both | Layers of a prewarmed image the agent held without a blob, fetched so that it announces them (D195) | |
+| Metric | Type | Labels | Runtime | Meaning |
+|---|---|---|---|---|
+| `speculaire_reflector_connected` | gauge | `member` | both | 1 while the `Announce` stream to that reflector is up |
+| `speculaire_reflector_reconnects_total` | counter | `member` | both | Stream reconnects (D33) |
+| `speculaire_lookup_seconds` | histogram | `result` = `hit`\|`miss`\|`error`\|`no_reflector` | both | `Lookup` latency seen by the agent, hedge included; `miss` named no holder, `error` failed at every member asked, `no_reflector` asked nobody as no stream was up (D102, D103) |
+| `speculaire_prewarm_pulls_total` | counter | `result` = `ok`\|`failed`\|`dropped`\|`no_space` | both | Images members pushed to prewarm: pulled, failed, dropped as listed or in flight, or skipped while the image filesystem is over `prewarm.max_disk_percent` (D188) |
+| `speculaire_prewarm_refetched_total` | counter | — | both | Layers of a prewarmed image the agent held without a blob, fetched so that it announces them (D195) |
 
 ## Reflector server (`role = "reflector"`)
 
@@ -60,24 +60,24 @@ Every metric speculaire exports or will export. `Runtime` names the runtime whos
 
 ## Verification
 
-| Metric | Type | Labels | Runtime | Meaning | Planned |
-|---|---|---|---|---|---|
-| `speculaire_verifications_total` | counter | `result` = `allow`\|`rejected`\|`unverifiable`; `trigger` = `manifest`\|`event`\|`synchronize`\|`gate_miss`\|`reverify` | both | Completed verifications (D20, D22); `manifest` is the first of a root a fetch through the mirror made (D152), `event` follows any other discovery or a retry (D151); `gate_miss` the first of a root a container needed before a list named it, or before its listing's discovery reached it (D172, D174); `synchronize` the first of a root a container of NRI `Synchronize` runs before a list named it, as the list waits for those at start (D175); `reverify` follows a policy or trust-root change (D21) | |
-| `speculaire_verification_seconds` | histogram | — | both | Time from trigger to verdict | |
-| `speculaire_verdicts` | gauge | `state` = `allow`\|`rejected`\|`unverifiable`\|`pending` | both | Verdicts in memory, one per key (D151) | |
-| `speculaire_artifact_fetches_total` | counter | `source` = `peer`\|`upstream`; `upstream`; `result` = `ok`\|`not_found`\|`digest_mismatch`\|`rate_limited`\|`error` | both | Artifact requests by outcome, one per request (D38, D121); `rate_limited` is a `429`, or a `503` with `Retry-After` (D128); `upstream` is a host with a `hosts.toml` directory, on CRI-O a `[[registry]]` table, else `other`, and empty for peer fetches (D50, D121); a peer fetch is one per manifest or blob asked of peers, `not_found` when none gave it, and a mismatch counts in `speculaire_peer_fetches_total` (D52, D126) | M4 |
-| `speculaire_artifact_store_bytes` | gauge | — | both | Size of the *artifact store* | M4 |
-| `speculaire_trust_root_expiry_timestamp_seconds` | gauge | — | both | When the trust root in use stops verifying, as a Unix time: the first expiry of its TUF metadata, or of a pinned root the latest end of its keys; 0 while none is held, absent for a pinned root whose keys have no end (D143) | |
-| `speculaire_cache_loads_total` | counter | `result` = `loaded`\|`discarded` | both | Loads of `verify.cache`, `/run/speculaire/cache.bin`, at startup, one per start that finds the file; `discarded` when it cannot be read or fails its checks, and the agent starts with no verdicts (D31, D165, D176) | |
+| Metric | Type | Labels | Runtime | Meaning |
+|---|---|---|---|---|
+| `speculaire_verifications_total` | counter | `result` = `allow`\|`rejected`\|`unverifiable`; `trigger` = `manifest`\|`event`\|`synchronize`\|`gate_miss`\|`reverify` | both | Completed verifications (D20, D22); `manifest` is the first of a root a fetch through the mirror made (D152), `event` follows any other discovery or a retry (D151); `gate_miss` the first of a root a container needed before a list named it, or before its listing's discovery reached it (D172, D174); `synchronize` the first of a root a container of NRI `Synchronize` runs before a list named it, as the list waits for those at start (D175); `reverify` follows a policy or trust-root change (D21) |
+| `speculaire_verification_seconds` | histogram | — | both | Time from trigger to verdict |
+| `speculaire_verdicts` | gauge | `state` = `allow`\|`rejected`\|`unverifiable`\|`pending` | both | Verdicts in memory, one per key (D151) |
+| `speculaire_artifact_fetches_total` | counter | `source` = `peer`\|`upstream`; `upstream`; `result` = `ok`\|`not_found`\|`digest_mismatch`\|`rate_limited`\|`error` | both | Artifact requests by outcome, one per request (D38, D121); `rate_limited` is a `429`, or a `503` with `Retry-After` (D128); `upstream` is a host with a `hosts.toml` directory, on CRI-O a `[[registry]]` table, else `other`, and empty for peer fetches (D50, D121); a peer fetch is one per manifest or blob asked of peers, `not_found` when none gave it, and a mismatch counts in `speculaire_peer_fetches_total` (D52, D126) |
+| `speculaire_artifact_store_bytes` | gauge | — | both | Size of the *artifact store* |
+| `speculaire_trust_root_expiry_timestamp_seconds` | gauge | — | both | When the trust root in use stops verifying, as a Unix time: the first expiry of its TUF metadata, or of a pinned root the latest end of its keys; 0 while none is held, absent for a pinned root whose keys have no end (D143) |
+| `speculaire_cache_loads_total` | counter | `result` = `loaded`\|`discarded` | both | Loads of `verify.cache`, `/run/speculaire/cache.bin`, at startup, one per start that finds the file; `discarded` when it cannot be read or fails its checks, and the agent starts with no verdicts (D31, D165, D176) |
 
 ## Gate
 
-| Metric | Type | Labels | Runtime | Meaning | Planned |
-|---|---|---|---|---|---|
-| `speculaire_gate_total` | counter | `mode` = `audit`\|`enforce`; `result` = `allow`\|`rejected`\|`unverifiable`\|`pending`\|`unmatched`\|`exempt`\|`overloaded`; `stale` = `true`\|`false` | both | Gate decisions (D18, D21, D23, D172): `pending` when no verdict came within `gate.wait`, `overloaded` when the gate held 256 requests already; `stale` marks a verdict kept before a policy or trust-root change and served while re-verified, up to `verify.stale_max` (D21) | |
-| `speculaire_gate_seconds` | histogram | `path` = `nri`\|`annotation`\|`image_id` | both | `CreateContainer` handling time, waits included (target: p99 under 5 ms on a cached verdict, D107) | |
-| `speculaire_identity_path` | gauge | `path` = `nri`\|`annotation`\|`image_id` | both | 1 for the image-identity path in use, set at NRI's `Configure`, and 0 for the one it replaces: `nri` on containerd from NRI v0.12.2, `annotation` below, `image_id` on CRI-O (D15, D169, D170) | |
-| `speculaire_nri_connected` | gauge | — | both | 1 while registered with the runtime's NRI: from its `Configure` until the connection ends (D41, D64, D168) | |
+| Metric | Type | Labels | Runtime | Meaning |
+|---|---|---|---|---|
+| `speculaire_gate_total` | counter | `mode` = `audit`\|`enforce`; `result` = `allow`\|`rejected`\|`unverifiable`\|`pending`\|`unmatched`\|`exempt`\|`overloaded`; `stale` = `true`\|`false` | both | Gate decisions (D18, D21, D23, D172): `pending` when no verdict came within `gate.wait`, `overloaded` when the gate held 256 requests already; `stale` marks a verdict kept before a policy or trust-root change and served while re-verified, up to `verify.stale_max` (D21) |
+| `speculaire_gate_seconds` | histogram | `path` = `nri`\|`annotation`\|`image_id` | both | `CreateContainer` handling time, waits included (target: p99 under 5 ms on a cached verdict, D107) |
+| `speculaire_identity_path` | gauge | `path` = `nri`\|`annotation`\|`image_id` | both | 1 for the image-identity path in use, set at NRI's `Configure`, and 0 for the one it replaces: `nri` on containerd from NRI v0.12.2, `annotation` below, `image_id` on CRI-O (D15, D169, D170) |
+| `speculaire_nri_connected` | gauge | — | both | 1 while registered with the runtime's NRI: from its `Configure` until the connection ends (D41, D64, D168) |
 
 ## Process
 

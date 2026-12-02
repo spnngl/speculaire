@@ -45,7 +45,7 @@ fn run(args: &[String]) -> Result<Option<Vec<&'static str>>, String> {
     }
     let required: Vec<_> = catalog::rows()?
         .into_iter()
-        .filter(|row| row.required(runtime))
+        .filter(|row| row.on(runtime))
         .map(|row| row.name)
         .collect();
     let missing: Vec<_> = required

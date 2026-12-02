@@ -1,5 +1,4 @@
-//! The rows of `docs/metrics.md` (D34): each metric, the runtime whose agents emit it, and whether it is built yet
-//! (D109, D182).
+//! The rows of `docs/metrics.md` (D34): each metric and the runtime whose agents emit it (D182).
 
 use crate::Runtime;
 
@@ -13,21 +12,13 @@ pub struct Row {
     pub name: &'static str,
     /// The runtime whose agents alone emit it; `None` for both.
     runtime: Option<Runtime>,
-    /// Whether its `Planned` cell names a milestone: no code emits it yet (D109).
-    planned: bool,
 }
 
 impl Row {
-    /// Whether an agent on `runtime` may emit it.
+    /// Whether an agent on `runtime` emits it, so the suites on `runtime` must (D182).
     #[must_use]
     pub fn on(&self, runtime: Runtime) -> bool {
         self.runtime.is_none_or(|only| only == runtime)
-    }
-
-    /// Whether the suites on `runtime` must emit it: it is built, and on that runtime (D182).
-    #[must_use]
-    pub fn required(&self, runtime: Runtime) -> bool {
-        !self.planned && self.on(runtime)
     }
 }
 
@@ -63,15 +54,7 @@ fn parse(catalog: &'static str) -> Result<Vec<Row>, String> {
                 ));
             }
         };
-        let planned = cells.last().is_some_and(|cell| {
-            cell.strip_prefix('M')
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        });
-        rows.push(Row {
-            name,
-            runtime,
-            planned,
-        });
+        rows.push(Row { name, runtime });
     }
     Ok(rows)
 }
@@ -101,24 +84,23 @@ mod tests {
     use crate::Runtime;
 
     #[test]
-    fn a_row_names_its_runtime_and_a_planned_one_is_not_required() {
+    fn a_row_names_its_runtime() {
         let rows = parse(
-            "| Metric | Type | Labels | Runtime | Meaning | Planned |\n\
-             |---|---|---|---|---|---|\n\
-             | `a` | counter | `kind` = `x`\\|`y` | both | A \\| B | |\n\
-             | `b` | gauge | — | CRI-O | B | |\n\
-             | `c` | gauge | — | containerd | C | M9 |\n",
+            "| Metric | Type | Labels | Runtime | Meaning |\n\
+             |---|---|---|---|---|\n\
+             | `a` | counter | `kind` = `x`\\|`y` | both | A \\| B |\n\
+             | `b` | gauge | — | CRI-O | B |\n\
+             | `c` | gauge | — | containerd | C |\n",
         )
         .unwrap();
-        let required = |runtime| {
+        let on = |runtime| {
             rows.iter()
-                .filter(|row| row.required(runtime))
+                .filter(|row| row.on(runtime))
                 .map(|row| row.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(required(Runtime::Crio), ["a", "b"]);
-        assert_eq!(required(Runtime::Containerd), ["a"]);
-        assert!(rows[2].on(Runtime::Containerd) && !rows[2].on(Runtime::Crio));
+        assert_eq!(on(Runtime::Crio), ["a", "b"]);
+        assert_eq!(on(Runtime::Containerd), ["a", "c"]);
     }
 
     #[test]
