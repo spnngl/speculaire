@@ -24,7 +24,7 @@ use speculaire_pki::node::Credentials;
 use speculaire_reflect::client::{self, Client, Holdings, LookupError, Lookups, Source};
 use speculaire_reflect::prewarm::{Plan, Resolve};
 use speculaire_reflect::{Member, Reflector, Settings, Zone, Zones};
-use speculaire_runtime::content::Content;
+use speculaire_runtime::content::{self, Blob, Content};
 use speculaire_runtime::inventory::{Change, Inventory, Update};
 use speculaire_runtime::registries::{self, Registries, Reloaded};
 use speculaire_runtime::watch::Watch;
@@ -453,26 +453,18 @@ impl Mirror {
         fixed: impl Future<Output = Option<SocketAddr>> + Send + 'static,
         credentials: Arc<Credentials>,
     ) -> Peers {
-        let uploads = Arc::clone(&self.uploads);
-        let listed = self.listed.clone();
-        match &self.relay {
-            Some(relay) => Peers::open(
-                Arc::clone(relay.cache()),
-                listed,
-                store,
-                fixed,
-                credentials,
-                uploads,
-            ),
-            None => Peers::open(
-                Arc::new(node.content()),
-                listed,
-                store,
-                fixed,
-                credentials,
-                uploads,
-            ),
-        }
+        let content = match &self.relay {
+            Some(relay) => Served::Cache(Arc::clone(relay.cache())),
+            None => Served::Runtime(node.content()),
+        };
+        Peers::open(
+            content,
+            self.listed.clone(),
+            store,
+            fixed,
+            credentials,
+            Arc::clone(&self.uploads),
+        )
     }
 
     /// What the node serves to peers: the blob cache where the node relays (D67), else the runtime's content.
@@ -762,6 +754,22 @@ impl fetch::Lookup for Holders {
     }
 }
 
+/// What the peer API serves: the blob cache where the node relays (D67), else the runtime's content. One type for both
+/// builds the peer API once.
+enum Served {
+    Cache(Arc<Cache>),
+    Runtime(NodeContent),
+}
+
+impl Content for Served {
+    async fn open(&self, digest: &Digest) -> Result<Option<Blob>, content::Error> {
+        match self {
+            Self::Cache(cache) => cache.open(digest).await,
+            Self::Runtime(runtime) => runtime.open(digest).await,
+        }
+    }
+}
+
 /// The peer API, and what stops it.
 struct Peers {
     stop: tokio::sync::oneshot::Sender<()>,
@@ -772,8 +780,8 @@ impl Peers {
     /// Serves `content`, the tags `listed` and the artifacts of `store` to other nodes on the peer address once `fixed`
     /// gives it, with the node identity of `credentials` (D14, D16, D36, D124); `fixed` gives `None` when the client
     /// stops first. An address that cannot be listened on is logged: peers fall through to other nodes.
-    fn open<C: Content>(
-        content: Arc<C>,
+    fn open(
+        content: Served,
         listed: Listed,
         store: Arc<Store>,
         fixed: impl Future<Output = Option<SocketAddr>> + Send + 'static,
@@ -806,7 +814,7 @@ impl Peers {
             speculaire_mirror::peer::serve(
                 listener,
                 credentials.server(),
-                content,
+                Arc::new(content),
                 listed,
                 store,
                 uploads,
