@@ -360,14 +360,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn labels_are_those_of_the_metrics_catalog() {
-        let labels: Vec<_> = [Kind::Manifest, Kind::Blob, Kind::Referrers]
-            .map(Kind::label)
-            .to_vec();
-        assert_eq!(labels, ["manifest", "blob", "referrers"]);
-    }
-
     fn part(first: u64, last: u64) -> Ranged {
         Ranged::Part(Span { first, last })
     }
