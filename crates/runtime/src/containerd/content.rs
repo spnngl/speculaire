@@ -42,12 +42,8 @@ impl Containerd {
                 .info
                 .and_then(|info| u64::try_from(info.size).ok())
                 .map(|size| (channel, size))),
-            Err(status) if status.code() == Code::NotFound => Ok(None),
-            // A containerd that went away or restarted: the next request connects again.
-            Err(status) if status.code() == Code::Unavailable => {
-                self.forget_channel().await;
-                Ok(None)
-            }
+            // Absent, or containerd went away or restarted: the channel connects again for the next request.
+            Err(status) if matches!(status.code(), Code::NotFound | Code::Unavailable) => Ok(None),
             Err(status) => Err(Error::Grpc(status)),
         }
     }

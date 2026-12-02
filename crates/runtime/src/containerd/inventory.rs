@@ -88,8 +88,6 @@ impl Containerd {
                 Lost::Closed => return,
                 Lost::Unreachable => debug!("no containerd to list content from"),
                 Lost::Call(status) => {
-                    // containerd may have restarted: the next call connects again.
-                    self.forget_channel().await;
                     warn!(error = %status, "containerd's content cannot be followed: listing it again");
                 }
                 Lost::Ended => warn!("containerd's content events stopped: listing it again"),
