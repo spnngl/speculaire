@@ -36,13 +36,7 @@ use crate::listed::Listed;
 use crate::metrics;
 use crate::pulls::{Answer, Body, Pull, Pulls, Refusal, from_content};
 use crate::request::{Kind, Reference};
-use crate::serve::{insert_digest, manifest_response, media_type};
-
-/// The largest manifest the relay reads.
-const MAX_MANIFEST: usize = 4 * 1024 * 1024;
-
-/// What a manifest request carries when CRI-O sent no `Accept`.
-const DEFAULT_ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
+use crate::serve::{insert_blob, manifest_response, media_type};
 
 /// How many digests the relay remembers having served below a manifest.
 const KNOWN_LIMIT: usize = 200_000;
@@ -170,7 +164,7 @@ impl Relay {
                 continue;
             };
             // A blob that is no manifest, or too large to be one, has nothing below it.
-            let Ok(bytes) = blob.read_all(MAX_MANIFEST as u64).await else {
+            let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await else {
                 continue;
             };
             if let Ok(children) = manifest::children(&bytes) {
@@ -202,7 +196,7 @@ impl Relay {
             && self.known.has(digest, pull.name)
         {
             if let Ok(Some(blob)) = self.cache.open(digest).await
-                && let Ok(bytes) = blob.read_all(MAX_MANIFEST as u64).await
+                && let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await
                 && let Some(media_type) = media_type(&bytes)
                 && let Ok(children) = manifest::children(&bytes)
             {
@@ -213,7 +207,7 @@ impl Relay {
                 );
             }
             if let Some(blob) = self.fetcher.whole(Kind::Manifest, digest).await
-                && let Ok(bytes) = blob.read_all(MAX_MANIFEST as u64).await
+                && let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await
                 && let Some(media_type) = media_type(&bytes)
                 && let Some(answer) = self.peer_manifest(pull, digest, &bytes, media_type).await
             {
@@ -249,7 +243,7 @@ impl Relay {
     ) -> Result<Answer, Miss> {
         // The head of a tag is asked as a head: it costs no pull, and the body is not read.
         let head = pull.head && matches!(reference, Reference::Tag(_));
-        let accept = header_value(pull.accept.unwrap_or(DEFAULT_ACCEPT)).ok_or(Miss::Absent)?;
+        let accept = header_value(pull.accept.unwrap_or(manifest::ACCEPT)).ok_or(Miss::Absent)?;
         let request = Request {
             method: if head { Method::HEAD } else { Method::GET },
             path: format!("/{}/manifests/{text}", source.repository),
@@ -270,11 +264,14 @@ impl Relay {
             .get(CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let bytes = Limited::new(response.body, MAX_MANIFEST)
-            .collect()
-            .await
-            .map_err(|err| failed(&format!("the manifest cannot be read: {err}")))?
-            .to_bytes();
+        let bytes = Limited::new(
+            response.body,
+            usize::try_from(manifest::MAX_SIZE).unwrap_or(usize::MAX),
+        )
+        .collect()
+        .await
+        .map_err(|err| failed(&format!("the manifest cannot be read: {err}")))?
+        .to_bytes();
         // A manifest by tag is named by its sha256; one by digest has to hash to it.
         let digest = match reference {
             Reference::Tag(_) => {
@@ -465,15 +462,9 @@ impl Relay {
         let mut out = Response::new(
             StreamBody::new(relaying.into_stream().map_ok(Frame::data)).boxed_unsync(),
         );
-        let headers = out.headers_mut();
-        headers.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/octet-stream"),
-        );
-        headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
-        insert_digest(headers, digest);
+        insert_blob(out.headers_mut(), digest);
         if let Some(length) = length {
-            headers.insert(CONTENT_LENGTH, length);
+            out.headers_mut().insert(CONTENT_LENGTH, length);
         }
         Answer::Served(source, out)
     }
@@ -612,12 +603,7 @@ fn passthrough(response: Upstreamed, digest: &Digest) -> Response<Body> {
             headers.insert(name, value.clone());
         }
     }
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    headers.insert("accept-ranges", HeaderValue::from_static("bytes"));
-    insert_digest(headers, digest);
+    insert_blob(headers, digest);
     out
 }
 

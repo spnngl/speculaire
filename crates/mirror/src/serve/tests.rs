@@ -325,7 +325,7 @@ async fn a_manifest_is_served_with_the_media_type_it_names_or_its_shape_implies(
         bytes.resize(len, b' ');
         Bytes::from(bytes)
     };
-    let limit = usize::try_from(MAX_MANIFEST).unwrap();
+    let limit = usize::try_from(speculaire_oci::manifest::MAX_SIZE).unwrap();
     let all = [
         (index, "application/vnd.oci.image.index.v1+json"),
         (

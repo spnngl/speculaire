@@ -11,15 +11,15 @@ use futures_util::stream::FuturesUnordered;
 use http::HeaderValue;
 use http_body_util::{BodyExt as _, Limited};
 use hyper::Response;
-use speculaire_oci::hash;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
+use speculaire_oci::{hash, manifest};
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
 use super::{Fetcher, Holder, ask};
 use crate::pulls::Body;
-use crate::serve::{MAX_MANIFEST, manifest_response, media_type};
+use crate::serve::{manifest_response, media_type};
 
 /// How many holders of a tag are asked at once: the first good answer wins, and a second that differs is a conflict.
 const ASKED: usize = 2;
@@ -100,7 +100,10 @@ impl Fetcher {
 /// The manifest `holder` serves at `path`, whole; `None` when it gives no manifest.
 async fn resolve(holder: &Holder, config: rustls::ClientConfig, path: &str) -> Option<Resolved> {
     let (body, size) = ask(holder, config, path, 0).await.ok()?;
-    let Some(limit) = usize::try_from(size).ok().filter(|_| size <= MAX_MANIFEST) else {
+    let Some(limit) = usize::try_from(size)
+        .ok()
+        .filter(|_| size <= manifest::MAX_SIZE)
+    else {
         debug!(node = %holder.node, size, "a peer's tag answer is larger than a manifest");
         return None;
     };

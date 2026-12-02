@@ -22,6 +22,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::ServerConfig;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+use speculaire_oci::manifest;
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::content::{Blob, Error};
 use tokio::net::{TcpListener, TcpStream};
@@ -33,9 +34,6 @@ use crate::metrics::{Outcome, PullSeries};
 use crate::pulls::{Answer, Body, Pull, Pulls};
 use crate::request::{Kind, Ranged, Reference, Route, Span, namespace, range, route};
 use crate::tls::Tls;
-
-/// The largest manifest the mirror reads, as containerd limits one (`core/remotes/docker/resolver.go`).
-pub(crate) const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 
 /// How long a client may take to finish the TLS handshake, and to send a request's headers.
 const CLIENT_TIME: Duration = Duration::from_secs(10);
@@ -327,7 +325,10 @@ pub(crate) async fn manifest(
     digest: &Digest,
     head: bool,
 ) -> Result<Response<Body>, Miss> {
-    let bytes = blob.read_all(MAX_MANIFEST).await.map_err(Miss::Failed)?;
+    let bytes = blob
+        .read_all(manifest::MAX_SIZE)
+        .await
+        .map_err(Miss::Failed)?;
     let media_type = media_type(&bytes).ok_or(Miss::NotHeld)?;
     Ok(manifest_response(&bytes, digest, media_type, head))
 }
@@ -416,7 +417,7 @@ pub(crate) fn held_response(
 }
 
 /// The headers every answer with a blob has.
-fn insert_blob(headers: &mut HeaderMap, digest: &Digest) {
+pub(crate) fn insert_blob(headers: &mut HeaderMap, digest: &Digest) {
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
@@ -425,7 +426,7 @@ fn insert_blob(headers: &mut HeaderMap, digest: &Digest) {
     insert_digest(headers, digest);
 }
 
-pub(crate) fn insert_digest(headers: &mut HeaderMap, digest: &Digest) {
+fn insert_digest(headers: &mut HeaderMap, digest: &Digest) {
     headers.insert(
         "Docker-Content-Digest",
         header([digest.algorithm(), ":", digest.encoded()].concat()),

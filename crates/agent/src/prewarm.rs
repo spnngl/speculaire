@@ -15,10 +15,6 @@ use speculaire_reflect::prewarm::{Failure, Platform, Resolution, Resolve, Resolv
 use speculaire_registry::{Client, Request, Response};
 use speculaire_runtime::registries::{self, Endpoint, Registries, Source};
 
-/// What a manifest may be, as the mirror asks for it.
-const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
-/// The largest manifest read, as the mirror's.
-const MAX_MANIFEST: usize = 4 << 20;
 /// The most platform manifests of one image fetched: the rest are not waited for.
 const MAX_PLATFORMS: usize = 32;
 /// The header a registry names a manifest's digest in.
@@ -136,10 +132,13 @@ impl Resolver {
             )
             .into());
         }
-        let bytes = Limited::new(response.body, MAX_MANIFEST)
-            .collect()
-            .await?
-            .to_bytes();
+        let bytes = Limited::new(
+            response.body,
+            usize::try_from(manifest::MAX_SIZE).unwrap_or(usize::MAX),
+        )
+        .collect()
+        .await?
+        .to_bytes();
         let algorithm = digest.map_or("sha256", Digest::algorithm);
         let got = speculaire_oci::hash::of(algorithm, &bytes)
             .ok_or_else(|| format!("no hash {algorithm}"))?;
@@ -156,7 +155,7 @@ impl Resolver {
             method,
             path: format!("/{}/manifests/{by}", at.source.repository),
             repository: at.source.repository.clone(),
-            headers: vec![(ACCEPT, HeaderValue::from_static(MANIFESTS))],
+            headers: vec![(ACCEPT, HeaderValue::from_static(manifest::ACCEPT))],
         };
         Ok(self
             .client

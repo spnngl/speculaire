@@ -32,9 +32,6 @@ use tracing::{debug, warn};
 
 use crate::telemetry::PREWARM_REFETCHED;
 
-/// The largest manifest read, as the mirror's.
-const MAX_MANIFEST: u64 = 4 << 20;
-
 /// Fetches the layers a prewarmed image left the node holding without a blob.
 pub(crate) struct Refetch {
     /// The runtime's CRI socket, whose image list names what a tag was pulled by.
@@ -321,7 +318,7 @@ async fn read(content: &impl Content, digest: &Digest) -> Result<axum::body::Byt
         .open(digest)
         .await?
         .ok_or_else(|| Unread::Absent(digest.to_string()))?;
-    Ok(blob.read_all(MAX_MANIFEST).await?)
+    Ok(blob.read_all(manifest::MAX_SIZE).await?)
 }
 
 #[cfg(test)]
