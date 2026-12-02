@@ -298,7 +298,7 @@ impl Relay {
         self.hold(pull.name, &digest, &bytes, &children).await;
         Ok(Answer::Served(
             metrics::Source::Upstream,
-            manifest_response(&bytes, &digest, media_type, false),
+            manifest_response(&bytes, &digest, media_type, pull.head),
         ))
     }
 
