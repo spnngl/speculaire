@@ -2,7 +2,7 @@
 
 A peer-to-peer container image mirror and supply-chain gate for the CRI runtimes containerd and CRI-O, written in Rust.
 
-> **Status:** early development. Nothing is released yet; do not run this anywhere.
+> **Status:** 0.1.0, the first release. Releases stay `0.x`, where a minor may remove or rename a setting, a command or a metric (D40): try it in `audit` on a cluster you can rebuild first.
 
 ## What it does
 
@@ -19,7 +19,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - Linux on x86_64 or aarch64
 - containerd 2.3 or later, where 2.4 or later is recommended because 2.3 has a known identity gap in the gate; or CRI-O 1.35 or later
 - a kubeadm cluster
-- systemd; a Helm chart comes later
+- systemd, or Kubernetes through the [Helm chart](docs/operations.md#install)
 
 ## Documentation
 

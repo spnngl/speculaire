@@ -844,7 +844,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** the kubelet runs image collection on demand, or CI's per-leg limit rises above 25 minutes.
 
 
-## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213)
+## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213, D228)
 
 - **Decision:**
   - `image.yml`, formerly `release.yml`, runs on a `workflow_dispatch` from any branch. It builds the index of D157 and pushes it as `ghcr.io/spnngl/speculaire:dev-<commit sha>`, for development and tests only.
@@ -859,7 +859,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The images `release.yml` pushed to `ghcr.io/spnngl/speculaire` stay there, signed.
 - **Revisit when:** spnngl/images stops building speculaire, or a release here needs its own artifacts, such as D27's packages and tarballs.
 
-## D197: Before each minor release, a kind suite runs the previous release's agents against the reflectors under test (amends D27, D40)
+## D197: Before each minor release, a kind suite runs the previous release's agents against the reflectors under test (amends D27, D40; amended by D228)
 
 - **Decision:**
   - Once the first minor that speaks the reflector protocol is released, the e2e cluster runs that release's agents against the reflectors of the commit under test, on the IPv4 pass, before each minor release.
@@ -928,7 +928,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** one job per pull request and four per push to `main`; the nightly run's 14 runner jobs. A pull request's containerd DaemonSet leg has 21 min against the unit's 18. A pull request no longer checks the chart on CRI-O: the auth-file mount and the `registries.conf.d` reload are checked only after merge. A chart change reaches e2e only when `chart_rev` moves.
 - **Revisit when:** the CRI-O DaemonSet leg fits 18 min again (then it comes back to pull requests), or the containerd one passes 21 min.
 
-## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194)
+## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194; amended by D228)
 
 - **Decision:**
   - Users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts builds, signs and publishes; this repository publishes no chart. `docs/operations.md` § Install points there, and to the chart's README for its values.
@@ -993,3 +993,18 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** 4 rounds took 32 to 35 minutes per job, `just bench` 17. Geometric mean over the 8 cells of speculaire's pooled p50 over Spegel's, amd64 / arm64, by commit (runs): `bc112724` 1.05 / 1.04 (46875118575, 46880828558), `703d15b5` 1.05 / 1.22 (46880471833), `16a2d07c` 1.10 / 1.12 (46875125194), `a27250d0` 1.09 / 1.00 (46875131094, 46880833187), `d69c5105` 1.04 / 0.94 (46875136325, 46881132421). No commit between them moved pulls beyond one run's spread: a single 4-round run still spans 0.94–1.22. The pull a peer serves in the update phase, the faster node's, is slower than Spegel's in 9 of the 10 jobs, by 0.1–0.25 s (11–48%) at the median for 100 MB, and was in every run since `a530faa`: D205 stages and checks the whole blob before its body goes out, where Spegel streams.
 - **Cost:** a dispatched bench takes 35 minutes per job instead of 20.
 - **Revisit when:** the kind tier needs to resolve 5% (D35's bar): more samples per round need more workers, or a registry in the cluster in place of `ghcr.io`.
+
+## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213)
+
+- **Decision:**
+  - **Release:** a release is an annotated `v<version>` tag on a commit of `main` plus a GitHub release with notes: what the version does, the runtimes it supports and its known limits. Nothing is built or published here (D194). v0.1.0, on the merge commit of this decision, is the first.
+  - **Image:** spnngl/images follows this repository's `v` tags instead of `main`'s commits and tags `ghcr.io/spnngl/images/speculaire` with the version, `0.1.0` (its `containers/speculaire/AGENTS.md`).
+  - **Chart:** the chart's `appVersion` is that version, its image pinned by digest as D213 says; spnngl/charts's Renovate follows the image's SemVer tags.
+  - **Mixed versions:** v0.1.0 speaks the reflector protocol, so D197's suite runs before the next minor release, v0.1.0's agents against the reflectors under test.
+  - **Release bar:** v0.1.0 ships with D35's bar missed on the kind tier and the real-cluster tier not run; its notes name the gap.
+- **Because:**
+  - Users install the chart; a version in its `appVersion` and in the image tag tells them what each node runs and which minor gets fixes (D40), where an 8-character commit did not.
+  - The user chose to release once the bench's regression check showed noise, with the remaining gap explained in the notes, as D35 allows.
+- **Measured:** `bench.yml` with 4 rounds (D227) on `48112d8c` (run 46902473817): geometric mean of speculaire's pooled p50 over Spegel's, 1.04 on amd64 and 1.15 on arm64; the regression check before it read 1.05 / 1.04 on `bc112724` and 1.04 / 0.94 on `d69c5105`, a spread of one run. The gap that stays, in every run: a pull a peer serves is 0.1–0.25 s slower than Spegel's at the median for 100 MB, since D205 stages and checks the whole blob before the body goes out; CPU per 100 MB set 0.21–0.45 s against Spegel's 0.13–0.27 s (TLS between nodes, SHA-256 of every blob, staging, and each pull verified under the audit policy); peak `anon` 31–38 MiB against 21–23 MiB (D217). D35's real-cluster tier has not run: the sandbox cluster needs containerd's `config_path`.
+- **Cost:** each release adds a tag and notes by hand, and three repositories move in order: tag, image, chart.
+- **Revisit when:** a release needs its own artifacts (D194), or D35's real-cluster bench runs.
