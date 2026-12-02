@@ -966,7 +966,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Two clean `cargo auditable` builds of the aarch64 binary give the same SHA-256 (D27).
 - **Revisit when:** a memory-safety advisory hits a crate or C library the agent runs, or the workspace allows `unsafe_code`.
 
-## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208)
+## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208; amended by D226)
 
 - **Decision:**
   - **Zones:** `e2e/tests/zones.rs` labels the nodes `topology.kubernetes.io/zone` with `kubectl label` while the agents run: the reflectors' nodes `west`, the second worker `east` or none. Each labelled agent then reloads with `zone = ""` and again with `"auto"`, which reads its `Node` at once (D223), instead of waiting up to 66 s for its next read. A guard removes every label, puts each node's config back and has each agent read again, pass or fail; each test first checks that no node has a label.

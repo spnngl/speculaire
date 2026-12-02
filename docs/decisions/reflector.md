@@ -366,7 +366,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Cost:** a zone change resends each stream's whole snapshot (D98), as a reconnect does.
 - **Revisit when:** zones change often enough that the resent snapshots show in the reflector's load.
 
-## D220: Prewarm picks seeds and runs rounds per zone (amends D51, D185, D196)
+## D220: Prewarm picks seeds and runs rounds per zone (amends D51, D185, D196; amended by D226)
 
 - **Decision:**
   - **Seeds:** a wave groups the agents streaming to a member by the zone their `Hello` said (D219); the agents without a zone are one more group. Each group gets `prewarm.seeds` seeds, picked by D181's rank over the group's agents, so the image's upstream pulls grow from `prewarm.seeds` to `prewarm.seeds` × the groups: 3 zones and the default 2 seeds make 6.
@@ -436,3 +436,13 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** `load.yml`, amd64 / arm64 (runs 46751880191, 46751901215). One reflector without zones: peak RSS 305 / 307 MiB, lookup p99 67 / 112 µs, resync 34.7 / 44.2 s. In 3 zones, `"prefer"`: 309 / 307 MiB, 103 / 133 µs, 44.0 / 47.9 s; `"only"`: 309 / 308 MiB, 86 / 122 µs, 47.2 / 42.2 s. No answer out of order. The wave over two reflectors took 27.3 to 27.6 s without zones and 22.4 to 23.1 s in 3 zones, each zone in rounds of 2, 8, 40, 200, 1000 and 2084, at a peak of 310 to 314 and 311 to 312 MiB.
 - **Cost:** the nightly load takes 8 jobs, not 4.
 - **Revisit when:** a zoned reflector misses a D33 target, or a cluster reports a wave whose rounds cross zones.
+
+## D226: Under `"prefer"`, a zone's seed may take a blob from another zone's seed (amends D220, D225)
+
+- **Decision:**
+  - **Seeds:** a wave's seeds pull at once, each through its own mirror, which asks peers before upstream (D67). Under `zones = "prefer"`, a seed whose zone holds no copy yet takes a blob from another zone's seed that announced it first, as any pull does (D222). D220's `prewarm.seeds` × zones is the most upstream pulls an image takes, not their number.
+  - **Test:** `a_wave_seeds_each_zone` checks that each reflector sends one seed per zone, that each seed's layer came from upstream or from across zones, and that the rest of `west` takes it from its zone, never from upstream.
+- **Because:**
+  - Main's run 46774197459 failed the test on three CRI-O legs: `west`'s seed pulled from upstream, then `east`'s, sent the image in the same tick, fetched the layer across zones from it. Locally (CRI-O 1.37, aarch64) the old test failed once in 6 runs, the seed's `speculaire_peer_fetch_bytes_total{zone="other"}` going up by the layer's 1 MiB.
+  - Keeping a seed off the other zones would cost an upstream pull to save one copy across zones; the zone keeps every later copy.
+- **Revisit when:** an operator needs one upstream pull per zone, such as to fill a registry cache in each zone.

@@ -32,6 +32,7 @@ const SAME: &str = r#"speculaire_peer_fetch_bytes_total{zone="same"}"#;
 const OTHER: &str = r#"speculaire_peer_fetch_bytes_total{zone="other"}"#;
 const NONE: &str = r#"speculaire_peer_fetch_bytes_total{zone="none"}"#;
 const UPLOADED: &str = "speculaire_peer_upload_bytes_total";
+const SEEDED: &str = r#"speculaire_reflector_prewarm_sent_total{stage="seed"}"#;
 /// `config.poll_interval` of the e2e config: the agent applies a reload at once, and its poll at the latest.
 const POLL: Duration = Duration::from_secs(10);
 /// Where the test keeps each agent's config while it edits it.
@@ -353,9 +354,13 @@ fn a_wave_seeds_each_zone() {
             .next()
             .unwrap();
     let released = west.iter().find(|node| **node != seed).unwrap();
+    let seeds = [&n.a, &seed];
     let prewarm = n.cluster.prewarm().unwrap();
     let upstream = n.cluster.upstream(Kind::Plain);
     let (since, same) = (upstream.requests().unwrap().len(), n.metric(released, SAME));
+    // The reflectors run on the nodes of `west`; each streams with every agent (D2).
+    let seeded = west.clone().map(|reflector| n.metric(&reflector, SEEDED));
+    let crossed = seeds.map(|node| n.metric(node, OTHER));
     prewarm.write(&[&image.reference], one, 300).unwrap();
     for node in zones.all() {
         until(
@@ -365,11 +370,33 @@ fn a_wave_seeds_each_zone() {
         );
     }
     let all = zones.all().map(String::clone);
+    // Each reflector sends the image to one seed per zone (D220).
+    for (reflector, before) in west.iter().zip(seeded) {
+        let sent = || n.metric(reflector, SEEDED) - before;
+        until(
+            PREWARMED,
+            || format!("{reflector} sent {} seeds", sent()),
+            || sent() >= 2.0,
+        );
+        let sent = sent();
+        assert!(
+            (sent - 2.0).abs() < f64::EPSILON,
+            "{reflector} sent {sent} seeds"
+        );
+    }
+    // The seeds pull at the same time, and under "prefer" a seed takes a blob from the other zone's seed when that one
+    // announced it first (D226): each seed's layer comes from upstream or from across zones.
     let gets = upstream.blob_gets_by_node(&image, &all, since).unwrap();
-    assert_eq!(
-        gets.keys().collect::<BTreeSet<_>>(),
-        BTreeSet::from([&n.a, &seed]),
-        "one seed per zone: {gets:?}"
+    for (node, before) in seeds.into_iter().zip(crossed) {
+        let across = n.metric(node, OTHER) - before;
+        assert!(
+            gets.contains_key(node) || across >= f64::from(SIZE),
+            "seed {node} took {across} bytes across zones and no layer from upstream: {gets:?}"
+        );
+    }
+    assert!(
+        !gets.contains_key(released),
+        "{released} pulled from upstream: {gets:?}"
     );
     assert!(n.metric(released, SAME) >= same + f64::from(SIZE));
     drop(prewarm);
