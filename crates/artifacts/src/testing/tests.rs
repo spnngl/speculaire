@@ -19,7 +19,7 @@ async fn the_sig_of_another_case_is_recorded_as_the_roots_only_artifact() {
     };
     assert_eq!(fixture.artifacts, [grafted]);
     assert_eq!(
-        fixture.store.recorded(&fixture.root).await.unwrap(),
+        fixture.store.recorded(&fixture.root),
         Some(fixture.artifacts.clone())
     );
     let artifact = &fixture.artifacts[0];
@@ -51,7 +51,7 @@ async fn a_flipped_bundle_differs_in_one_byte_and_its_new_manifest_names_it() {
     assert_eq!(referrer.layers[0].digest, new.blobs[1]);
     assert_eq!(referrer.subject.as_ref(), Some(&flipped.root));
     assert_eq!(
-        flipped.store.recorded(&flipped.root).await.unwrap(),
+        flipped.store.recorded(&flipped.root),
         Some(flipped.artifacts.clone())
     );
 }

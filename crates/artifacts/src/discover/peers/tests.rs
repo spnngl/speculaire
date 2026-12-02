@@ -316,7 +316,7 @@ async fn peers_give_every_artifact_and_a_rate_limited_upstream_is_not_asked() {
         assert!(store.contains(&artifact.manifest));
         assert!(artifact.blobs.iter().all(|blob| store.contains(blob)));
     }
-    assert_eq!(store.recorded(&root).await.unwrap(), Some(artifacts));
+    assert_eq!(store.recorded(&root), Some(artifacts));
     // Two manifests and four blobs, each from a peer once; an image manifest is not kept as an index.
     assert_eq!(from_peers(&handle, "ok").as_deref(), Some("6"));
     assert!(!store.contains(&root));

@@ -68,7 +68,7 @@ async fn a_blob_over_sbom_max_size_is_left_out_of_its_recorded_artifact_as_the_c
 /// `store` records the root of `fixture` as it does, and holds what it holds of each artifact's manifest and blobs.
 async fn assert_kept_as(store: &Store, fixture: &Fixture, case: &str) {
     assert_eq!(
-        store.recorded(&fixture.root).await.unwrap(),
+        store.recorded(&fixture.root),
         Some(fixture.artifacts.clone())
     );
     let named = std::iter::once(&fixture.root).chain(

@@ -453,8 +453,8 @@ async fn a_root_that_leaves_the_list_is_collected_and_discovered_again_when_it_c
     script.send(Update::Removed(digest(1))).await.unwrap();
     settle().await;
     assert!(!store.contains(&bundle));
-    assert_eq!(store.recorded(&digest(10)).await.unwrap(), None);
-    assert!(store.recorded(&digest(20)).await.unwrap().is_some());
+    assert_eq!(store.recorded(&digest(10)), None);
+    assert!(store.recorded(&digest(20)).is_some());
 
     script
         .send(Update::Listed(image(1, &[("reg.test/a", 10)])))
@@ -467,12 +467,12 @@ async fn a_root_that_leaves_the_list_is_collected_and_discovered_again_when_it_c
     store.record(&digest(10), &[]).await.unwrap();
     script.send(Update::Removed(digest(1))).await.unwrap();
     settle().await;
-    assert_eq!(store.recorded(&digest(10)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(10)), None);
 
     // The last root to leave is collected too.
     script.send(Update::Removed(digest(2))).await.unwrap();
     settle().await;
-    assert_eq!(store.recorded(&digest(20)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(20)), None);
 
     drop(script);
     followed.await.unwrap();
@@ -509,16 +509,16 @@ async fn a_root_that_leaves_the_list_while_another_is_discovered_is_collected_at
     script.send(Update::Removed(digest(1))).await.unwrap();
     settle().await;
     assert!(!store.contains(&bundle));
-    assert_eq!(store.recorded(&digest(10)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(10)), None);
 
     // The root being discovered leaves too: its record, written as its discovery ends, goes once it has ended.
     store.record(&digest(20), &[]).await.unwrap();
     script.send(Update::Removed(digest(2))).await.unwrap();
     settle().await;
-    assert!(store.recorded(&digest(20)).await.unwrap().is_some());
+    assert!(store.recorded(&digest(20)).is_some());
     release.send(()).unwrap();
     settle().await;
-    assert_eq!(store.recorded(&digest(20)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(20)), None);
 
     drop(script);
     followed.await.unwrap();
@@ -563,7 +563,7 @@ async fn a_pulled_root_that_leaves_the_list_is_collected_while_the_backlog_lane_
     // 20's discovery still runs: it holds nothing of 30's.
     script.send(Update::Removed(digest(3))).await.unwrap();
     settle().await;
-    assert_eq!(store.recorded(&digest(30)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(30)), None);
     assert!(!store.contains(&bundle));
 
     drop(script);
@@ -751,8 +751,8 @@ async fn a_manifest_fetched_is_a_root_kept_until_listed_unless_listed_fetched_or
         .await
         .unwrap();
     settle().await;
-    assert!(store.recorded(&digest(30)).await.unwrap().is_some());
-    assert!(store.recorded(&index_root).await.unwrap().is_some());
+    assert!(store.recorded(&digest(30)).is_some());
+    assert!(store.recorded(&index_root).is_some());
     script
         .send(Update::Listed(image(3, &[("reg.test/f", 30)])))
         .await
@@ -794,10 +794,10 @@ async fn a_root_fetched_and_not_listed_is_collected_as_its_grace_ends_but_not_be
 
     fetched.send(fetch(30, "reg.test/f")).unwrap();
     settle().await;
-    assert!(store.recorded(&digest(30)).await.unwrap().is_some());
+    assert!(store.recorded(&digest(30)).is_some());
     script.send(Update::Listing(Vec::new())).await.unwrap();
     settle().await;
-    assert_eq!(store.recorded(&digest(30)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(30)), None);
     let fetched_30 = format!("{:?}", [(digest(30), vec!["reg.test/f".to_owned()])]);
     assert_eq!(
         told(&mut found),
@@ -812,7 +812,7 @@ async fn a_root_fetched_and_not_listed_is_collected_as_its_grace_ends_but_not_be
     store.record(&digest(31), &[]).await.unwrap();
     fetched.send(fetch(31, "reg.test/f")).unwrap();
     settle().await;
-    assert_eq!(store.recorded(&digest(31)).await.unwrap(), None);
+    assert_eq!(store.recorded(&digest(31)), None);
 
     drop(script);
     followed.await.unwrap();

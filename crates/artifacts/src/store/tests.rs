@@ -83,7 +83,7 @@ async fn a_record_is_read_back_and_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let root = digest_of(b"root");
-    assert_eq!(store.recorded(&root).await.unwrap(), None);
+    assert_eq!(store.recorded(&root), None);
     let artifact = Artifact {
         target: root.clone(),
         manifest: digest_of(b"manifest"),
@@ -94,45 +94,38 @@ async fn a_record_is_read_back_and_replaced() {
         .record(&root, std::slice::from_ref(&artifact))
         .await
         .unwrap();
-    assert_eq!(
-        store.recorded(&root).await.unwrap(),
-        Some(vec![artifact.clone()])
-    );
+    assert_eq!(store.recorded(&root), Some(vec![artifact.clone()]));
     store.record(&root, &[]).await.unwrap();
-    assert_eq!(store.recorded(&root).await.unwrap(), Some(Vec::new()));
+    assert_eq!(store.recorded(&root), Some(Vec::new()));
 }
 
-#[tokio::test]
-async fn a_record_that_is_no_record_is_an_error_naming_it() {
+#[test]
+fn a_record_that_is_no_record_or_unreadable_is_left_out_on_open() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
-    let root = digest_of(b"root");
-    let path = dir
-        .path()
-        .join("roots/sha256")
-        .join(format!("{}.json", root.encoded()));
+    let (invalid, unreadable) = (digest_of(b"invalid"), digest_of(b"unreadable"));
+    let path = store.record_path(&invalid);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
         r#"{"artifacts":[{"target":"x","manifest":"y","kind":"bundle","blobs":[]}]}"#,
     )
     .unwrap();
-    let error = store.recorded(&root).await.unwrap_err();
-    assert!(
-        error.to_string().contains(&path.display().to_string()),
-        "{error}"
-    );
+    std::fs::create_dir_all(store.record_path(&unreadable)).unwrap();
+
+    let store = Store::open(dir.path()).unwrap();
+
+    assert_eq!(store.recorded(&invalid), None);
+    assert_eq!(store.recorded(&unreadable), None);
 }
 
 #[tokio::test]
-async fn a_blob_or_record_that_is_there_but_unreadable_is_an_error() {
+async fn a_blob_that_is_there_but_unreadable_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let digest = digest_of(b"{}");
     std::fs::create_dir_all(store.path(&digest)).unwrap();
-    std::fs::create_dir_all(store.record_path(&digest)).unwrap();
     assert!(store.read(&digest).await.is_err());
-    assert!(store.recorded(&digest).await.is_err());
 }
 
 #[tokio::test]
@@ -406,7 +399,7 @@ async fn a_collection_deletes_what_no_listed_root_names_and_keeps_a_blob_another
     assert_eq!(held(dir.path()), a_held);
     assert_eq!(store.bytes(), held_bytes(dir.path()));
     assert!(store.contains(&digest_of(b"{}")));
-    assert_eq!(store.recorded(&b).await.unwrap(), None);
+    assert_eq!(store.recorded(&b), None);
     assert_eq!(store.referrers(&b), []);
     assert_eq!(store.referrers(&a), [digest_of(b"a bundle")]);
     assert!(dir.path().join("roots/sha256/x.json").is_file());
@@ -437,7 +430,7 @@ async fn a_root_fetched_and_not_listed_is_kept_for_its_grace_across_a_restart_th
         ends > SystemTime::now() + GRACE - Duration::from_mins(1)
             && ends <= SystemTime::now() + GRACE
     );
-    assert!(store.recorded(&spent).await.unwrap().is_none());
+    assert!(store.recorded(&spent).is_none());
     assert!(!mark.exists());
     drop(store);
 
@@ -445,14 +438,14 @@ async fn a_root_fetched_and_not_listed_is_kept_for_its_grace_across_a_restart_th
     let store = Arc::new(Store::open(dir.path()).unwrap());
     let graced = store.collect(HashSet::new(), GRACE).await.unwrap();
     assert_eq!(graced.roots, HashSet::from([fetched.clone()]));
-    assert!(store.recorded(&fetched).await.unwrap().is_some());
+    assert!(store.recorded(&fetched).is_some());
     assert!(fetched_held.iter().all(|digest| store.contains(digest)));
-    assert!(store.recorded(&listed).await.unwrap().is_none());
+    assert!(store.recorded(&listed).is_none());
 
     // The grace over: collected as a root no longer listed.
     let graced = store.collect(HashSet::new(), Duration::ZERO).await.unwrap();
     assert_eq!(graced, Graced::default());
-    assert!(store.recorded(&fetched).await.unwrap().is_none());
+    assert!(store.recorded(&fetched).is_none());
     assert_eq!(held(dir.path()), HashSet::new());
     assert_eq!(
         std::fs::read_dir(dir.path().join("fetched/sha256"))
@@ -477,14 +470,14 @@ async fn a_collection_beside_a_discovery_keeps_its_root_and_what_it_held_until_i
     store.record(&root, &[]).await.unwrap();
     // Neither `a` nor the root being discovered is listed.
     store.collect(HashSet::new(), Duration::ZERO).await.unwrap();
-    assert_eq!(store.recorded(&a).await.unwrap(), None);
+    assert_eq!(store.recorded(&a), None);
     assert!(store.contains(&kept) && store.contains(&empty));
-    assert!(store.recorded(&root).await.unwrap().is_some());
+    assert!(store.recorded(&root).is_some());
 
     drop(discovering);
     store.collect(HashSet::new(), Duration::ZERO).await.unwrap();
     assert!(held(dir.path()).is_empty());
-    assert_eq!(store.recorded(&root).await.unwrap(), None);
+    assert_eq!(store.recorded(&root), None);
 }
 
 #[tokio::test]
@@ -502,9 +495,9 @@ async fn what_a_discovery_held_is_collected_once_it_ends_while_another_runs() {
     drop(discovering);
 
     store.collect(HashSet::new(), Duration::ZERO).await.unwrap();
-    assert_eq!(store.recorded(&ended).await.unwrap(), None);
+    assert_eq!(store.recorded(&ended), None);
     assert!(!store.contains(&gone));
-    assert!(store.recorded(&running).await.unwrap().is_some());
+    assert!(store.recorded(&running).is_some());
     assert!(store.contains(&kept));
     drop(other);
 }
