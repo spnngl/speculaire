@@ -470,7 +470,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** a leg passes 20 minutes (then the dual-stack pass and the slowest peer suites move to a nightly workflow), or kind's balancer image changes.
 
 
-## D106: The bench's kind tier runs speculaire without gate or policy, with the e2e cluster's reflectors (amends D35; amended by D114, D178)
+## D106: The bench's kind tier runs speculaire without gate or policy, with the e2e cluster's reflectors (amends D35; amended by D114, D178, D227)
 
 - **Decision:**
   - **Image sets:** `just bench <kubeconfig> [<set>...]` runs the tool's `measure` once per set, each set being `<size>-<layers>`, 10 MB and 100 MB in 1 and 4 layers by default. `suite` always adds the 1 GB sets.
@@ -776,7 +776,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** a newer trusted root no longer verifies an older case; the fixtures near 6 MB; a gate suite needs a runnable image with attestations.
 
 
-## D178: The bench's speculaire run gates in audit under a policy every bench image fails, reports the gate's p99, and checks each node after its reset (amends D106)
+## D178: The bench's speculaire run gates in audit under a policy every bench image fails, reports the gate's p99, and checks each node after its reset (amends D106; amended by D227)
 
 - **Decision:**
   - **Settings:** D106's, plus `gate.mode = "audit"` written out, and `bench/policy.yaml` at `verify.policy`'s default path: keyless signatures by any identity, for `ghcr.io/spegel-org/benchmark`. The bench images are unsigned, so each pull is verified and each bench container's decision is a rejected verdict audit lets through. Both tiers, kind nightly and a real cluster before a minor release, run these.
@@ -979,3 +979,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** locally, containerd 2.4, aarch64: the suite takes 49.5 s, 0.15 s from the reload to every agent knowing its zone. In CI (run 46759034346) it took 68 s on the DaemonSet leg, and the pull requests' unit legs 14.5–17.8 min, CRI-O on x86_64 the slowest. Against a reflector that ignores `"only"` and puts every agent in one prewarm group, `a_wave_seeds_each_zone`, `agents_without_a_zone` and `only_never_crosses` fail.
 - **Cost:** about 50 s to 70 s per leg; a pull request sees a zone bug that only the chart's pods show on `main`.
 - **Revisit when:** a leg passes its budget, 18 min for the unit's and 21 min for the DaemonSet's, or kind sets a zone at creation.
+
+## D227: The bench repeats its three runs in interleaved rounds (amends D106, D178)
+
+- **Decision:**
+  - **Rounds:** `BENCH_ROUNDS`, 1 when unset, repeats the three runs: each round resets each node and runs no mirror, Spegel, then speculaire over every set. Each set of each round keeps its samples, CPU seconds and peaks in `<run>/<set>/<round>.json`.
+  - **Pooled:** each run's `<set>.json` and the tables take the pull percentiles over every round's samples, each node's mean CPU seconds per set over the rounds, and each node's highest peaks. The gate's p99 merges every round's readings; the run still aborts when a round rejected nothing. `results.json` gains `rounds`.
+  - **Workflow:** dispatch takes `rounds`, 4 by default; the nightly runs one round. Timeout 90 minutes.
+- **Because:**
+  - Each cell of one round holds 2 samples, one per untainted worker, so p50 is the faster node and p95 the slower. Upstream pulls from `ghcr.io` on the runners are bimodal, about 2 s or about 4 s for 100 MB, for every run alike: on one runner and one round no mirror ranged 0.78–4.16 s on 10MB-4. Two runs of `d69c5105` read 100MB-1 create p50 at 2.90 s against Spegel's 1.27, then 2.08 against 1.21; `bc112724`'s two read 2.49 against 4.15 and 0.95 against 1.34.
+  - Interleaving spreads a drift of the runner or of `ghcr.io` over the three runs alike; back-to-back rounds of one run would charge it to that run.
+  - The nightly is informational (D106); 4 rounds take about 17 minutes of bench on each runner instead of 5.
+- **Measured:** 4 rounds took 32 to 35 minutes per job, `just bench` 17. Geometric mean over the 8 cells of speculaire's pooled p50 over Spegel's, amd64 / arm64, by commit (runs): `bc112724` 1.05 / 1.04 (46875118575, 46880828558), `703d15b5` 1.05 / 1.22 (46880471833), `16a2d07c` 1.10 / 1.12 (46875125194), `a27250d0` 1.09 / 1.00 (46875131094, 46880833187), `d69c5105` 1.04 / 0.94 (46875136325, 46881132421). No commit between them moved pulls beyond one run's spread: a single 4-round run still spans 0.94–1.22. The pull a peer serves in the update phase, the faster node's, is slower than Spegel's in 9 of the 10 jobs, by 0.1–0.25 s (11–48%) at the median for 100 MB, and was in every run since `a530faa`: D205 stages and checks the whole blob before its body goes out, where Spegel streams.
+- **Cost:** a dispatched bench takes 35 minutes per job instead of 20.
+- **Revisit when:** the kind tier needs to resolve 5% (D35's bar): more samples per round need more workers, or a registry in the cluster in place of `ghcr.io`.

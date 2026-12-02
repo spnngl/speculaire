@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # D35's benchmark, as D106 runs it: spegel-org/benchmark's `measure` of each image set with no mirror, then with
 # Spegel, then with speculaire, its gate in audit with a policy that every bench image fails (D178), on the cluster of a
-# cluster-admin kubeconfig. Each node is reset and checked before each run. Writes the samples and results.json into
-# the output directory, and the tables in Markdown to stdout.
+# cluster-admin kubeconfig, the three runs repeated in BENCH_ROUNDS rounds (D227). Each node is reset and checked before
+# each run. Writes the samples and results.json into the output directory, and the tables in Markdown to stdout.
 #
 # Usage, from the repository's root: bench/bench.sh <kubeconfig> <output dir> <set>..., a set being
 # <size>-<layers> such as 100MB-4. kubectl, helm, benchmark, jq and cargo come from PATH; BENCH_NODE names the node pod's
-# image, SPEGEL_VERSION the Spegel chart's version. Each node's speculaire is the binary of `just musl` for its
-# architecture, built when missing.
+# image, SPEGEL_VERSION the Spegel chart's version, BENCH_ROUNDS the rounds (1 when unset). Each node's speculaire is the
+# binary of `just musl` for its architecture, built when missing.
 set -euo pipefail
 
 kubeconfig="$1" out="$2"
 shift 2
 sets=("$@")
+rounds="${BENCH_ROUNDS:-1}"
 ns=speculaire-bench
 runs=(baseline spegel speculaire)
 
@@ -125,20 +126,25 @@ counter() { # <dir> <pattern>: how much the counters whose series match the patt
     done | awk '{ sum += $1 } END { print sum + 0 }'
 }
 
-gate() { # <run> <dir>: the gate's decisions over the set and their p99, proving that it gated in audit with a policy
-    local dir="$2" readings=() node decisions seconds rejected
-    if [[ "$1" != speculaire ]]; then
+gate() { # <run> <dir>...: the gate's decisions over the set's rounds and their p99, proving that it gated in audit
+    # with a policy
+    local run="$1" readings=() dir node decisions seconds rejected=0 more
+    shift
+    if [[ "$run" != speculaire ]]; then
         echo null
         return
     fi
-    for node in "${nodes[@]}"; do
-        readings+=("$dir/metrics-before-$node.pb" "$dir/metrics-after-$node.pb")
+    for dir in "$@"; do
+        for node in "${nodes[@]}"; do
+            readings+=("$dir/metrics-before-$node.pb" "$dir/metrics-after-$node.pb")
+        done
+        more="$(counter "$dir" '^speculaire_verifications_total\\{.*result="rejected"')"
+        ((more > 0)) || die "$run: $dir: no verification rejected a bench image: does bench/policy.yaml match them?"
+        rejected=$((rejected + more))
     done
     read -r decisions seconds < <(histogram speculaire_gate_seconds 99 "${readings[@]}") ||
-        die "$1: no p99 of the gate's decisions"
-    rejected="$(counter "$dir" '^speculaire_verifications_total\\{.*result="rejected"')"
-    ((decisions > 0)) || die "$1: the gate decided no container"
-    ((rejected > 0)) || die "$1: no verification rejected a bench image: does bench/policy.yaml match them?"
+        die "$run: no p99 of the gate's decisions"
+    ((decisions > 0)) || die "$run: the gate decided no container"
     jq -n --argjson decisions "$decisions" --argjson p99 "$seconds" --argjson rejected "$rejected" \
         '{ decisions: $decisions, p99_seconds: $p99, rejected: $rejected }'
 }
@@ -172,12 +178,12 @@ peaks() { # <dir>: stops the samplers, then prints "<node> <anon> <file>", the p
     done
 }
 
-measure() { # <run>: each set, into $out/<run>/<set>.json
-    local run="$1" set dir
+measure() { # <run> <round>: each set, into $out/<run>/<set>/<round>.json
+    local run="$1" round="$2" set dir
     for set in "${sets[@]}"; do
-        dir="$out/$run/$set"
+        dir="$out/$run/$set/$round"
         mkdir -p "$dir"
-        log "$run: $set"
+        log "$run: round $round of $rounds: $set"
         usage "$run" >"$dir/usage-before"
         metrics "$run" "$dir" before
         sample "$run" "$dir"
@@ -187,25 +193,40 @@ measure() { # <run>: each set, into $out/<run>/<set>.json
         usage "$run" >"$dir/usage-after"
         metrics "$run" "$dir" after
         peaks "$dir" >"$dir/memory"
-        gate "$run" "$dir" >"$dir/gate"
-        # Nearest-rank percentiles of the pull durations, in seconds, the agent's CPU seconds and peak anon and file bytes
-        # on each node, and the gate's decisions, over both phases.
+        # The pull durations in seconds, the agent's CPU seconds and peak anon and file bytes on each node.
         jq -n --slurpfile bench <(cat "$dir"/benchmark-*.json) --rawfile before "$dir/usage-before" \
-            --rawfile after "$dir/usage-after" --rawfile memory "$dir/memory" --slurpfile gate "$dir/gate" '
-            def stats: map(.duration / 1e9) | sort
-                | { p50: .[(length * 0.5 | ceil) - 1], p95: .[(length * 0.95 | ceil) - 1], max: .[-1] };
+            --rawfile after "$dir/usage-after" --rawfile memory "$dir/memory" '
             def column($n): split("\n") | map(select(. != "") | split(" ") | { (.[0]): (.[$n] | tonumber) })
                 | add // {};
             ($before | column(1)) as $start
-            | { create: ($bench[0].create.samples | stats), update: ($bench[0].update.samples | stats),
+            | { create: ($bench[0].create.samples | map(.duration / 1e9)),
+                update: ($bench[0].update.samples | map(.duration / 1e9)),
                 cpu_seconds: ($after | column(1) | with_entries(.value = (.value - $start[.key]) / 1e6)),
-                memory: { anon: ($memory | column(1)), file: ($memory | column(2)) }, gate: $gate[0] }' >"$dir.json"
+                memory: { anon: ($memory | column(1)), file: ($memory | column(2)) } }' >"$dir.json"
+    done
+}
+
+pool() { # <run>: each set's rounds, into $out/<run>/<set>.json
+    local run="$1" set dirs
+    for set in "${sets[@]}"; do
+        mapfile -t dirs < <(seq -f "$out/$run/$set/%g" "$rounds")
+        gate "$run" "${dirs[@]}" >"$out/$run/$set/gate"
+        # Nearest-rank percentiles of the pull durations over every round, each node's mean CPU seconds and highest
+        # peaks over the rounds, and the gate's decisions, over both phases.
+        jq -s --slurpfile gate "$out/$run/$set/gate" '
+            def stats: sort | { p50: .[(length * 0.5 | ceil) - 1], p95: .[(length * 0.95 | ceil) - 1], max: .[-1] };
+            def each(f): map(f | to_entries) | flatten | group_by(.key) | map({ (.[0].key): map(.value) }) | add // {};
+            { create: (map(.create[]) | stats), update: (map(.update[]) | stats),
+              cpu_seconds: (each(.cpu_seconds) | map_values(add / length)),
+              memory: { anon: (each(.memory.anon) | map_values(max)), file: (each(.memory.file) | map_values(max)) },
+              gate: $gate[0] }' "${dirs[@]/%/.json}" >"$out/$run/$set.json"
     done
 }
 
 for tool in kubectl helm benchmark jq cargo; do
     command -v "$tool" >/dev/null || die "no $tool on PATH"
 done
+[[ "$rounds" =~ ^[1-9][0-9]*$ ]] || die "BENCH_ROUNDS $rounds: not a positive number"
 cargo build -p e2e --locked --quiet --bin histogram
 mkdir -p "$out"
 k get nodes -o json >"$out/nodes.json"
@@ -227,14 +248,20 @@ k -n "$ns" get pods -l app=speculaire-bench-node \
     -o jsonpath='{range .items[*]}{.spec.nodeName}{"\t"}{.metadata.name}{"\n"}{end}' >"$out/pods.tsv"
 trap 'kill $(jobs -p) 2>/dev/null || true; reset || true; k delete namespace "$ns" --ignore-not-found --wait >/dev/null || true' EXIT
 
+# Rounds interleave the runs, so that a drift of the host or of ghcr.io over the bench weighs on each run alike.
+for round in $(seq "$rounds"); do
+    for run in "${runs[@]}"; do
+        log "$run: round $round of $rounds: reset"
+        reset
+        case "$run" in
+            spegel) install_spegel ;;
+            speculaire) install_speculaire ;;
+        esac
+        measure "$run" "$round"
+    done
+done
 for run in "${runs[@]}"; do
-    log "$run: reset"
-    reset
-    case "$run" in
-        spegel) install_spegel ;;
-        speculaire) install_speculaire ;;
-    esac
-    measure "$run"
+    pool "$run"
 done
 
 # results.json: per run, each set's pull seconds, the agent's CPU seconds and peak memory per node, and its gate.
@@ -243,8 +270,9 @@ for run in "${runs[@]}"; do
         jq --arg run "$run" --arg set "$set" '{ ($run): { sets: { ($set): . } } }' "$out/$run/$set.json"
     done
 done | jq -s --arg spegel "$SPEGEL_VERSION" --arg speculaire "$(git rev-parse --short HEAD)" \
-    --slurpfile nodes "$out/nodes.json" '
-    { kubernetes: $nodes[0].items[0].status.nodeInfo.kubeletVersion,
+    --argjson rounds "$rounds" --slurpfile nodes "$out/nodes.json" '
+    { rounds: $rounds,
+      kubernetes: $nodes[0].items[0].status.nodeInfo.kubeletVersion,
       runtimes: ($nodes[0].items | map(.status.nodeInfo.containerRuntimeVersion) | unique),
       nodes: ($nodes[0].items | length), spegel: $spegel, speculaire: $speculaire,
       runs: (reduce .[] as $part ({}; . * $part)) }' >"$out/results.json"
@@ -256,7 +284,7 @@ jq -r --argjson sets "$(printf '%s\n' "${sets[@]}" | jq -R . | jq -s .)" '
     . as $r
     | "### D35 bench: \($r.nodes) nodes, Kubernetes \($r.kubernetes), \($r.runtimes | join(", ")), Spegel v\($r.spegel), speculaire \($r.speculaire)",
       "",
-      "Pull seconds, p50 / p95 / max, on the untainted nodes:",
+      "Pull seconds, p50 / p95 / max, on the untainted nodes, over \($r.rounds) round\(if $r.rounds > 1 then "s" else "" end):",
       "",
       "| Set | Phase | No mirror | Spegel | speculaire |",
       "|---|---|---|---|---|",
@@ -264,8 +292,8 @@ jq -r --argjson sets "$(printf '%s\n' "${sets[@]}" | jq -R . | jq -s .)" '
         | "| \($set) | \($phase) | \([$r.runs.baseline, $r.runs.spegel, $r.runs.speculaire]
             | map(.sets[$set][$phase] | pulls) | join(" | ")) |"),
       "",
-      "Agent CPU seconds per set, and peak memory in MiB over the sets, on the node with the most: anon is the agent itself,",
-      "file the page cache charged to it. The release bar compares anon (D114).",
+      "Agent CPU seconds per set, the mean of the rounds, and peak memory in MiB over the sets and rounds, on the node with",
+      "the most: anon is the agent itself, file the page cache charged to it. The release bar compares anon (D114).",
       "",
       "| Agent | \($sets | join(" | ")) | Peak anon MiB | Peak file MiB |",
       "|---|\($sets | map("---") | join("|"))|---|---|",
