@@ -28,7 +28,7 @@ use speculaire_runtime::content::{self, Blob, Content};
 use speculaire_runtime::inventory::{Change, Inventory, Update};
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::{broadcast, mpsc, watch};
-use tracing::{debug, info, warn};
+use tracing::{debug, info, instrument, warn};
 
 use crate::metrics;
 
@@ -354,6 +354,7 @@ impl Store {
     /// # Errors
     ///
     /// When a record or a blob cannot be listed or deleted; the next collection tries again.
+    #[instrument(name = "store collection", level = "debug", skip_all, fields(listed = listed.len()))]
     pub(crate) async fn collect(
         self: &Arc<Self>,
         listed: HashSet<Digest>,

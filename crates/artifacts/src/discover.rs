@@ -29,7 +29,7 @@ use speculaire_oci::referrers::{self, Descriptor, Referrer};
 use speculaire_registry::{Client, Request, Response, link};
 use speculaire_runtime::registries::{Reference, Registries, Source};
 use tokio::time::Instant;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, instrument, warn};
 
 use crate::metrics::{self, OTHER, Outcome};
 use crate::store::{self, Artifact, Discovering, Kind, Store};
@@ -223,6 +223,7 @@ impl Discovery {
     }
 
     /// Discovers `root`, upstream alone and beside its record when `again`, else peers first.
+    #[instrument(name = "discovery", level = "debug", skip_all, fields(%root, again = again))]
     async fn run(
         &self,
         root: &Digest,

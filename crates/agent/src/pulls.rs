@@ -30,7 +30,7 @@ use speculaire_runtime::pull::Pull;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, instrument, warn};
 
 use crate::config::Percent;
 use crate::telemetry::PREWARM_PULLS;
@@ -146,6 +146,7 @@ async fn run(
 }
 
 /// Pulls `image` unless the image filesystem is fuller than `limit` percent, then runs `then` if the pull went through.
+#[instrument(name = "prewarm pull", level = "debug", skip_all, fields(%image))]
 async fn attempt(
     pull: Arc<dyn Pull>,
     then: Then,

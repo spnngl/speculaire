@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_rustls::client::TlsStream;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, instrument, warn};
 
 use crate::frame::{self, FrameError, Reader};
 use crate::message::Request;
@@ -232,6 +232,7 @@ impl Lookups {
     /// # Errors
     ///
     /// When no stream is up, or every member asked fails.
+    #[instrument(name = "lookup", level = "debug", skip_all, fields(%digest))]
     pub async fn lookup(&self, digest: &Digest) -> Result<Vec<Peer>, LookupError> {
         let start = Instant::now();
         let peers = self.ask(digest).await;

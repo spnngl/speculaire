@@ -16,7 +16,7 @@ use speculaire_reflect::Zone;
 use speculaire_registry::Client;
 use speculaire_runtime::registries::{ClientCert, Endpoint, Tls};
 use tokio::sync::watch;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, instrument, warn};
 
 use crate::hook::{authority, endpoint, get, reason};
 use crate::{config, telemetry};
@@ -134,6 +134,7 @@ impl Api {
 }
 
 impl Read for Api {
+    #[instrument(name = "zone read", level = "debug", skip_all, fields(node = node))]
     async fn read(&self, node: &str) -> Reading {
         match self.get(node).await {
             Ok((status, body)) => reading(status, &body),

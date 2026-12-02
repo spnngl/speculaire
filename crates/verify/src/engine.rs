@@ -17,7 +17,7 @@ use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until};
-use tracing::{info, warn};
+use tracing::{info, instrument, warn};
 
 use crate::report::{Checked, Outcome, undiscovered};
 use crate::signature::Signatures;
@@ -861,6 +861,7 @@ impl<D: Discover> Engine<D> {
     }
 
     /// Verifies each key of `digest` over its recorded artifacts, and keeps what it came to.
+    #[instrument(name = "verification", level = "debug", skip_all, fields(image = %digest))]
     async fn verify(&mut self, digest: &Digest) {
         let Some(root) = self.roots.get(digest).filter(|root| !root.keys.is_empty()) else {
             return;
@@ -1049,6 +1050,9 @@ fn groups<'a>(policies: &'a Policies, names: &[String]) -> Vec<Group<'a>> {
 }
 
 /// What `policies` come to over `artifacts`: each must pass (D11).
+#[instrument(name = "key verification", level = "debug", skip_all, ret, fields(
+    policies = ?policies.iter().map(|policy| policy.name()).collect::<Vec<_>>(),
+))]
 async fn combine(
     signatures: &Signatures,
     store: &Store,
