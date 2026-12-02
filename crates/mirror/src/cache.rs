@@ -333,16 +333,12 @@ impl Content for Cache {
         .unwrap_or_else(|err| Err(io::Error::other(err)));
         match looked {
             Ok(Some(file)) => Ok(Some(Blob::from_open(file, size))),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(Error::Io(e)),
             // Deleted or changed behind our back: it is not in the cache.
-            Ok(None) => {
+            _ => {
                 self.forget(digest);
                 Ok(None)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                self.forget(digest);
-                Ok(None)
-            }
-            Err(e) => Err(Error::Io(e)),
         }
     }
 }

@@ -327,10 +327,6 @@ impl Credentials {
 
     /// The client side of a peer link to `node`: TLS 1.3, presenting this node's identity, requiring `node`'s
     /// certificate. The server name a connection gives is not checked: the node name is.
-    ///
-    /// # Panics
-    ///
-    /// Never: aws-lc-rs supports TLS 1.3.
     #[must_use]
     pub fn client(self: &Arc<Self>, node: &str) -> ClientConfig {
         self.client_of(Some(node.to_owned()))
@@ -338,10 +334,6 @@ impl Credentials {
 
     /// The client side of a link to any node of the cluster, such as a load balancer's backend: the caller reads which
     /// node answered from the handshake (D2).
-    ///
-    /// # Panics
-    ///
-    /// Never: aws-lc-rs supports TLS 1.3.
     #[must_use]
     pub fn client_any(self: &Arc<Self>) -> ClientConfig {
         self.client_of(None)
