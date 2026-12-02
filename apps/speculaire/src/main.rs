@@ -167,11 +167,10 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
         Command::Configure { config, runtime } => {
             let node = node(&config)?;
             let runtime = runtime.resolve(&node.sockets)?;
-            let report = speculaire_configure::configure(
-                node.on(runtime).wiring(),
-                &node.target,
-                SystemTime::now(),
-            )?;
+            let report = node
+                .on(runtime)
+                .wiring()
+                .configure(&node.target, SystemTime::now())?;
             print_report(
                 &mut std::io::stdout().lock(),
                 &mut std::io::stderr().lock(),

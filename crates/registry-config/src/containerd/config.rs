@@ -402,14 +402,6 @@ pub struct Nri {
     pub request_timeout: RequestTimeout,
 }
 
-impl Nri {
-    /// Whether an external plugin can connect to this containerd.
-    #[must_use]
-    pub const fn accepts_plugins(&self) -> bool {
-        !self.disable && !self.plugin_disabled && !self.disable_connections
-    }
-}
-
 /// What the agent reads of containerd's plugin sections besides the registry (D15, D54, D86); the default is what
 /// containerd runs on without a config file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -423,7 +415,7 @@ pub struct Plugins {
 
 /// The runtime handler of a pod that names none, unless the config names another (v2.3.7
 /// `internal/cri/config/config_unix.go:91`).
-pub const DEFAULT_RUNTIME: &str = "runc";
+const DEFAULT_RUNTIME: &str = "runc";
 
 /// The snapshotters containerd creates containers on (D170, D171); the default is what containerd runs on without a
 /// config file.
@@ -1114,27 +1106,6 @@ mod tests {
         ] {
             std::fs::write(&conf, format!("version = 2\n{body}")).expect("a file");
             assert_eq!(load_plugins(&conf).is_err(), refused, "{body}");
-        }
-    }
-
-    #[test]
-    fn nri_accepts_plugins_unless_any_one_switch_is_off() {
-        assert!(Nri::default().accepts_plugins());
-        for nri in [
-            Nri {
-                disable: true,
-                ..Nri::default()
-            },
-            Nri {
-                plugin_disabled: true,
-                ..Nri::default()
-            },
-            Nri {
-                disable_connections: true,
-                ..Nri::default()
-            },
-        ] {
-            assert!(!nri.accepts_plugins(), "{nri:?}");
         }
     }
 
