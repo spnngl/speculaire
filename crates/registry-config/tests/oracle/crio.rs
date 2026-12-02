@@ -35,13 +35,7 @@ struct Setup {
     files: BTreeMap<String, String>,
     uid: u32,
     home: String,
-    xdg_config_home: Option<String>,
-    xdg_runtime_dir: Option<String>,
-    docker_config: Option<String>,
-    env_registries_conf: Option<String>,
-    env_registries_conf_override: Option<String>,
     registries_conf: Option<String>,
-    registries_conf_dir: Option<String>,
     auth_file: Option<String>,
 }
 
@@ -55,13 +49,7 @@ impl Setup {
                 .collect(),
             uid: 0,
             home: "home".to_owned(),
-            xdg_config_home: None,
-            xdg_runtime_dir: None,
-            docker_config: None,
-            env_registries_conf: None,
-            env_registries_conf_override: None,
             registries_conf: None,
-            registries_conf_dir: None,
             auth_file: None,
         }
     }
@@ -72,13 +60,7 @@ impl Setup {
             root: self.root.clone(),
             uid: self.uid,
             home: self.root.join(&self.home),
-            xdg_config_home: at(&self.xdg_config_home),
-            xdg_runtime_dir: at(&self.xdg_runtime_dir),
-            docker_config: at(&self.docker_config),
-            env_registries_conf: at(&self.env_registries_conf),
-            env_registries_conf_override: at(&self.env_registries_conf_override),
             registries_conf: at(&self.registries_conf),
-            registries_conf_dir: at(&self.registries_conf_dir),
             auth_file: at(&self.auth_file),
         }
     }
@@ -376,57 +358,18 @@ fn layout_cases(root: &Path) -> Vec<(String, RegistriesCase)> {
             |_| {},
         ),
         (
-            "the user's file, from $XDG_CONFIG_HOME",
-            vec![
-                ("xdg/containers/registries.conf", other),
-                ("home/.config/containers/registries.conf", admin),
-            ],
-            |e| e.xdg_config_home = Some("xdg".to_owned()),
-        ),
-        (
-            "a named registries.conf and drop-in directory",
+            "a named registries.conf, with the drop-ins",
             vec![
                 ("named/main.conf", admin),
-                ("named/d/10-a.conf", other),
                 ("etc/containers/registries.conf", other),
                 ("etc/containers/registries.conf.d/10-b.conf", other),
             ],
-            |e| {
-                e.registries_conf = Some("named/main.conf".to_owned());
-                e.registries_conf_dir = Some("named/d".to_owned());
-            },
+            |e| e.registries_conf = Some("named/main.conf".to_owned()),
         ),
         (
             "a named registries.conf that is missing",
             vec![("etc/containers/registries.conf", other)],
             |e| e.registries_conf = Some("named/none.conf".to_owned()),
-        ),
-        (
-            "the environment's file, and no drop-ins",
-            vec![
-                ("env/registries.conf", admin),
-                ("etc/containers/registries.conf.d/10-b.conf", other),
-            ],
-            |e| e.env_registries_conf = Some("env/registries.conf".to_owned()),
-        ),
-        (
-            "the environment's file that is missing",
-            vec![("etc/containers/registries.conf", other)],
-            |e| e.env_registries_conf = Some("env/none.conf".to_owned()),
-        ),
-        (
-            "the environment's override after the drop-ins",
-            vec![
-                ("etc/containers/registries.conf", other),
-                ("etc/containers/registries.conf.d/10-b.conf", other),
-                ("env/override.conf", admin),
-            ],
-            |e| e.env_registries_conf_override = Some("env/override.conf".to_owned()),
-        ),
-        (
-            "the environment's override that is missing",
-            vec![("etc/containers/registries.conf", other)],
-            |e| e.env_registries_conf_override = Some("env/none.conf".to_owned()),
         ),
         (
             "files that are not drop-ins",
@@ -902,22 +845,6 @@ fn auth_layouts(root: &Path, uid: u32) -> Vec<(String, AuthCase)> {
             "Docker's file",
             vec![("home/.docker/config.json", OTHER)],
             |_| {},
-        ),
-        (
-            "DOCKER_CONFIG",
-            vec![
-                ("dc/config.json", OTHER),
-                ("home/.docker/config.json", LOGIN),
-            ],
-            |e| e.docker_config = Some("dc".to_owned()),
-        ),
-        (
-            "XDG_CONFIG_HOME",
-            vec![
-                ("xdg/containers/auth.json", OTHER),
-                ("home/.config/containers/auth.json", LOGIN),
-            ],
-            |e| e.xdg_config_home = Some("xdg".to_owned()),
         ),
         ("the legacy file", vec![("home/.dockercfg", LEGACY)], |_| {}),
         (

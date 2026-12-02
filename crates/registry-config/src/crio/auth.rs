@@ -260,8 +260,9 @@ pub fn parse_auth_file(text: &str, legacy: bool) -> Result<AuthFile, ParseError>
         .map_err(|e| ParseError::new("", e.to_string()).at(e.line(), e.column()))
 }
 
-/// `getPathToAuth` on Linux: the file `ctx` names and whether it was named, or the per-user default.
-fn path_to_auth(ctx: &Context) -> Result<(AuthPath, bool), String> {
+/// `getPathToAuth` on Linux, without `$XDG_RUNTIME_DIR` (D235): the file `ctx` names and whether it was named, or the
+/// per-user default.
+fn path_to_auth(ctx: &Context) -> (AuthPath, bool) {
     let plain = |path: PathBuf| AuthPath {
         path,
         legacy: false,
@@ -271,71 +272,27 @@ fn path_to_auth(ctx: &Context) -> Result<(AuthPath, bool), String> {
         .as_ref()
         .filter(|path| !path.as_os_str().is_empty())
     {
-        return Ok((plain(path.clone()), true));
+        return (plain(path.clone()), true);
     }
-    if !ctx.root.as_os_str().is_empty() {
-        return Ok((
-            plain(ctx.under_root(&format!("/run/containers/{}/auth.json", ctx.uid))),
-            false,
-        ));
-    }
-    if let Some(runtime) = ctx
-        .xdg_runtime_dir
-        .as_ref()
-        .filter(|dir| !dir.as_os_str().is_empty())
-    {
-        return match std::fs::metadata(runtime) {
-            Err(e) if e.kind() == ErrorKind::NotFound => Err(format!(
-                "{} directory set by $XDG_RUNTIME_DIR does not exist. Either create the directory or unset $XDG_RUNTIME_DIR.",
-                runtime.display()
-            )),
-            _ => Ok((plain(runtime.join("containers/auth.json")), false)),
-        };
-    }
-    Ok((
-        plain(PathBuf::from(format!(
-            "/run/containers/{}/auth.json",
-            ctx.uid
-        ))),
+    (
+        plain(ctx.under_root(&format!("/run/containers/{}/auth.json", ctx.uid))),
         false,
-    ))
+    )
 }
 
-/// `getAuthFilePaths`: the files to search, in order; some may not exist. A `$XDG_RUNTIME_DIR` that does not exist is
-/// logged and skipped, as the library does.
+/// `getAuthFilePaths`, without `$XDG_CONFIG_HOME` and `$DOCKER_CONFIG` (D235): the files to search, in order; some
+/// may not exist.
 #[must_use]
 pub fn auth_file_paths(ctx: &Context) -> Vec<AuthPath> {
-    let mut paths = Vec::new();
-    let user_specified = match path_to_auth(ctx) {
-        Ok((path, user_specified)) => {
-            paths.push(path);
-            user_specified
-        }
-        Err(message) => {
-            tracing::warn!(%message, "no per-user credential file");
-            false
-        }
-    };
+    let (first, user_specified) = path_to_auth(ctx);
+    let mut paths = vec![first];
     if !user_specified {
-        let config_home = ctx
-            .xdg_config_home
-            .clone()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or_else(|| ctx.home.join(".config"));
         paths.push(AuthPath {
-            path: config_home.join("containers/auth.json"),
+            path: ctx.home.join(".config/containers/auth.json"),
             legacy: false,
         });
-        let docker = match ctx
-            .docker_config
-            .as_ref()
-            .filter(|dir| !dir.as_os_str().is_empty())
-        {
-            Some(dir) => dir.join("config.json"),
-            None => ctx.home.join(".docker/config.json"),
-        };
         paths.push(AuthPath {
-            path: docker,
+            path: ctx.home.join(".docker/config.json"),
             legacy: false,
         });
         paths.push(AuthPath {
@@ -877,49 +834,12 @@ mod tests {
             ..ctx.clone()
         };
         assert_eq!(auth_file_paths(&named).len(), 1);
-        let moved = Context {
-            xdg_config_home: Some(dir.path().join("xdg")),
-            docker_config: Some(dir.path().join("dc")),
-            ..ctx
-        };
-        let paths: Vec<_> = auth_file_paths(&moved)
-            .into_iter()
-            .map(|p| p.path)
-            .collect();
-        assert_eq!(paths[1], dir.path().join("xdg/containers/auth.json"));
-        assert_eq!(paths[2], dir.path().join("dc/config.json"));
         let rootless = Context {
-            root: PathBuf::new(),
             uid: 1000,
-            xdg_runtime_dir: Some(dir.path().join("none")),
             ..Context::root()
         };
-        // A runtime directory that does not exist is skipped.
-        assert_eq!(auth_file_paths(&rootless).len(), 3);
-        // Any other failure to look at it is not: the library uses the path and fails reading it.
-        std::fs::write(dir.path().join("file"), "").expect("a file");
-        let beyond = Context {
-            xdg_runtime_dir: Some(dir.path().join("file/sub")),
-            ..rootless.clone()
-        };
         assert_eq!(
-            auth_file_paths(&beyond)[0].path,
-            dir.path().join("file/sub/containers/auth.json")
-        );
-        let runtime = Context {
-            xdg_runtime_dir: Some(dir.path().to_owned()),
-            ..rootless.clone()
-        };
-        assert_eq!(
-            auth_file_paths(&runtime)[0].path,
-            dir.path().join("containers/auth.json")
-        );
-        let plain = Context {
-            xdg_runtime_dir: None,
-            ..rootless
-        };
-        assert_eq!(
-            auth_file_paths(&plain)[0].path,
+            auth_file_paths(&rootless)[0].path,
             PathBuf::from("/run/containers/1000/auth.json")
         );
     }

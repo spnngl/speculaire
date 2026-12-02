@@ -21,13 +21,8 @@ pub(crate) struct Wanted<'a> {
     pub(crate) extension: &'a str,
     /// `DoNotUseExtensionForConfigName`: the extension names the drop-in directories only.
     pub(crate) bare: bool,
-    /// `CustomConfigFilePath` or, when empty, the file `EnvironmentName` names.
+    /// `CustomConfigFilePath`.
     pub(crate) custom_file: Option<&'a Path>,
-    pub(crate) env_file: Option<&'a Path>,
-    /// `CustomConfigFileDropInDirectory`.
-    pub(crate) custom_dir: Option<&'a Path>,
-    /// The file `EnvironmentName + "_OVERRIDE"` names.
-    pub(crate) env_override: Option<&'a Path>,
 }
 
 /// A file or directory that cannot be read.
@@ -46,11 +41,9 @@ pub(crate) struct SearchPaths {
     ignore_main_missing: bool,
     /// The drop-in directories.
     pub(crate) drop_in_dirs: Vec<PathBuf>,
-    /// The file read after everything else.
-    pub(crate) extra_override: Option<PathBuf>,
 }
 
-/// `getSearchPaths`.
+/// `getSearchPaths`, without the environment's variables (D235).
 pub(crate) fn search_paths(ctx: &Context, wanted: &Wanted<'_>) -> SearchPaths {
     let file_name = if wanted.bare {
         wanted.name.to_owned()
@@ -59,50 +52,21 @@ pub(crate) fn search_paths(ctx: &Context, wanted: &Wanted<'_>) -> SearchPaths {
     };
     let default_config = ctx.under_root(&format!("{SYSTEM_DIR}/{file_name}"));
     let override_config = ctx.under_root(&format!("{ADMIN_DIR}/{file_name}"));
-    let config_home = ctx
-        .xdg_config_home
-        .clone()
-        .unwrap_or_else(|| ctx.home.join(".config"));
-    let user_config = config_home.join("containers").join(&file_name);
-
-    let mut ignore_main_missing = true;
-    let mut load_drop_ins = true;
-    let main_files = if let Some(path) = wanted.custom_file {
-        ignore_main_missing = false;
-        vec![path.to_owned()]
-    } else if let Some(path) = wanted.env_file.filter(|path| !path.as_os_str().is_empty()) {
-        // The variable names the file and no drop-in directory is read.
-        ignore_main_missing = false;
-        load_drop_ins = false;
-        vec![path.to_owned()]
-    } else {
-        vec![
-            user_config.clone(),
-            override_config.clone(),
-            default_config.clone(),
-        ]
-    };
-
-    let mut drop_in_dirs = Vec::new();
-    if load_drop_ins {
-        if let Some(dir) = wanted.custom_dir {
-            drop_in_dirs.push(dir.to_owned());
-        } else {
-            let suffix = format!(".{}", wanted.extension);
-            drop_in_dirs.push(with_suffix(&user_config, ".d"));
-            drop_in_dirs.extend(under_main(&override_config, &suffix, ctx.uid));
-            drop_in_dirs.extend(under_main(&default_config, &suffix, ctx.uid));
-        }
-    }
-    let extra_override = match (wanted.custom_dir, wanted.env_override) {
-        (None, Some(path)) if !path.as_os_str().is_empty() => Some(path.to_owned()),
-        _ => None,
-    };
+    let user_config = ctx.home.join(".config/containers").join(&file_name);
+    let suffix = format!(".{}", wanted.extension);
+    let mut drop_in_dirs = vec![with_suffix(&user_config, ".d")];
+    drop_in_dirs.extend(under_main(&override_config, &suffix, ctx.uid));
+    drop_in_dirs.extend(under_main(&default_config, &suffix, ctx.uid));
+    let custom_file = wanted
+        .custom_file
+        .filter(|path| !path.as_os_str().is_empty());
     SearchPaths {
-        main_files,
-        ignore_main_missing,
+        main_files: custom_file.map_or_else(
+            || vec![user_config, override_config, default_config],
+            |path| vec![path.to_owned()],
+        ),
+        ignore_main_missing: custom_file.is_none(),
         drop_in_dirs,
-        extra_override,
     }
 }
 
@@ -135,7 +99,7 @@ fn under_main(main: &Path, suffix: &str, uid: u32) -> Vec<PathBuf> {
     paths
 }
 
-/// The files to read, in order (`Read`): the first main file that opens, the drop-ins by file name, the override.
+/// The files to read, in order (`Read`): the first main file that opens, then the drop-ins by file name.
 /// A drop-in of the same name in several directories is read from the one of the highest priority.
 ///
 /// # Errors
@@ -143,11 +107,7 @@ fn under_main(main: &Path, suffix: &str, uid: u32) -> Vec<PathBuf> {
 /// When a named file is missing, or a file or directory fails other than by its absence.
 pub(crate) fn files(paths: &SearchPaths, extension: &str) -> Result<Vec<PathBuf>, ReadError> {
     let mut files = Vec::new();
-    for path in paths
-        .main_files
-        .iter()
-        .filter(|path| !path.as_os_str().is_empty())
-    {
+    for path in &paths.main_files {
         if opens(path, paths.ignore_main_missing)? {
             files.push(path.clone());
             break;
@@ -158,10 +118,6 @@ pub(crate) fn files(paths: &SearchPaths, extension: &str) -> Result<Vec<PathBuf>
         if opens(&path, true)? {
             files.push(path);
         }
-    }
-    if let Some(path) = &paths.extra_override {
-        opens(path, false)?;
-        files.push(path.clone());
     }
     Ok(files)
 }
@@ -226,9 +182,6 @@ mod tests {
                 extension: "conf",
                 bare: false,
                 custom_file: None,
-                env_file: None,
-                custom_dir: None,
-                env_override: None,
             },
         )
     }
@@ -262,14 +215,9 @@ mod tests {
     fn a_rootless_user_adds_a_directory_of_its_uid() {
         let ctx = Context {
             uid: 1000,
-            xdg_config_home: Some(PathBuf::from("/x")),
             ..Context::root()
         };
         let paths = registries(&ctx);
-        assert_eq!(
-            paths.main_files[0],
-            PathBuf::from("/x/containers/registries.conf")
-        );
         assert_eq!(
             paths.drop_in_dirs[1..4],
             [
@@ -290,9 +238,6 @@ mod tests {
                 extension: "d",
                 bare: true,
                 custom_file: None,
-                env_file: None,
-                custom_dir: None,
-                env_override: None,
             },
         );
         assert_eq!(
@@ -302,33 +247,26 @@ mod tests {
     }
 
     #[test]
-    fn a_named_file_is_alone_and_must_exist() {
-        let named = PathBuf::from("/x/registries.conf");
-        let env = PathBuf::from("/e/registries.conf");
-        let custom = |custom_file, env_file, custom_dir| {
+    fn a_named_file_is_alone_and_must_exist_and_an_empty_name_names_nothing() {
+        let custom = |custom_file| {
             search_paths(
                 &Context::root(),
                 &Wanted {
                     name: "registries",
                     extension: "conf",
                     bare: false,
-                    custom_file,
-                    env_file,
-                    custom_dir,
-                    env_override: None,
+                    custom_file: Some(custom_file),
                 },
             )
         };
-        let paths = custom(Some(&named), Some(&env), None);
+        let named = PathBuf::from("/x/registries.conf");
+        let paths = custom(&named);
         assert_eq!(paths.main_files, std::slice::from_ref(&named));
         assert!(!paths.ignore_main_missing);
         assert_eq!(paths.drop_in_dirs.len(), 5);
-        // The environment's file stops the drop-ins; the custom file does not.
-        let paths = custom(None, Some(&env), None);
-        assert_eq!(paths.main_files, std::slice::from_ref(&env));
-        assert_eq!(paths.drop_in_dirs, Vec::<PathBuf>::new());
-        let dir = PathBuf::from("/d");
-        assert_eq!(custom(None, None, Some(&dir)).drop_in_dirs, [dir]);
+        let paths = custom(Path::new(""));
+        assert_eq!(paths.main_files.len(), 3);
+        assert!(paths.ignore_main_missing);
     }
 
     #[test]
@@ -378,27 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_path_from_the_environment_names_nothing() {
-        let empty = PathBuf::new();
-        let paths = search_paths(
-            &Context::root(),
-            &Wanted {
-                name: "registries",
-                extension: "conf",
-                bare: false,
-                custom_file: None,
-                env_file: Some(&empty),
-                custom_dir: None,
-                env_override: Some(&empty),
-            },
-        );
-        assert_eq!(paths.main_files.len(), 3);
-        assert!(paths.ignore_main_missing);
-        assert_eq!(paths.drop_in_dirs.len(), 5);
-        assert_eq!(paths.extra_override, None);
-    }
-
-    #[test]
     fn a_named_file_that_is_missing_and_an_unreadable_directory_are_errors() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let mut paths = registries(&Context {
@@ -416,12 +333,7 @@ mod tests {
         paths.main_files.clear();
         let file = dir.path().join("file");
         std::fs::write(&file, "").expect("a file");
-        paths.drop_in_dirs = vec![file.clone()];
+        paths.drop_in_dirs = vec![file];
         assert!(files(&paths, "conf").is_err());
-        paths.drop_in_dirs.clear();
-        paths.extra_override = Some(dir.path().join("none"));
-        assert!(files(&paths, "conf").is_err());
-        paths.extra_override = Some(file.clone());
-        assert_eq!(files(&paths, "conf").expect("the file"), [file]);
     }
 }

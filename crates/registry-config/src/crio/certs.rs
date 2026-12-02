@@ -80,9 +80,6 @@ pub fn watched(ctx: &Context) -> Vec<PathBuf> {
             extension: "d",
             bare: true,
             custom_file: None,
-            env_file: None,
-            custom_dir: None,
-            env_override: None,
         },
     );
     let mut dirs = paths.drop_in_dirs;
