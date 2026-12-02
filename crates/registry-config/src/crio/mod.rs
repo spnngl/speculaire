@@ -60,8 +60,7 @@ impl Context {
     }
 
     /// `path` below [`Context::root`].
-    #[must_use]
-    pub fn under_root(&self, path: &str) -> PathBuf {
+    pub(crate) fn under_root(&self, path: &str) -> PathBuf {
         if self.root.as_os_str().is_empty() {
             PathBuf::from(path)
         } else {

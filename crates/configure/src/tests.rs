@@ -50,14 +50,8 @@ impl FakeWiring {
 }
 
 impl Wiring for FakeWiring {
-    fn configure(&self, target: &Target, at: SystemTime) -> Result<Report, Error> {
-        assert_eq!(target.address, self::target().address);
-        assert_eq!(at, now());
-        self.calls.lock().unwrap().push("configure");
-        Ok(Report {
-            notes: vec!["configured".to_owned()],
-            ..Report::default()
-        })
+    fn configure(&self, _: &Target, _: SystemTime) -> Result<Report, Error> {
+        unreachable!("the orchestration never configures")
     }
 
     fn unconfigure(&self, _: &Target) -> Result<Report, Error> {
@@ -111,14 +105,6 @@ impl Settings for FakeSettings {
     fn preflight(&self, _wait: Duration) -> Vec<Problem> {
         self.problems.clone()
     }
-}
-
-#[test]
-fn configure_hands_the_target_and_the_time_to_the_wiring() {
-    let wiring = FakeWiring::default();
-    let report = configure(&wiring, &target(), now()).unwrap();
-    assert_eq!(report.notes, ["configured"]);
-    assert_eq!(wiring.calls(), ["configure"]);
 }
 
 #[test]
@@ -178,23 +164,6 @@ fn settings_that_cannot_be_read_stop_unconfigure_unless_forced() {
     assert_eq!(wiring.calls(), Vec::<&str>::new());
     unconfigure(&wiring, &settings, &target(), true).unwrap();
     assert_eq!(wiring.calls(), ["unconfigure"]);
-}
-
-#[test]
-fn check_adds_the_certificates_after_what_the_wiring_finds() {
-    let wiring = FakeWiring {
-        problems: vec![problem("/fake/hosts", "lacks the entry")],
-        ..FakeWiring::default()
-    };
-    let problems = check(&wiring, &target(), now()).unwrap();
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    assert_eq!(problems[0], problem("/fake/hosts", "lacks the entry"));
-    assert!(
-        problems[1]
-            .to_string()
-            .starts_with("/nonexistent/mirror/ca.crt: is missing"),
-        "{problems:?}"
-    );
 }
 
 #[test]
@@ -284,7 +253,7 @@ fn containerd_unconfigure_refuses_while_the_nri_validator_requires_the_plugin() 
     );
     let nri = "\n[plugins.\"io.containerd.nri.v1.nri\".default_validator]\n  enable = true\n  required_plugins = [\"speculaire\"]\n";
     std::fs::write(&config, &base).unwrap();
-    configure(node.wiring(), &target, now()).unwrap();
+    node.wiring().configure(&target, now()).unwrap();
     std::fs::write(&config, format!("{base}{nri}")).unwrap();
     let before = tree(root.path());
     let err = unconfigure(node.wiring(), node.settings(), &target, false).unwrap_err();
@@ -302,10 +271,10 @@ fn containerd_unconfigure_refuses_while_the_nri_validator_requires_the_plugin() 
     assert_eq!(tree(root.path()), before, "nothing was removed");
     // Another plugin is fine, and so is --force.
     std::fs::write(&config, base.clone() + &nri.replace("speculaire", "other")).unwrap();
-    configure(node.wiring(), &target, now()).unwrap();
+    node.wiring().configure(&target, now()).unwrap();
     unconfigure(node.wiring(), node.settings(), &target, false).unwrap();
     std::fs::write(&config, format!("{base}{nri}")).unwrap();
-    configure(node.wiring(), &target, now()).unwrap();
+    node.wiring().configure(&target, now()).unwrap();
     unconfigure(node.wiring(), node.settings(), &target, true).unwrap();
     assert!(!root.path().join("var/lib/speculaire/mirror").exists());
 }
@@ -314,7 +283,7 @@ fn containerd_unconfigure_refuses_while_the_nri_validator_requires_the_plugin() 
 fn crio_unconfigure_refuses_while_the_validator_requires_the_plugin() {
     let (root, run) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (node, fake, target) = real(Runtime::CriO, root.path(), run.path());
-    configure(node.wiring(), &target, now()).unwrap();
+    node.wiring().configure(&target, now()).unwrap();
     fake.update(|answers| {
         answers.crio_config = Some(
             "[crio.nri.default_validator]\nnri_validator_required_plugins = [\"other\", \"speculaire\"]\n"

@@ -1,9 +1,9 @@
 //! Points the container runtime at the mirror, and back (D14, D32, D55, D56, D66, D82, D83, D90).
 //!
-//! [`configure`] and [`unconfigure`] act on a node's files; [`check`] only reads them. What differs between runtimes
-//! is behind the [`Wiring`] and [`Settings`] of `speculaire-runtime`; what is left here is what they have in common:
-//! the refusal to unconfigure while the runtime requires the plugin, the certificates, and the order in which
-//! problems are reported.
+//! [`unconfigure`] acts on a node's files; [`preflight`] and [`check_all`] only read them. What differs between
+//! runtimes is behind the [`Wiring`] and [`Settings`] of `speculaire-runtime`, whose [`Wiring::configure`] is called
+//! as it is; what is left here is what they have in common: the refusal to unconfigure while the runtime requires the
+//! plugin, the certificates, and the order in which problems are reported.
 
 use std::time::{Duration, SystemTime};
 
@@ -13,19 +13,6 @@ use speculaire_runtime::wiring::{Error, Problem, Report, Target, Wiring};
 
 /// The plugin name the agent registers with NRI (D9).
 const PLUGIN: &str = "speculaire";
-
-/// Points the runtime at the mirror: makes the certificates, and puts the mirror first in the runtime's registry
-/// config.
-///
-/// It reads and decides everything first, then writes: a config it cannot read changes nothing. Running it again,
-/// with the same target, changes no file.
-///
-/// # Errors
-///
-/// When a config cannot be read or edited, or a file cannot be written, or the runtime does not reload.
-pub fn configure(wiring: &dyn Wiring, target: &Target, now: SystemTime) -> Result<Report, Error> {
-    wiring.configure(target, now)
-}
 
 /// Takes the mirror back out of the runtime's config, then deletes the certificates (D32).
 ///
@@ -51,17 +38,6 @@ pub fn unconfigure(
     wiring.unconfigure(target)
 }
 
-/// What a node's config lacks of what `configure` makes: nothing when it is as `configure` would leave it.
-///
-/// # Errors
-///
-/// When a config cannot be read.
-pub fn check(wiring: &dyn Wiring, target: &Target, now: SystemTime) -> Result<Vec<Problem>, Error> {
-    let mut problems = wiring.check(target)?;
-    problems.extend(certificates::check(target, now));
-    Ok(problems)
-}
-
 /// What is wrong on the node that would make the agent mirror or gate wrongly, so that it must not start: nothing
 /// when it may. `wait` is the agent's `gate.wait` (D41, D64).
 #[must_use]
@@ -76,7 +52,7 @@ pub fn preflight(
     problems
 }
 
-/// What the agent's preflight and [`check`] find wrong, each once: what `check-config` reports.
+/// What the agent's preflight and [`Wiring::check`] find wrong, each once: what `check-config` reports.
 ///
 /// # Errors
 ///

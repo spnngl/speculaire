@@ -441,11 +441,8 @@ fn join_clean(first: &str, second: &str) -> String {
 }
 
 /// The `hosts.toml` of `dir`, parsed: `None` when it is missing or empty, where containerd reads certificate files.
-///
-/// # Errors
-///
-/// When the file cannot be read, or [`parse_hosts_file`] refuses it.
-pub fn read_hosts_toml(dir: &Path) -> Result<Option<Vec<HostConfig>>, HostsError> {
+/// It fails when the file cannot be read, or [`parse_hosts_file`] refuses it.
+fn read_hosts_toml(dir: &Path) -> Result<Option<Vec<HostConfig>>, HostsError> {
     let path = dir.join("hosts.toml");
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,

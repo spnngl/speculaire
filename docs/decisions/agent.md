@@ -221,7 +221,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Reading the same keys everywhere keeps `check-config` honest: it checks the node the agent would run on.
 - **Revisit when:** a second thing needs a directory, such as the blob cache (D67) or the verdict cache (D31).
 
-## D90: A `Node` hands out four traits, and everything that differs between containerd and CRI-O sits behind them (amends D64, D84, D86; amended by D99, D121, D188)
+## D90: A `Node` hands out four traits, and everything that differs between containerd and CRI-O sits behind them (amends D64, D84, D86; amended by D99, D121, D188, D231)
 
 - **Decision:**
   - **Traits** (`speculaire-runtime`): `Wiring` (`configure`, `unconfigure`, `check`: containerd's `hosts.toml` files; CRI-O's drop-in, `certs.d` and `systemctl reload crio`), `Settings` (`required_plugins`, which `unconfigure` reads (D84), and `preflight` (D86)), `Registries` (the sources of an image name, D89) and `Content` (a blob by digest). `Containerd` and `CriO` implement them and hold their socket and paths. `detect` still returns the `Runtime` enum; a `Node` is built from it once at startup, or by a command after `--runtime`, and hands out each trait. Nothing outside `speculaire-runtime` and the parsing of `--runtime` matches on `Runtime`.
@@ -481,3 +481,10 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Two upgrade commands keep the chart simple: ordering the `DaemonSet`s would take a hook that waits on the reflectors' rollout, for an upgrade a minor release does once.
 - **Measured (M8 step 08, arm64, Docker, kind):** on containerd 2.4 the suite took 22 s (the upgrade 5 s, the refused uninstall 7 s, the uninstall 7 s, the install 2 s), on CRI-O 1.37 37 s; the whole `DaemonSet`-mode leg took 15.8 and 17 min. On the chart before the hook, the uninstall succeeded under `required_plugins` and left the mirror in every node's `hosts.toml` and `/var/lib/speculaire/mirror`.
 - **Revisit when:** Helm waits on a hook `DaemonSet`, or the reflectors must upgrade before the agents within one `helm upgrade`.
+
+
+## D231: `speculaire-configure` holds only what adds to the `Wiring` (amends D90)
+
+- **Decision:** `speculaire-configure` keeps `unconfigure`, `preflight` and `check_all`. `configure` calls `Wiring::configure` directly, and no `check` stands beside `check_all`.
+- **Because:** `configure` only forwarded to the `Wiring`, and `check` had no caller outside its tests.
+- **Revisit when:** a command needs a node's problems without the preflight's.
