@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use speculaire_runtime::watch::Watch;
 use tokio::sync::watch;
-use tracing::error;
+use tracing::{error, instrument};
 
 use crate::telemetry;
 
@@ -63,6 +63,7 @@ impl<T> Followed<T> {
 
     /// Reads `path`, stamped `now` just before. A refused file is logged and counted once, and what was read before
     /// stays (D30).
+    #[instrument(name = "file read", level = "debug", skip_all, fields(file = self.what))]
     fn again(&mut self, now: Watch, path: &Path) {
         self.watch = now;
         path.clone_into(&mut self.path);

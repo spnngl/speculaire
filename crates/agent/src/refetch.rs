@@ -26,7 +26,7 @@ use speculaire_runtime::content::{self, Content};
 use speculaire_runtime::cri;
 use speculaire_runtime::images::Image;
 use speculaire_runtime::registries::{self, Registries};
-use tracing::{debug, warn};
+use tracing::{debug, instrument, warn};
 
 use crate::prewarm::Resolver;
 use crate::telemetry::PREWARM_REFETCHED;
@@ -116,6 +116,7 @@ impl Refetch {
 
     /// Fetches each layer of the platform manifest of `image`, just pulled, that the node holds no blob of, and counts
     /// each fetched.
+    #[instrument(name = "refetch", level = "debug", skip_all, fields(%image))]
     pub(crate) async fn run(&self, image: &Reference) {
         let root = match image.digest() {
             Some(digest) => Some(digest.clone()),

@@ -573,7 +573,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a one-second sample misses a peak shorter than a second, and a sampler per node runs through each set.
 - **Revisit when:** the agent pins page cache the kernel cannot reclaim, such as by locking or mapping blobs.
 
-## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230)
+## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232)
 
 - **Decision:**
   - **Metrics** (catalog in `docs/metrics.md`, D34):
@@ -1029,3 +1029,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Stripped as the release is, 3 s at 99 Hz gave 288 samples and no function name; names came only with the symbol table kept. In-process pprof needs the same symbols as an outside profiler, and adds a signal handler and an endpoint that costs CPU on D42's listener, which has no authentication.
   - An outside profiler needs no code, setting or trust boundary, attaches to a running agent, and sees every process of the node.
 - **Revisit when:** a user needs CPU profiles where neither perf nor an eBPF profiler may run, or asks for function names on release nodes; the symbol table's cost on the agent is then to measure.
+
+
+## D232: A debug span per unit of work outside the mirror's (amends D116)
+
+- **Decision:**
+  - Beside D116's three spans, each unit of work gets one at `DEBUG`, listed with its fields in `docs/operations.md` § Logs and audit: a slow-path `CreateContainer` and the NRI connection that carries it, a root's verification and each of its keys, a root's discovery, a store collection, a prewarm pull and its refetch, a stream to a reflector, a lookup, a zone read, and a read of the identity's, the policy's, the pinned root's or the registry config's files.
+  - The gate's fast path (D189) gets none: it answers a kept verdict in microseconds, with nothing inside to time, and the `gate` audit event records it (D37). A request the runtime's deadline drops closes its span with no `result`.
+  - Each span is `#[instrument(skip_all)]` with its fields named, so it records no argument unless named, and no header or credential.
+- **Because:**
+  - D116's spans time pulls only. With `log.timings`, these say where a slow container creation, verdict or prewarm waits: on the verdict, discovery, a lookup or a registry.
+  - A disabled span costs a check of its callsite's level and allocates nothing: the gate's allocation test still counts none, and the whole-request benchmark (D189) moved within its noise. Over two runs each on one laptop, its fastest sample on the three paths spanned 5.4 to 6.8 µs before and 5.7 to 6.5 µs after.
+- **Revisit when:** —

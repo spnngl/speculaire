@@ -20,7 +20,7 @@ use tokio::net::UnixStream;
 use tokio::sync::{Notify, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior};
-use tracing::{debug, error, info, warn};
+use tracing::{Instrument as _, Span, debug, debug_span, error, field, info, instrument, warn};
 
 use self::decision::running::Running;
 use self::decision::{Decider, Decision, Settings, Verifier};
@@ -151,7 +151,8 @@ async fn connect(socket: PathBuf, plugin: Plugin, mut stop: oneshot::Receiver<()
             biased;
             _ = &mut stop => return,
             () = plugin.refused.notified() => None,
-            end = serve(reader, writer, &plugin, REGISTRATION_TIMEOUT) => Some(end),
+            end = serve(reader, writer, &plugin, REGISTRATION_TIMEOUT)
+                .instrument(debug_span!("nri connection", socket = %socket.display())) => Some(end),
         };
         plugin.registered(false);
         match end {
@@ -292,10 +293,19 @@ impl Handler for Plugin {
             .send_replace(Arc::new(Running::listed(pods, containers)));
     }
 
+    // The fast path's requests take microseconds and get no span: the `gate` audit event records each (D232).
+    #[instrument(name = "gate request", level = "debug", skip_all, fields(
+        namespace = request.pod.map(|pod| pod.namespace),
+        pod = request.pod.map(|pod| pod.name),
+        container = request.container.map(|container| container.name),
+        path = self.decider.identity().path(),
+        result = field::Empty,
+    ))]
     async fn create_container(&self, request: &create::Request<'_>, deadline: Instant) -> Answer {
         let started = Instant::now();
         let settings = self.decider.settings();
         let decision = self.decider.decide(request, &settings, deadline).await;
+        Span::current().record("result", decision.result());
         self.took(started);
         answer(&decision, &settings, &self.decisions)
     }

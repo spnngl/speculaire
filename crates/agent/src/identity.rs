@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use speculaire_pki::node::{Credentials, Error};
 use speculaire_runtime::watch::Watch;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, instrument};
 
 use crate::{config, telemetry};
 
@@ -105,6 +105,7 @@ impl Source {
 
     /// Reads the file with `load`, stamped `now` just before. An absent file is said once, at `info`: a joining node has
     /// none yet (D16). Any other failure is logged and counted, and what was loaded before stays (D30).
+    #[instrument(name = "file read", level = "debug", skip_all, fields(file = self.what))]
     fn read(&mut self, now: Watch, load: impl FnOnce(&Path) -> Result<(), Error>) {
         self.watch = now;
         let what = self.what;

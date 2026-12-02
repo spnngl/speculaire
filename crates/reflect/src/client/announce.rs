@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{info, instrument, warn};
 
 use super::backoff::Backoff;
 use super::holdings::Batch;
@@ -108,6 +108,7 @@ fn dropped(up_for: Option<Duration>, ended: &Ended) -> bool {
 
 /// One connection, until it ends: it sends `Hello`, a snapshot, then the changes of the holdings and the lookups, and
 /// reads the answers. `up` is set once the snapshot is sent.
+#[instrument(name = "reflector stream", level = "debug", skip_all, fields(node = %member.node, address = %member.address))]
 async fn connection(
     member: &Member,
     shared: &Shared,

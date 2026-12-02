@@ -73,6 +73,7 @@ impl<T> Live<T> {
     }
 
     /// [`Live::reload`] from `current`, its paths stamped `before` the read.
+    #[tracing::instrument(name = "registry config read", level = "debug", skip_all)]
     fn read(
         &self,
         current: &Loaded<T>,
