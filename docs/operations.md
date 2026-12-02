@@ -198,6 +198,10 @@ kubelet retries a rejected container creation with a backoff, and each retry is 
 | `peer` | `digest` | The digest it sent other content for |
 | `peer` | `until` | When its denial ends |
 
+## Profiling
+
+The agent has no profiling endpoint (D230). Its Linux binaries keep frame pointers, so a profiler outside it walks its stacks: `perf record --call-graph fp -p "$(pidof speculaire)" -- sleep 30` on the node, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf`. Release binaries are stripped: for function names, run a build with `CARGO_PROFILE_RELEASE_STRIP=debuginfo`. `just profile` does all of it on a laptop (D116).
+
 ## Stopping
 
 `systemctl stop speculaire` runs D39's steps in order (D177):
