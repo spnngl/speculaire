@@ -273,8 +273,12 @@ hub-pull image:
     for source in "${sources[@]}"; do
         if {{ container }} image inspect "$source" >/dev/null 2>&1; then echo "$source"; exit 0; fi
     done
-    for source in "${sources[@]}"; do
-        if {{ container }} pull --quiet "$source" >/dev/null; then echo "$source"; exit 0; fi
+    # A registry fails now and then: every source is tried up to 5 times, 2 s apart, as `curl --retry` does.
+    for attempt in 1 2 3 4 5; do
+        (( attempt == 1 )) || sleep 2
+        for source in "${sources[@]}"; do
+            if {{ container }} pull --quiet "$source" >/dev/null; then echo "$source"; exit 0; fi
+        done
     done
     echo "hub-pull: no source serves {{ image }}" >&2
     exit 1

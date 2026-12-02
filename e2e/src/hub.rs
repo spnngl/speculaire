@@ -3,8 +3,16 @@
 //! rate limit for. Every image is pinned by digest, so each source serves the same bytes or none. The nodes' runtimes
 //! take the same mirrors from their node image (`e2e/node/`), and the justfile's recipes from its `hub-pull` (D122).
 
+use std::time::Duration;
+
 use crate::Failure;
 use crate::registry::{docker, fail};
+
+/// How many times [`pulled`] tries the sources: a registry fails now and then, so it retries as the harness's `curl`
+/// downloads do (`--retry 5 --retry-delay 2`).
+const ATTEMPTS: u32 = 5;
+/// The wait before each attempt but the first.
+const RETRY_DELAY: Duration = Duration::from_secs(2);
 
 /// Where to pull `image`, a full reference, from, in order.
 #[must_use]
@@ -22,11 +30,11 @@ pub fn sources(image: &str) -> Vec<String> {
 }
 
 /// `image` in the host's Docker, pulled from the first of its [`sources`] that serves it unless one is there already;
-/// returns the reference it is there under.
+/// returns the reference it is there under. The sources are tried in turn up to 5 times, 2 s apart.
 ///
 /// # Errors
 ///
-/// When no source serves it.
+/// When no source serves it at any attempt.
 pub fn pulled(image: &str) -> Result<String, Failure> {
     let sources = sources(image);
     if let Some(there) = sources
@@ -36,10 +44,15 @@ pub fn pulled(image: &str) -> Result<String, Failure> {
         return Ok(there.clone());
     }
     let mut failures = Vec::new();
-    for source in sources {
-        match docker(&["pull", "--quiet", &source]) {
-            Ok(_) => return Ok(source),
-            Err(failure) => failures.push(failure.to_string()),
+    for attempt in 1..=ATTEMPTS {
+        if attempt > 1 {
+            std::thread::sleep(RETRY_DELAY);
+        }
+        for source in &sources {
+            match docker(&["pull", "--quiet", source]) {
+                Ok(_) => return Ok(source.clone()),
+                Err(failure) => failures.push(format!("attempt {attempt}: {failure}")),
+            }
         }
     }
     Err(fail(&format!("pull {image}"), &failures.join("; ")))
