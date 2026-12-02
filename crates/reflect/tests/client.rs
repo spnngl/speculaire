@@ -82,7 +82,7 @@ impl Test {
     /// The client of `node`, holding `holdings`, with `peer.address` set to `peer`, in no zone; it drops what members
     /// push.
     fn agent(&self, node: &str, holdings: &Arc<Holdings>, peer: Option<SocketAddr>) -> Client {
-        self.pushed(node, holdings, peer, mpsc::channel(1).0)
+        self.client(node, holdings, peer, unzoned(), mpsc::channel(1).0)
     }
 
     /// The client of `node`, holding `holdings`, in the zone `zone` holds; it drops what members push.
@@ -92,27 +92,16 @@ impl Test {
         holdings: &Arc<Holdings>,
         zone: watch::Receiver<Option<Zone>>,
     ) -> Client {
-        let balancer = self.members[1].address;
-        let config = Config {
-            host: balancer.ip().to_string(),
-            port: balancer.port(),
-            peer: None,
-            zone,
-        };
-        Client::spawn(
-            config,
-            credentials(&self.cluster, &self.dir, node),
-            Arc::clone(holdings),
-            mpsc::channel(1).0,
-        )
+        self.client(node, holdings, None, zone, mpsc::channel(1).0)
     }
 
-    /// The client of `node`, as [`Self::agent`], handing what members push to `pushes`.
-    fn pushed(
+    /// The client of `node`, as [`Self::agent`] and [`Self::zoned`] make it, handing what members push to `pushes`.
+    fn client(
         &self,
         node: &str,
         holdings: &Arc<Holdings>,
         peer: Option<SocketAddr>,
+        zone: watch::Receiver<Option<Zone>>,
         pushes: mpsc::Sender<Pushed>,
     ) -> Client {
         let balancer = self.members[1].address;
@@ -120,7 +109,7 @@ impl Test {
             host: balancer.ip().to_string(),
             port: balancer.port(),
             peer,
-            zone: unzoned(),
+            zone,
         };
         Client::spawn(
             config,
@@ -130,7 +119,7 @@ impl Test {
         )
     }
 
-    /// The nodes and addresses each reflector returns for `digest`, asked as `observer`.
+    /// The nodes and addresses each reflector returns for `digest`, asked as node `observer`.
     async fn lookups(&self, digest: &Digest) -> Vec<Vec<(String, String)>> {
         self.answers(digest)
             .await
@@ -146,7 +135,7 @@ impl Test {
             .collect()
     }
 
-    /// The holders each reflector returns for `digest`, asked as `observer`.
+    /// The holders each reflector returns for `digest`, asked as node `observer`.
     async fn answers(&self, digest: &Digest) -> Vec<Vec<proto::Peer>> {
         let credentials = credentials(&self.cluster, &self.dir, "observer");
         let mut answers = Vec::new();
@@ -522,7 +511,13 @@ async fn only_a_member_pushes_and_its_pushes_reach_the_channel() {
     // The load balancer lists cp-2 alone: the agent streams to cp-2, not to cp-1 (D184).
     let test = Test::start(&["cp-2"]).await;
     let (pushes, mut received) = mpsc::channel(4);
-    let a = test.pushed("node-a", &Arc::new(Holdings::default()), None, pushes);
+    let a = test.client(
+        "node-a",
+        &Arc::new(Holdings::default()),
+        None,
+        unzoned(),
+        pushes,
+    );
     let image = Reference::parse_docker_ref("registry.example/app:1").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while let Err(err) = test.reflectors[1].pushes().prewarm("node-a", &image) {

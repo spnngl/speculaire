@@ -30,7 +30,7 @@ pub enum Zones {
 
 impl Zone {
     /// The longest zone, as the longest label value.
-    pub const MAX: usize = 63;
+    const MAX: usize = 63;
 
     /// The zone `text` spells, or `None` when `text` is empty.
     ///
@@ -73,14 +73,6 @@ impl FromStr for Zone {
     }
 }
 
-impl TryFrom<String> for Zone {
-    type Error = InvalidZone;
-
-    fn try_from(text: String) -> Result<Self, InvalidZone> {
-        text.parse()
-    }
-}
-
 impl fmt::Display for Zone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -96,7 +88,6 @@ mod tests {
         let longest = "a".repeat(Zone::MAX);
         for text in ["a", "9", "eu-west-1a", "A.b_c-9", &longest] {
             assert_eq!(text.parse::<Zone>().unwrap().as_str(), text);
-            assert_eq!(Zone::try_from(text.to_owned()).unwrap().to_string(), text);
         }
         let over = "a".repeat(Zone::MAX + 1);
         for text in ["", "-a", "a-", ".a", "a_", "eu west", "a/b", "zoné", &over] {
@@ -105,7 +96,6 @@ mod tests {
                 Err(InvalidZone(text.to_owned())),
                 "{text:?}"
             );
-            assert!(Zone::try_from(text.to_owned()).is_err(), "{text:?}");
         }
     }
 

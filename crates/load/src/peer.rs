@@ -13,10 +13,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail, ensure};
-use aws_lc_rs::digest::{SHA256, digest};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
+use speculaire_oci::hash;
+use speculaire_oci::reference::Digest;
 use speculaire_pki::mirror::Part;
 use speculaire_pki::testing::Cluster;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -101,14 +102,13 @@ pub async fn pull(settings: &Pulls) -> anyhow::Result<Timings> {
     let cluster = Cluster::new("speculaire-peer");
     let mut blob = vec![0; settings.size];
     fastrand::Rng::with_seed(SEED).fill(&mut blob);
-    let hex = sha256(&blob);
-    let digest = format!("sha256:{hex}");
+    let digest = hash::of("sha256", &blob).context("no sha256")?;
     let reflector = Node::new(&cluster)?;
-    let holder = Node::agent(&cluster, HOLDER, vec![digest.clone()], &reflector)?;
+    let holder = Node::agent(&cluster, HOLDER, vec![digest.to_string()], &reflector)?;
     let puller = Node::agent(&cluster, PULLER, Vec::new(), &reflector)?;
     let blobs = holder.content().join("blobs/sha256");
     std::fs::create_dir_all(&blobs)?;
-    std::fs::write(blobs.join(&hex), &blob)?;
+    std::fs::write(blobs.join(digest.encoded()), &blob)?;
     drop(blob);
 
     let agents = [
@@ -137,17 +137,6 @@ pub async fn pull(settings: &Pulls) -> anyhow::Result<Timings> {
         agent.stop().await?;
     }
     Ok(timings)
-}
-
-/// The SHA-256 of `bytes`, in hexadecimal.
-fn sha256(bytes: &[u8]) -> String {
-    digest(&SHA256, bytes)
-        .as_ref()
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
 }
 
 /// The puller's mirror, as containerd reaches it: TLS with the client certificate of the mirror's directory (D14).
@@ -180,7 +169,7 @@ impl Mirror {
     }
 
     /// Pulls the blob `digest` of `size` bytes, and checks it: how long to the answer's first byte, and to its last.
-    async fn pull(&self, digest: &str, size: usize) -> anyhow::Result<(Duration, Duration)> {
+    async fn pull(&self, digest: &Digest, size: usize) -> anyhow::Result<(Duration, Duration)> {
         let start = Instant::now();
         let tcp = TcpStream::connect(self.address).await?;
         let mut tls = self
@@ -219,8 +208,7 @@ impl Mirror {
         }
         let last_byte = start.elapsed();
         ensure!(
-            raw.len() == head + size
-                && Some(sha256(&raw[head..]).as_str()) == digest.strip_prefix("sha256:"),
+            raw.len() == head + size && hash::of("sha256", &raw[head..]).as_ref() == Some(digest),
             "the mirror sent something other than the blob"
         );
         Ok((first_byte.unwrap_or_default(), last_byte))
@@ -251,14 +239,6 @@ mod tests {
         assert!(
             markdown.contains("| last byte | 15.0 ms | 19.0 ms | 20.0 ms |"),
             "{markdown}"
-        );
-    }
-
-    #[test]
-    fn a_digest_is_the_lowercase_hex_of_sha256() {
-        assert_eq!(
-            sha256(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
 }
