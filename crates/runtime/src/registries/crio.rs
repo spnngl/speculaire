@@ -166,14 +166,15 @@ fn source(snapshot: &Snapshot, reference: &str, insecure: bool) -> Option<Source
     if authority.is_empty() || repository.is_empty() {
         return None;
     }
-    let authority = if authority == "docker.io" || authority == "index.docker.io" {
-        DOCKER_HUB
-    } else {
-        authority
+    // Docker Hub's directory in `certs.d` is `docker.io`, and its API answers at `DOCKER_HUB` (go.podman.io/image
+    // v5.40.0 `docker/docker_client.go:240-263`).
+    let (host, authority) = match authority {
+        "docker.io" | "index.docker.io" => ("docker.io", DOCKER_HUB),
+        _ => (authority, authority),
     };
     let key = format!("{authority}/{repository}");
     let credentials = credentials(&snapshot.config, &snapshot.auth, &key, reference);
-    let trust = snapshot.tls.get(authority).cloned().unwrap_or_default();
+    let trust = snapshot.tls.get(host).cloned().unwrap_or_default();
     let candidates = if insecure {
         vec![
             Endpoint {
