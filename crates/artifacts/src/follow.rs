@@ -75,7 +75,7 @@ impl Lane {
     /// Starts discovering the first root queued that is due, listed or fetched, and not recorded, unless a discovery
     /// runs already. A root that `elsewhere` discovers is dropped: that discovery records it. A root found recorded is
     /// told to `found`.
-    async fn start(
+    fn start(
         &mut self,
         discovery: &Arc<Discovery>,
         listed: &Roots,
@@ -93,20 +93,13 @@ impl Lane {
                 Some(Done::Discovered) => false,
                 Some(Done::Retry(at)) => *at <= Instant::now(),
             };
-            let Some(names) = listed.get(&root).or_else(|| fetched.get(&root)).cloned() else {
-                continue;
-            };
             if !due || elsewhere == Some(&root) {
                 continue;
             }
-            let recorded = match discovery.store().recorded(&root).await {
-                Ok(recorded) => recorded.is_some(),
-                Err(e) => {
-                    warn!(%root, error = %e, "a root's record cannot be read: its artifacts are discovered again");
-                    false
-                }
+            let Some(names) = listed.get(&root).or_else(|| fetched.get(&root)).cloned() else {
+                continue;
             };
-            if recorded {
+            if discovery.store().recorded(&root).is_some() {
                 done.insert(root.clone(), Done::Discovered);
                 // Nobody verifies when the receiver is gone.
                 let _ = found.send(Found::Ended {
@@ -271,7 +264,8 @@ impl Unlisted {
 /// A root recorded by an earlier run is not discovered again; one whose discovery failed is tried again at the time
 /// its error gives, or after [`RETRY`] when the store failed. A root no source served, in a discovery that started at
 /// most 10 s after `last_up`, the time the latest reflector stream came up, is tried again 3 times 20 s apart first
-/// (D134): a reflector that just restarted names no holder until each agent's stream to it is back. A root that leaves the list loses its artifacts, and is discovered again if it comes back.
+/// (D134): a reflector that just restarted names no holder until each agent's stream to it is back. A root that leaves
+/// the list loses its artifacts, and is discovered again if it comes back.
 ///
 /// The roots of an image just listed or fetched have a lane of their own, beside that of the roots a listing or a
 /// retry queued (D146): a pull waits at most for the discovery of another image just listed, not for a root that a
@@ -340,8 +334,7 @@ pub async fn follow(
                 roots,
                 &mut done,
                 &found,
-            )
-            .await;
+            );
         }
         let graced = unlisted.ends.filter(|_| listing_came).map(|ends| {
             Instant::now() + ends.duration_since(SystemTime::now()).unwrap_or_default()
@@ -394,11 +387,9 @@ pub async fn follow(
     following.abort();
 }
 
-/// Applies `update` to `list` and queues its roots, and tells whether `update` is a listing.
-///
 /// Starts the next root of each idle lane, the roots just listed or fetched first, each skipping the root under way in
 /// the other (D146). `roots` are the roots listed, then those fetched.
-async fn start(
+fn start(
     discovery: &Arc<Discovery>,
     pulled: &mut Lane,
     backlog: &mut Lane,
@@ -406,12 +397,8 @@ async fn start(
     done: &mut HashMap<Digest, Done>,
     found: &mpsc::UnboundedSender<Found>,
 ) {
-    pulled
-        .start(discovery, listed, fetched, done, backlog.root(), found)
-        .await;
-    backlog
-        .start(discovery, listed, fetched, done, pulled.root(), found)
-        .await;
+    pulled.start(discovery, listed, fetched, done, backlog.root(), found);
+    backlog.start(discovery, listed, fetched, done, pulled.root(), found);
 }
 
 /// The time of the first retry due.
@@ -432,7 +419,8 @@ async fn wake(at: Option<Instant>) {
     }
 }
 
-/// The roots of an image listed go in `pulled`, those of a listing in `backlog`.
+/// Applies `update` to `list`, the roots of an image listed queued in `pulled`, those of a listing in `backlog`, and
+/// tells whether `update` is a listing.
 fn enqueue(
     list: &mut List,
     pulled: &mut VecDeque<Digest>,

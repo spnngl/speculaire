@@ -90,7 +90,7 @@ pub struct Store {
     directory: PathBuf,
     parts: AtomicU64,
     bytes: AtomicU64,
-    /// The record of each root, as on disk: what [`Referrers`] reads.
+    /// The record of each root, as on disk: what [`Referrers`] and [`Store::recorded`] read.
     roots: Mutex<HashMap<Digest, Vec<Artifact>>>,
     /// The blobs kept and deleted, as they are.
     changes: broadcast::Sender<Change>,
@@ -316,19 +316,9 @@ impl Store {
         Ok(())
     }
 
-    /// What discovery last recorded for `root`, if it did.
-    ///
-    /// # Errors
-    ///
-    /// When the record cannot be read or is not one.
-    pub async fn recorded(&self, root: &Digest) -> Result<Option<Vec<Artifact>>, Error> {
-        let path = self.record_path(root);
-        let text = match tokio::fs::read(&path).await {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(io_error(&path, e)),
-        };
-        parse_record(&path, &text).map(Some)
+    /// What discovery last recorded for `root`, if it did: the record as the store opened or wrote it.
+    pub fn recorded(&self, root: &Digest) -> Option<Vec<Artifact>> {
+        self.roots().get(root).cloned()
     }
 
     /// Marks `root`, which the mirror was asked for, as fetched now: a collection keeps it for a grace (D153).

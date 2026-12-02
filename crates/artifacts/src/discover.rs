@@ -252,7 +252,7 @@ impl Discovery {
             discovering.keep(root, bytes).await?;
         }
         if again {
-            for artifact in self.store.recorded(root).await?.unwrap_or_default() {
+            for artifact in self.store.recorded(root).unwrap_or_default() {
                 if !artifacts.contains(&artifact) {
                     artifacts.push(artifact);
                 }

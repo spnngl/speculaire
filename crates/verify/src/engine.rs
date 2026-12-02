@@ -854,11 +854,10 @@ impl<D: Discover> Engine<D> {
     /// read already (D65, D172).
     async fn recorded(&self, digest: &Digest) -> Result<Vec<Artifact>, String> {
         self.configure(digest).await;
-        match self.discovery.store().recorded(digest).await {
-            Ok(Some(artifacts)) => Ok(artifacts),
-            Ok(None) => Err("artifacts not recorded".to_owned()),
-            Err(e) => Err(format!("artifact store: {e}")),
-        }
+        self.discovery
+            .store()
+            .recorded(digest)
+            .ok_or_else(|| "artifacts not recorded".to_owned())
     }
 
     /// Verifies each key of `digest` over its recorded artifacts, and keeps what it came to.

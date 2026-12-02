@@ -376,7 +376,7 @@ async fn the_api_then_the_fallback_tag_then_the_sig_tag_and_each_tag_is_asked_by
         assert!(store.contains(&artifact.manifest));
         assert!(artifact.blobs.iter().all(|blob| store.contains(blob)));
     }
-    assert_eq!(store.recorded(&root).await.unwrap(), Some(artifacts));
+    assert_eq!(store.recorded(&root), Some(artifacts));
 }
 
 #[tokio::test]
@@ -400,7 +400,7 @@ async fn asked_again_upstream_adds_what_it_serves_now_to_the_record() {
         [(Kind::Bundle, bundle), (Kind::Signature, signature)]
     );
     let store = test.discovery.store();
-    assert_eq!(store.recorded(&root).await.unwrap(), Some(again));
+    assert_eq!(store.recorded(&root), Some(again));
 }
 
 #[tokio::test]
@@ -643,7 +643,7 @@ async fn a_401_from_every_source_leaves_the_artifacts_unreachable() {
         "unverifiable: artifacts unreachable"
     );
     assert_eq!(test.registry.requests().len(), 2);
-    assert_eq!(test.discovery.store().recorded(&root).await.unwrap(), None);
+    assert_eq!(test.discovery.store().recorded(&root), None);
 }
 
 /// What a test's subscriber writes.
@@ -809,7 +809,7 @@ async fn a_refusal_mid_discovery_pauses_its_host_for_every_root_and_records_noth
     assert_eq!(host, test.registry.endpoint().authority);
     let window = Duration::from_secs(120);
     assert!(retry_at >= before + window && retry_at <= Instant::now() + window);
-    assert_eq!(test.discovery.store().recorded(&root).await.unwrap(), None);
+    assert_eq!(test.discovery.store().recorded(&root), None);
     let asked = test.registry.requests();
     assert_eq!(
         asked,
