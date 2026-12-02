@@ -212,6 +212,19 @@ async fn a_blob_deleted_behind_the_cache_is_forgotten_at_the_next_read() {
 }
 
 #[tokio::test]
+async fn a_blob_that_cannot_be_opened_is_an_error_and_stays_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    keep(&cache, &digest(1), b"one").await;
+    // A file where its directory was: opening the blob fails, and not as absent.
+    let blobs = dir.path().join("blobs/sha256");
+    std::fs::remove_dir_all(&blobs).unwrap();
+    std::fs::write(&blobs, b"").unwrap();
+    assert!(cache.open(&digest(1)).await.is_err());
+    assert!(cache.contains(&digest(1)));
+}
+
+#[tokio::test]
 async fn the_order_of_service_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     {

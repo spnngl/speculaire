@@ -71,23 +71,16 @@ impl Claim {
     pub fn grow(&mut self, more: u64) -> bool {
         let inner = &self.space.0;
         let max = inner.max.load(Ordering::Relaxed);
-        let mut claimed = inner.claimed.load(Ordering::Relaxed);
-        loop {
-            let Some(total) = claimed.checked_add(more).filter(|&total| total <= max) else {
-                return false;
-            };
-            match inner.claimed.compare_exchange_weak(
-                claimed,
-                total,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(now) => claimed = now,
-            }
+        let grown = inner
+            .claimed
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |claimed| {
+                claimed.checked_add(more).filter(|&total| total <= max)
+            })
+            .is_ok();
+        if grown {
+            self.bytes += more;
         }
-        self.bytes += more;
-        true
+        grown
     }
 
     /// Claims `more` bytes, past the bound if it must.
