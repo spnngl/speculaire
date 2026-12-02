@@ -34,7 +34,7 @@ use crate::metrics::{Metered, PeerSeries, Uploaded};
 use crate::pulls::{Answer, Body, from_content};
 use crate::referrers::{self, Referrers};
 use crate::request::{Kind, Reference, Route, artifact_type, route};
-use crate::serve::{Api, MAX_MANIFEST, listen, manifest_response, media_type, status};
+use crate::serve::{Api, listen, manifest_response, media_type, status};
 
 /// Serves the peer API on `listener`, from `content`, the tags `listed` and the `artifacts` the node holds, under
 /// `uploads`, until `stop` completes.
@@ -270,7 +270,7 @@ impl<C: Content, A> Peer<C, A> {
                 return None;
             }
         };
-        let bytes = blob.read_all(MAX_MANIFEST).await.ok()?;
+        let bytes = blob.read_all(manifest::MAX_SIZE).await.ok()?;
         let media_type = media_type(&bytes)?;
         Some((bytes, media_type))
     }

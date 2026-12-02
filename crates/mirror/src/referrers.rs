@@ -11,13 +11,14 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::Response;
 use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderValue};
 use serde::Serialize;
+use speculaire_oci::manifest;
 use speculaire_oci::reference::Digest;
 use speculaire_oci::referrers::{INDEX, Referrer};
 use speculaire_runtime::content::Content;
 use tracing::warn;
 
 use crate::pulls::Body;
-use crate::serve::{MAX_MANIFEST, media_type, never};
+use crate::serve::{media_type, never};
 
 /// The header that says a filter was applied (`spec.md:681`).
 const FILTERS_APPLIED: &str = "oci-filters-applied";
@@ -85,7 +86,7 @@ pub(crate) async fn index<R: Referrers>(
 /// The descriptor of the artifact manifest `digest`, unless it cannot be read as one.
 async fn listed<R: Referrers>(artifacts: &R, digest: &Digest) -> Option<Listed> {
     let read = match artifacts.open(digest).await {
-        Ok(blob) => blob?.read_all(MAX_MANIFEST).await,
+        Ok(blob) => blob?.read_all(manifest::MAX_SIZE).await,
         Err(err) => Err(err),
     };
     let bytes = match read {

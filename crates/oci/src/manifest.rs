@@ -7,8 +7,13 @@ use serde::Deserialize;
 
 use crate::reference::{Digest, ReferenceError};
 
-/// The most descriptors a manifest may list. Registries limit a manifest to 4 MiB, which is under this at the
-/// shortest descriptor.
+/// The largest manifest read, as containerd limits one (`core/remotes/docker/resolver.go`).
+pub const MAX_SIZE: u64 = 4 << 20;
+
+/// The `Accept` of a manifest request: the OCI and Docker v2 indexes and image manifests.
+pub const ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
+
+/// The most descriptors a manifest may list: [`MAX_SIZE`] is under this at the shortest descriptor.
 pub(crate) const MAX_DESCRIPTORS: usize = 20_000;
 
 /// The digests a manifest points to.

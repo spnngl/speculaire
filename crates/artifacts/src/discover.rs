@@ -43,9 +43,6 @@ pub use peers::Local;
 /// How long a root whose artifacts are unreachable, or not kept, waits before it is discovered again (D121).
 pub const RETRY: Duration = Duration::from_secs(600);
 
-/// What a manifest request accepts.
-const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
-
 /// The media types of an index: OCI's and Docker's.
 const INDEXES: [&str; 2] = [
     "application/vnd.oci.image.index.v1+json",
@@ -72,7 +69,7 @@ impl Limits {
         Self {
             referrers: 64,
             pages: 10,
-            manifest: 4 * 1024 * 1024,
+            manifest: manifest::MAX_SIZE,
             blob,
         }
     }
@@ -371,7 +368,10 @@ impl Discovery {
         root: &Digest,
         held: Option<&Bytes>,
     ) -> Result<Fetched<Option<Bytes>>, Paused> {
-        let Some(response) = self.send(upstream, Method::HEAD, &path, MANIFESTS).await? else {
+        let Some(response) = self
+            .send(upstream, Method::HEAD, &path, manifest::ACCEPT)
+            .await?
+        else {
             return Ok(Fetched::Failed);
         };
         let result = outcome(response.status);
@@ -670,7 +670,10 @@ impl Discovery {
 
     /// The tag at `path`, asked by `HEAD` and fetched only when it exists (D38).
     async fn tag(&self, upstream: &Upstream, path: String) -> Result<Fetched<Bytes>, Paused> {
-        let Some(response) = self.send(upstream, Method::HEAD, &path, MANIFESTS).await? else {
+        let Some(response) = self
+            .send(upstream, Method::HEAD, &path, manifest::ACCEPT)
+            .await?
+        else {
             return Ok(Fetched::Failed);
         };
         let result = outcome(response.status);
@@ -689,7 +692,10 @@ impl Discovery {
         path: String,
         digest: Option<&Digest>,
     ) -> Result<Fetched<Bytes>, Paused> {
-        let Some(response) = self.send(upstream, Method::GET, &path, MANIFESTS).await? else {
+        let Some(response) = self
+            .send(upstream, Method::GET, &path, manifest::ACCEPT)
+            .await?
+        else {
             return Ok(Fetched::Failed);
         };
         Ok(match outcome(response.status) {
