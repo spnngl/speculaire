@@ -879,7 +879,7 @@ e2e-tools:
 # Needs a cluster-admin kubeconfig. The samples and results.json go to target/bench/<UTC time>, the tables to stdout.
 # Each node runs the binary of `just musl` for its architecture. The bench images are amd64 only: arm64 nodes run them
 # through binfmt_misc.
-# Bench speculaire against no mirror and Spegel (D35, D106): just bench ~/.kube/config 10MB-1
+# Bench speculaire against no mirror and Spegel (D35, D106), BENCH_ROUNDS times (D227): just bench ~/.kube/config 10MB-1
 bench kubeconfig *sets="10MB-1 10MB-4 100MB-1 100MB-4": e2e-tools bench-tools
     #!/usr/bin/env bash
     set -euo pipefail
