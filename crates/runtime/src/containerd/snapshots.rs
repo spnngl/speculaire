@@ -165,8 +165,6 @@ impl Containerd {
                 return;
             }
             if let Err(status) = followed {
-                // containerd may have restarted: the next call connects again.
-                self.forget_channel().await;
                 debug!(error = %status, "containerd's snapshot events cannot be followed: the gate asks `Stat`");
             }
             tokio::time::sleep(RETRY).await;

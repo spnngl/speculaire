@@ -89,18 +89,15 @@ impl Containerd {
             .unwrap_or_else(|| self.paths.at(containerd_config::DEFAULT_PATH))
     }
 
-    /// A channel to containerd, made once and kept; `None` while there is no containerd to connect to.
+    /// A channel to containerd, made once and kept; `None` while there is no containerd to connect to. Once made, it
+    /// connects again by itself after containerd went away or restarted (tonic 0.14.9
+    /// `src/transport/channel/service/reconnect.rs:124-153`).
     pub(crate) async fn channel(&self) -> Option<Channel> {
         let mut held = self.channel.lock().await;
         if held.is_none() {
             *held = containerd_client::connect(&self.socket).await.ok();
         }
         held.clone()
-    }
-
-    /// Drops the channel: containerd went away or restarted, and the next call connects again.
-    pub(crate) async fn forget_channel(&self) {
-        *self.channel.lock().await = None;
     }
 
     /// Whether the agent stops.

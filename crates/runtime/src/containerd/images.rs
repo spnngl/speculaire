@@ -59,11 +59,7 @@ impl Containerd {
             .await;
         let mut stream = match subscribed {
             Ok(response) => response.into_inner(),
-            Err(status) => {
-                // containerd may have restarted: the next call connects again.
-                self.forget_channel().await;
-                return Lost::Unreachable(status.to_string());
-            }
+            Err(status) => return Lost::Unreachable(status.to_string()),
         };
         loop {
             match stream.message().await {
@@ -74,10 +70,7 @@ impl Containerd {
                     }
                 }
                 Ok(None) => return Lost::Ended,
-                Err(status) => {
-                    self.forget_channel().await;
-                    return Lost::Unreachable(status.to_string());
-                }
+                Err(status) => return Lost::Unreachable(status.to_string()),
             }
         }
     }

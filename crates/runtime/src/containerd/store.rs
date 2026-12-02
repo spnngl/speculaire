@@ -126,8 +126,6 @@ impl Containerd {
             match lost {
                 Lost::Unreachable => debug!("no containerd to list images from"),
                 Lost::Call(status) => {
-                    // containerd may have restarted: the next call connects again.
-                    self.forget_channel().await;
                     warn!(error = %status, "containerd's image store cannot be followed: listing it again");
                 }
                 Lost::Ended => warn!("containerd's image events stopped: listing the images again"),

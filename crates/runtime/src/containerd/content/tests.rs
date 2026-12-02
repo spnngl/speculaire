@@ -387,7 +387,7 @@ async fn a_service_that_went_away_is_a_miss_and_the_next_request_connects_again(
 }
 
 #[tokio::test]
-async fn a_service_that_is_unavailable_is_a_miss_and_the_next_request_connects_again() {
+async fn a_service_that_is_unavailable_is_a_miss_and_keeps_its_channel() {
     let dir = tempfile::tempdir().unwrap();
     let bytes = pattern(10);
     let digest = digest_of(&bytes);
@@ -407,7 +407,7 @@ async fn a_service_that_is_unavailable_is_a_miss_and_the_next_request_connects_a
     assert!(content.open(&digest).await.unwrap().is_none());
     service.fail.store(0, Ordering::SeqCst);
     assert!(content.open(&digest).await.unwrap().is_some());
-    assert_eq!(service.connections.load(Ordering::SeqCst), 2);
+    assert_eq!(service.connections.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
