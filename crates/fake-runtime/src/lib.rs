@@ -248,22 +248,12 @@ impl Answers {
     pub fn crio(version: &str) -> Self {
         Self {
             runtime_name: "cri-o".to_owned(),
-            runtime_version: version.to_owned(),
             image_exports: None,
-            plugins_unavailable: false,
-            images: Vec::new(),
-            containers: Vec::new(),
-            pull_fails: false,
-            image_filesystem: "/".to_owned(),
-            content: Vec::new(),
-            image_store: Vec::new(),
-            image_labels: HashMap::new(),
-            image_get_unavailable: false,
-            snapshots: Vec::new(),
             crio_config: Some(
                 "[crio.nri]\nenable_nri = true\nnri_disable_connections = false\n".to_owned(),
             ),
             nri_version: "v0.12.2".to_owned(),
+            ..Self::containerd(version)
         }
     }
 }
