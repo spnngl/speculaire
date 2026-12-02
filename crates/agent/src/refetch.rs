@@ -11,7 +11,6 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use http::{Method, StatusCode};
 use http_body_util::BodyExt as _;
 use metrics::counter;
 use speculaire_mirror::fetch::Fetcher;
@@ -22,7 +21,6 @@ use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::platform::Host;
 use speculaire_oci::reference::{Digest, Reference};
-use speculaire_registry::{Client, Request, Response};
 use speculaire_runtime::containerd::Containerd;
 use speculaire_runtime::content::{self, Content};
 use speculaire_runtime::cri;
@@ -30,6 +28,7 @@ use speculaire_runtime::images::Image;
 use speculaire_runtime::registries::{self, Registries};
 use tracing::{debug, warn};
 
+use crate::prewarm::Resolver;
 use crate::telemetry::PREWARM_REFETCHED;
 
 /// The largest manifest read, as the mirror's.
@@ -55,15 +54,8 @@ enum Destination {
 struct Store {
     containerd: Containerd,
     fetcher: Fetcher,
-    upstream: Upstream,
-}
-
-/// The node's registry config, its own mirror left out, as the reflector's resolver reads it (D185).
-struct Upstream {
-    registries: Arc<dyn Registries>,
-    client: Client,
-    /// The authority of the node's own mirror, which the registry config lists first.
-    mirror: String,
+    /// Upstream, the node's own mirror left out, as the reflector resolves (D185).
+    upstream: Resolver,
 }
 
 /// Why a layer was not fetched.
@@ -111,11 +103,7 @@ impl Refetch {
             destination: Destination::Store(Box::new(Store {
                 containerd,
                 fetcher,
-                upstream: Upstream {
-                    registries,
-                    client: Client::new(),
-                    mirror,
-                },
+                upstream: Resolver::new(registries, mirror),
             })),
         }
     }
@@ -178,7 +166,8 @@ impl Refetch {
                         .write(layer, blob.stream(0, size).await?)
                         .await?);
                 }
-                let body = store.upstream.blob(name, layer).await?.body;
+                let response = store.upstream.blob(name, layer).await?;
+                let body = response.ok_or(Unfetched::Nowhere)?.body;
                 let chunks = body
                     .map_err(|err| content::Error::Io(std::io::Error::other(err)))
                     .into_data_stream();
@@ -207,44 +196,6 @@ impl Refetch {
                 Ok(())
             }
         }
-    }
-}
-
-impl Upstream {
-    /// The answer with the blob `digest` of the repository `name`, from the first source besides the mirror that has it.
-    async fn blob(&self, name: &str, digest: &Digest) -> Result<Response, Unfetched> {
-        let text = digest.to_string();
-        for source in self
-            .registries
-            .sources(name, registries::Reference::Digest(&text))?
-        {
-            let request = Request {
-                method: Method::GET,
-                path: format!("/{}/blobs/{text}", source.repository),
-                repository: source.repository.clone(),
-                headers: Vec::new(),
-            };
-            let candidates = source
-                .candidates
-                .iter()
-                .filter(|endpoint| endpoint.authority != self.mirror);
-            for endpoint in candidates {
-                match self
-                    .client
-                    .send(endpoint, &source.credentials, &request)
-                    .await
-                {
-                    Ok(response) if response.status == StatusCode::OK => return Ok(response),
-                    Ok(response) => {
-                        debug!(host = endpoint.authority, status = %response.status, "a source has no blob to refetch");
-                    }
-                    Err(err) => {
-                        debug!(host = endpoint.authority, error = %err, "a source does not answer");
-                    }
-                }
-            }
-        }
-        Err(Unfetched::Nowhere)
     }
 }
 

@@ -1,5 +1,6 @@
 //! How a reflector resolves `prewarm.images`: through the node's registry config (D17), its own mirror left out, to
-//! the platform manifests of each image and their layers, which agents announce once they pulled it (D185).
+//! the platform manifests of each image and their layers, which agents announce once they pulled it (D185). A refetch
+//! fetches a layer upstream the same way (D195).
 
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use speculaire_reflect::Key;
 use speculaire_reflect::prewarm::{Failure, Platform, Resolution, Resolve, Resolving};
 use speculaire_registry::{Client, Request, Response};
 use speculaire_runtime::registries::{self, Endpoint, Registries, Source};
+use tracing::debug;
 
 /// What a manifest may be, as the mirror asks for it.
 const MANIFESTS: &str = "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json";
@@ -163,6 +165,47 @@ impl Resolver {
             .send(at.endpoint, &at.source.credentials, &request)
             .await?)
     }
+
+    /// The answer with the blob `digest` of the repository `name`, from the first source besides the mirror that has
+    /// it; `None` when none has.
+    pub(crate) async fn blob(
+        &self,
+        name: &str,
+        digest: &Digest,
+    ) -> Result<Option<Response>, registries::Error> {
+        let text = digest.to_string();
+        for source in self
+            .registries
+            .sources(name, registries::Reference::Digest(&text))?
+        {
+            let request = Request {
+                method: Method::GET,
+                path: format!("/{}/blobs/{text}", source.repository),
+                repository: source.repository.clone(),
+                headers: Vec::new(),
+            };
+            let candidates = source
+                .candidates
+                .iter()
+                .filter(|endpoint| endpoint.authority != self.mirror);
+            for endpoint in candidates {
+                match self
+                    .client
+                    .send(endpoint, &source.credentials, &request)
+                    .await
+                {
+                    Ok(response) if response.status == StatusCode::OK => return Ok(Some(response)),
+                    Ok(response) => {
+                        debug!(host = endpoint.authority, status = %response.status, "a source has no blob to refetch");
+                    }
+                    Err(err) => {
+                        debug!(host = endpoint.authority, error = %err, "a source does not answer");
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 
 impl Resolve for Resolver {
@@ -186,7 +229,7 @@ fn platform(manifest: &Digest, layers: &[Digest]) -> Platform {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -203,13 +246,13 @@ mod tests {
 
     /// A fake registry: each path below `/v2` answers its body, and every request is logged.
     #[derive(Clone, Default)]
-    struct Registry {
+    pub(crate) struct Registry {
         bodies: Arc<Mutex<HashMap<String, Vec<u8>>>>,
         log: Arc<Mutex<Vec<String>>>,
     }
 
     impl Registry {
-        async fn start(&self) -> String {
+        pub(crate) async fn start(&self) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap().to_string();
             let app = Router::new().fallback(answer).with_state(self.clone());
@@ -227,7 +270,15 @@ mod tests {
             digest
         }
 
-        fn requests(&self) -> Vec<String> {
+        /// Serves `bytes` at `/app/blobs/{digest}`.
+        pub(crate) fn blob(&self, digest: &Digest, bytes: &str) {
+            let path = format!("/v2/app/blobs/{digest}");
+            let mut bodies = self.bodies.lock().unwrap();
+            bodies.insert(path, bytes.as_bytes().to_vec());
+        }
+
+        /// Each request since the last call, as `METHOD path`.
+        pub(crate) fn requests(&self) -> Vec<String> {
             std::mem::take(&mut self.log.lock().unwrap())
         }
     }
@@ -249,7 +300,7 @@ mod tests {
     }
 
     /// Registry config with one source for every name: `candidates`, anonymous.
-    struct Fixed(Vec<String>);
+    pub(crate) struct Fixed(pub(crate) Vec<String>);
 
     impl Registries for Fixed {
         fn sources(&self, _: &str, _: registries::Reference<'_>) -> Result<Vec<Source>, Error> {
@@ -406,5 +457,33 @@ mod tests {
             err.to_string(),
             "no source of registry.example/app besides the mirror"
         );
+    }
+
+    #[tokio::test]
+    async fn a_blob_comes_from_the_first_source_besides_the_mirror_that_serves_it() {
+        let (mirror, without, with) = (
+            Registry::default(),
+            Registry::default(),
+            Registry::default(),
+        );
+        let layer = Digest::parse(&format!("sha256:{}", "01".repeat(32))).unwrap();
+        mirror.blob(&layer, "from the mirror");
+        with.blob(&layer, "the layer");
+        let at = [
+            mirror.start().await,
+            without.start().await,
+            with.start().await,
+        ];
+        let resolver = Resolver::new(Arc::new(Fixed(at.to_vec())), at[0].clone());
+        let response = resolver.blob("docker.io/library/app", &layer).await;
+        let body = response.unwrap().unwrap().body.collect().await.unwrap();
+        assert_eq!(body.to_bytes(), "the layer");
+        let asked = format!("GET /v2/app/blobs/{layer}");
+        assert_eq!(mirror.requests(), Vec::<String>::new());
+        assert_eq!(without.requests(), std::slice::from_ref(&asked));
+        assert_eq!(with.requests(), [asked]);
+        let other = Digest::parse(&format!("sha256:{}", "02".repeat(32))).unwrap();
+        let response = resolver.blob("docker.io/library/app", &other).await;
+        assert!(response.unwrap().is_none(), "no source serves it");
     }
 }

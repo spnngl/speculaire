@@ -195,127 +195,6 @@ async fn each_layer_is_fetched_and_only_those_fetched_count() {
     assert_eq!(*asked.lock().unwrap(), [digest(1), digest(2), digest(3)]);
 }
 
-/// A fake registry that serves `blob` under `/v2/app/blobs/` when `serves`, else 404, and logs each path asked.
-#[derive(Clone)]
-struct Registry {
-    serves: bool,
-    blob: Bytes,
-    log: Arc<std::sync::Mutex<Vec<String>>>,
-}
-
-impl Registry {
-    fn new(serves: bool, blob: &'static [u8]) -> Self {
-        Self {
-            serves,
-            blob: Bytes::from_static(blob),
-            log: Arc::default(),
-        }
-    }
-
-    async fn start(&self) -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap().to_string();
-        let registry = self.clone();
-        let app = axum::Router::new().fallback(move |asked: axum::extract::Request| {
-            let registry = registry.clone();
-            async move {
-                registry
-                    .log
-                    .lock()
-                    .unwrap()
-                    .push(asked.uri().path().to_owned());
-                if registry.serves && asked.uri().path().starts_with("/v2/app/blobs/") {
-                    (StatusCode::OK, registry.blob.clone())
-                } else {
-                    (StatusCode::NOT_FOUND, Bytes::new())
-                }
-            }
-        });
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        address
-    }
-
-    fn asked(&self) -> Vec<String> {
-        self.log.lock().unwrap().clone()
-    }
-}
-
-/// Registry config with one source for every name: `candidates`, anonymous.
-struct Fixed(Vec<String>);
-
-impl Registries for Fixed {
-    fn sources(
-        &self,
-        _: &str,
-        _: registries::Reference<'_>,
-    ) -> Result<Vec<registries::Source>, registries::Error> {
-        Ok(vec![registries::Source {
-            candidates: self
-                .0
-                .iter()
-                .map(|at| registries::Endpoint::new(false, at))
-                .collect(),
-            repository: "app".to_owned(),
-            credentials: registries::Credentials::Anonymous,
-        }])
-    }
-
-    fn configured(&self, _: &str) -> bool {
-        false
-    }
-
-    fn poll(&self) -> Option<Result<registries::Reloaded, registries::Error>> {
-        None
-    }
-
-    fn reload(&self) -> Result<registries::Reloaded, registries::Error> {
-        Ok(registries::Reloaded::default())
-    }
-}
-
-#[tokio::test]
-async fn upstream_is_the_first_source_besides_the_mirror_that_serves_the_blob() {
-    let mirror = Registry::new(true, b"from the mirror");
-    let without = Registry::new(false, b"");
-    let with = Registry::new(true, b"the layer");
-    let at = [
-        mirror.start().await,
-        without.start().await,
-        with.start().await,
-    ];
-    let upstream = Upstream {
-        registries: Arc::new(Fixed(at.to_vec())),
-        client: Client::new(),
-        mirror: at[0].clone(),
-    };
-    let response = upstream
-        .blob("docker.io/library/app", &digest(1))
-        .await
-        .unwrap();
-    assert_eq!(
-        response.body.collect().await.unwrap().to_bytes(),
-        "the layer"
-    );
-    let path = format!("/v2/app/blobs/{}", digest(1));
-    assert_eq!(mirror.asked(), Vec::<String>::new());
-    assert_eq!(without.asked(), std::slice::from_ref(&path));
-    assert_eq!(with.asked(), [path]);
-}
-
-#[tokio::test]
-async fn a_blob_no_source_serves_is_nowhere() {
-    let without = Registry::new(false, b"");
-    let upstream = Upstream {
-        registries: Arc::new(Fixed(vec![without.start().await])),
-        client: Client::new(),
-        mirror: "127.0.0.1:1".to_owned(),
-    };
-    assert!(matches!(
-        upstream.blob("docker.io/library/app", &digest(1)).await,
-        Err(Unfetched::Nowhere)
-    ));
-}
-
 /// D195 on containerd: a tag pulled leads to the repository digest the runtime lists; the layer it holds no blob of,
 /// which no peer holds, is fetched from upstream, written to the content store, and counted.
 #[tokio::test]
@@ -325,6 +204,8 @@ async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_
     use speculaire_mirror::fetch::Settings;
     use speculaire_mirror::space::Space;
     use speculaire_runtime::paths::Paths;
+
+    use crate::prewarm::tests::{Fixed, Registry};
 
     let node = tempfile::tempdir().unwrap();
     let socket = node.path().join("containerd.sock");
@@ -348,7 +229,8 @@ async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_
     std::fs::create_dir_all(&blobs).unwrap();
     std::fs::write(blobs.join(root.encoded()), &manifest).unwrap();
     std::fs::write(blobs.join(digest(1).encoded()), b"held").unwrap();
-    let registry = Registry::new(true, b"the layer");
+    let registry = Registry::default();
+    registry.blob(&digest(2), "the layer");
     let fetcher = Fetcher::new(
         node.path().join("staging"),
         Space::new(1 << 20),
@@ -372,7 +254,10 @@ async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_
         .run(&Reference::parse_docker_ref("app:1").unwrap())
         .await;
 
-    assert_eq!(registry.asked(), [format!("/v2/app/blobs/{}", digest(2))]);
+    assert_eq!(
+        registry.requests(),
+        [format!("GET /v2/app/blobs/{}", digest(2))]
+    );
     assert_eq!(
         fake.written(),
         [(digest(2).to_string(), b"the layer".to_vec())]
