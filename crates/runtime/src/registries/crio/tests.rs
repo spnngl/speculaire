@@ -386,6 +386,22 @@ fn the_certificate_directory_of_a_host_is_its_trust() {
     assert!(sources[0].candidates[0].tls.client.is_none());
 }
 
+#[test]
+fn docker_hub_is_trusted_by_the_certificate_directory_of_docker_io() {
+    let node = Node::new();
+    node.put("/etc/containers/certs.d/docker.io/ca.crt", CERT);
+    let registries = node.registries();
+    for name in [
+        "docker.io/library/busybox",
+        "index.docker.io/library/busybox",
+    ] {
+        let sources = registries.sources(name, tag("1")).unwrap();
+        let endpoint = &sources[0].candidates[0];
+        assert_eq!(endpoint.authority, "registry-1.docker.io");
+        assert_eq!(endpoint.tls.roots.len(), 1, "{name}");
+    }
+}
+
 fn trust(registries: &CrioRegistries, name: &str) -> Tls {
     registries.sources(name, tag("1")).unwrap()[0].candidates[0]
         .tls
