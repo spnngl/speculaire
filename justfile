@@ -950,14 +950,6 @@ fuzz-cmin target:
     cd fuzz
     cargo fuzz cmin --target "$host" {{ target }} "corpus/{{ target }}"
 
-# Every fuzz target for `seconds` each, in turn (the nightly `fuzz` workflow runs them in parallel).
-fuzz-all seconds="60":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for target in $(basename -s .rs fuzz/fuzz_targets/*.rs); do
-        just fuzz "$target" {{ seconds }}
-    done
-
 # The reflector's index and the NRI multiplexer's queues under Shuttle's randomised schedules (D97, D163), in their own
 # target directory: `--cfg shuttle` rebuilds every crate.
 shuttle:
