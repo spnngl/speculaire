@@ -89,9 +89,9 @@ impl Source {
                 cache,
                 refresh,
             } => {
-                let absent = Err(Absent::new("not fetched from TUF yet"));
-                report(&absent, "TUF");
-                let (holder, held) = watch::channel(absent);
+                // Not fetched yet is no failure: the first refresh reports.
+                metrics::gauge!(telemetry::TRUST_ROOT_EXPIRY).set(0.0);
+                let (holder, held) = watch::channel(Err(Absent::new("not fetched from TUF yet")));
                 let cdn = Cdn::new(repository);
                 tokio::spawn(async move {
                     loop {

@@ -1193,6 +1193,13 @@ fn an_unreachable_tuf_repository_with_no_cache_leaves_no_trust_root() {
         metric(&agent, "speculaire_trust_root_expiry_timestamp_seconds").as_deref(),
         Some("speculaire_trust_root_expiry_timestamp_seconds 0")
     );
+    // Not fetched yet, before the first refresh ends, is no failure.
+    let (_, lines) = agent.stop();
+    let loud: Vec<_> = lines
+        .iter()
+        .filter(|l| l.contains(r#""level":"WARN""#))
+        .collect();
+    assert_eq!(loud, [&line], "{loud:#?}");
 }
 
 /// A node whose containerd reads its `hosts.toml` trees from `certs.d` in the directory of the node.
