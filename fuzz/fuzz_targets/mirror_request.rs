@@ -1,4 +1,5 @@
-//! A request path and a Range header, from a runtime or a peer, must never panic, and a range must lie in the body.
+//! A request path and a Range or traceparent header, from a runtime or a peer, must never panic, a range must lie in
+//! the body, and a traceparent read writes back as it came.
 
 #![no_main]
 

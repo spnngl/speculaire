@@ -27,13 +27,14 @@ use speculaire_oci::tagged::Tagged;
 use speculaire_runtime::content::Content;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
-use tracing::warn;
+use tracing::{Instrument as _, Span, debug_span, field, warn};
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::listed::Listed;
 use crate::metrics::{Metered, PeerSeries, Uploaded};
 use crate::pulls::{Answer, Body, from_content};
 use crate::referrers::{self, Referrers};
-use crate::request::{Kind, Reference, Route, artifact_type, route};
+use crate::request::{Kind, Reference, Route, TRACEPARENT, artifact_type, route, traceparent};
 use crate::serve::{Api, listen, manifest_response, media_type, status};
 
 /// Serves the peer API on `listener`, from `content`, the tags `listed` and the `artifacts` the node holds, under
@@ -156,6 +157,25 @@ struct Peer<C, A> {
 
 impl<C: Content, A: Referrers> Api for Peer<C, A> {
     async fn answer(&self, request: &Request<Incoming>) -> Response<Body> {
+        // Debug only (D37), as the mirror's: the digest, never a tag or a header.
+        let span = debug_span!("peer request", digest = field::Empty, status = field::Empty);
+        if let Some(fetch) = request
+            .headers()
+            .get(TRACEPARENT)
+            .and_then(|value| value.to_str().ok())
+            .and_then(traceparent)
+        {
+            span.add_link(fetch);
+        }
+        let response = self.respond(request).instrument(span.clone()).await;
+        span.record("status", response.status().as_u16());
+        response
+    }
+}
+
+impl<C: Content, A: Referrers> Peer<C, A> {
+    /// The answer to `request`, in its span.
+    async fn respond(&self, request: &Request<Incoming>) -> Response<Body> {
         let started = Instant::now();
         if self.uploads.stopping.load(Ordering::Relaxed) {
             return self.busy();
@@ -166,7 +186,10 @@ impl<C: Content, A: Referrers> Api for Peer<C, A> {
                 reference: Some(Reference::Digest(digest)),
                 head,
                 ..
-            }) => (kind, digest, head),
+            }) => {
+                Span::current().record("digest", field::display(&digest));
+                (kind, digest, head)
+            }
             Some(Route::Pull {
                 kind: Kind::Manifest,
                 name,

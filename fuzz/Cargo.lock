@@ -2255,6 +2255,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "metrics",
+ "opentelemetry",
  "percent-encoding",
  "rustls",
  "secrecy",
@@ -2271,6 +2272,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "tracing-opentelemetry",
 ]
 
 [[package]]

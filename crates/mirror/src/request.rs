@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 pub use hyper::Method;
+use opentelemetry::trace::{SpanContext, SpanId, TraceFlags, TraceId, TraceState};
 use speculaire_oci::reference::Digest;
 
 /// What the runtime pulls.
@@ -228,6 +229,55 @@ pub fn range(header: Option<&str>, size: u64) -> Ranged {
     }
 }
 
+/// The header a fetch names its span in to the peer it asks (D234).
+pub const TRACEPARENT: &str = "traceparent";
+
+/// The fetch a peer's `traceparent` header names (W3C Trace Context, version `00`), which the peer API's span
+/// links to and trusts for nothing else (D234). `None` unless it is well-formed and names a valid span.
+#[must_use]
+pub fn traceparent(header: &str) -> Option<SpanContext> {
+    let hex = |field: &str, len| {
+        field.len() == len
+            && field
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let mut fields = header.split('-');
+    let (Some("00"), Some(trace), Some(span), Some(flags), None) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return None;
+    };
+    if !(hex(trace, 32) && hex(span, 16) && hex(flags, 2)) {
+        return None;
+    }
+    let fetch = SpanContext::new(
+        TraceId::from_hex(trace).ok()?,
+        SpanId::from_hex(span).ok()?,
+        TraceFlags::new(u8::from_str_radix(flags, 16).ok()?),
+        true,
+        TraceState::NONE,
+    );
+    fetch.is_valid().then_some(fetch)
+}
+
+/// The `traceparent` header that names `span` to a peer, as [`traceparent`] reads it; `None` for a span not exported.
+#[must_use]
+pub fn traceparent_of(span: &SpanContext) -> Option<String> {
+    span.is_valid().then(|| {
+        format!(
+            "00-{}-{}-{:02x}",
+            span.trace_id(),
+            span.span_id(),
+            span.trace_flags().to_u8()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,5 +470,32 @@ mod tests {
         assert_eq!(Span { first: 5, last: 9 }.bytes(), 5);
         assert_eq!(Span::whole(3), Some(Span { first: 0, last: 2 }));
         assert_eq!(Span::whole(0), None);
+    }
+
+    #[test]
+    fn a_traceparent_names_a_fetch_as_it_was_written() {
+        let header = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+        let fetch = traceparent(header).unwrap();
+        assert!(fetch.is_remote() && fetch.is_sampled());
+        assert_eq!(traceparent_of(&fetch).as_deref(), Some(header));
+        assert_eq!(traceparent_of(&SpanContext::NONE), None);
+    }
+
+    #[test]
+    fn a_traceparent_of_another_version_or_shape_names_no_fetch() {
+        for header in [
+            "",
+            "01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01-00",
+            "00-0AF7651916CD43DD8448EB211C80319C-b7ad6b7169203331-01",
+            "00-+af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+            "00-0af7651916cd43dd8448eb211c80319-b7ad6b7169203331-01",
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b716920333-01",
+            "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-1",
+            "00-00000000000000000000000000000000-b7ad6b7169203331-01",
+            "00-0af7651916cd43dd8448eb211c80319c-0000000000000000-01",
+        ] {
+            assert_eq!(traceparent(header), None, "{header:?}");
+        }
     }
 }

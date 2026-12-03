@@ -242,4 +242,5 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D230 [build](build.md): no profiler in the agent and no `/debug/pprof`; perf or an eBPF profiler samples a node on the frame pointers; release binaries stay stripped, so names need a build with the symbol table (amends D116)
 - D231 [agent](agent.md): `speculaire-configure` keeps `unconfigure`, `preflight` and `check_all`; `configure` calls the `Wiring` directly (amends D90)
 - D232 [build](build.md): one debug span per unit of work outside the mirror's: slow-path gate request, NRI connection, verification per root and key, discovery, store collection, prewarm pull, refetch, reflector stream, lookup, zone and file reads; none on the gate's fast path (amends D116)
-- D233 [build](build.md): spans of the agent's crates to an OpenTelemetry collector over OTLP/gRPC without TLS when `trace.endpoint` is set, sampled by `trace.sample_percent`; off by default (amends D37, D116)
+- D233 [build](build.md): spans of the agent's crates to an OpenTelemetry collector over OTLP/gRPC without TLS when `trace.endpoint` is set, sampled by `trace.sample_percent`; off by default (amends D37, D116; amended by D234)
+- D234 [build](build.md): a peer fetch sends its exported span as `traceparent`; the peer API's `peer request` span links to it, trusting it for nothing else (amends D233)

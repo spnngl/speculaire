@@ -2697,6 +2697,7 @@ dependencies = [
  "hyper-util",
  "metrics",
  "metrics-exporter-prometheus",
+ "opentelemetry",
  "percent-encoding",
  "rustls",
  "secrecy",
@@ -2713,6 +2714,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "tracing-opentelemetry",
  "tracing-subscriber",
 ]
 

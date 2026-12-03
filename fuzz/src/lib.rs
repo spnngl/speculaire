@@ -342,7 +342,7 @@ pub fn hosts_edit(data: &[u8]) {
 /// When routing or reading a range panics, or a range does not lie in the body.
 pub fn mirror_request(data: &[u8]) {
     use speculaire_mirror::request::{
-        Method, Ranged, Span, artifact_type, namespace, range, route,
+        Method, Ranged, Span, artifact_type, namespace, range, route, traceparent, traceparent_of,
     };
     let Ok(text) = std::str::from_utf8(data) else {
         return;
@@ -366,6 +366,9 @@ pub fn mirror_request(data: &[u8]) {
         }
     }
     assert_eq!(Span::whole(0), None);
+    if let Some(fetch) = traceparent(header) {
+        assert_eq!(traceparent_of(&fetch).as_deref(), Some(header));
+    }
 }
 
 /// The head of a peer's answer to a fetch, as the fetcher reads it: a line with the status and the offset asked from,
