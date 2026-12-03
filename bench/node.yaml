@@ -29,5 +29,9 @@ spec:
         - name: node
           image: "@image@"
           command: [sleep, infinity]
+          # The host commands run with this PATH. /opt/bin holds speculaire, and containerd and ctr on Flatcar (D236).
+          env:
+            - name: PATH
+              value: /opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           securityContext:
             privileged: true

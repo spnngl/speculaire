@@ -141,7 +141,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Rejected:** pure Rust without an oracle. Drift from containerd would stay silent until a user hit it.
 - **Revisit when:** an upstream Rust NRI crate ships its own runtime harness (D9). Then drop `nri-runtime`. Keep the other subcommands while we maintain the ports.
 
-## D35: Benchmarks against Spegel, with the tool Spegel publishes with (amended by D106, D114)
+## D35: Benchmarks against Spegel, with the tool Spegel publishes with (amended by D106, D114, D236)
 
 - **Decision:**
   - **Tool:** `spegel-org/benchmark` at a pinned release, tracked by Renovate, run with its `suite` command. It deploys DaemonSets of the static `ghcr.io/spegel-org/benchmark` images (v1 and v2 of 10 MB, 100 MB and 1 GB, each in 1 and 4 layers), reads each pod's pull duration from its events, then rolls v1 to v2, 20% of pods at a time. Like the oracle (D29), it is test tooling and never shipped.
@@ -470,7 +470,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** a leg passes 20 minutes (then the dual-stack pass and the slowest peer suites move to a nightly workflow), or kind's balancer image changes.
 
 
-## D106: The bench's kind tier runs speculaire without gate or policy, with the e2e cluster's reflectors (amends D35; amended by D114, D178, D227)
+## D106: The bench's kind tier runs speculaire without gate or policy, with the e2e cluster's reflectors (amends D35; amended by D114, D178, D227, D236)
 
 - **Decision:**
   - **Image sets:** `just bench <kubeconfig> [<set>...]` runs the tool's `measure` once per set, each set being `<size>-<layers>`, 10 MB and 100 MB in 1 and 4 layers by default. `suite` always adds the 1 GB sets.
@@ -1067,3 +1067,16 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A slow pull's trace shows `peer fetch` on the fetching node, while the time goes on the node asked. The link leads from one to the other with no change to the reflector's protocol.
   - A parent from a peer would let any node with a node identity choose which of our traces are kept, and join our spans to traces it makes up; a link keeps the sampling ours.
 - **Revisit when:** a user needs peer requests in the fetching node's trace, as children.
+
+
+## D236: `BENCH_NODE_SELECTOR` holds the bench to the nodes it names (amends D35, D106)
+
+- **Decision:**
+  - `BENCH_NODE_SELECTOR`, a label selector of the form `<label>=<value>[,...]`, names the nodes `bench/bench.sh` runs on; unset, every node, as before. It holds there the node pods, so the installs and the resets, and the reflectors and agents among those nodes. Two `MutatingAdmissionPolicy`s of the bench, `bench/node-selector.yaml`, put the selector's labels in the `nodeSelector` of each DaemonSet's template and each pod created in `speculaire-bench`, `spegel` and `spegel-benchmark`: Spegel's chart and the measuring tool's DaemonSets select no node. The bench applies them before its first pod, waits until a server dry run comes back held, and deletes them on exit.
+  - The bench refuses to start while a DaemonSet in any namespace runs a speculaire image, or a Spegel image outside `spegel`: such a mirror would serve the bench's pulls, and the reset would remove it.
+  - The bench installs speculaire's binary in `/opt/bin` and its unit in `/etc/systemd/system`, and the node pod puts `/opt/bin` first in `PATH`: `/usr` is read-only on Flatcar, which keeps containerd and `ctr` in `/opt/bin`.
+  - Reflectors stay on the control-plane nodes among the selected ones, as on kind (D106), with `reflector.url` on the first of them when the cluster has no balancer in front of them.
+- **Because:**
+  - A shared cluster has nodes that are not the bench's. Kubernetes' `PodNodeSelector` acts on pods only: a DaemonSet's controller schedules by its template, and its rollout would wait for pods it cannot place.
+  - An admission policy is the API server's own and needs no webhook to run; the bench owns it for its run only.
+- **Revisit when:** the measuring tool takes a node selector, or a cluster runs an API server without `MutatingAdmissionPolicy` (Kubernetes 1.36 serves it as v1).

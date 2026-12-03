@@ -1,0 +1,66 @@
+# The hold of BENCH_NODE_SELECTOR on the bench's namespaces (D236): each DaemonSet's template and each pod created
+# there gets its labels in nodeSelector, so the node pods, Spegel and the measuring tool's DaemonSets, which select no
+# node themselves, run only on the selected nodes. bench/bench.sh replaces @labels@ with the labels as a map.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: speculaire-bench-daemonsets
+spec:
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [speculaire-bench, spegel, spegel-benchmark]
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [daemonsets]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{template: Object.spec.template{spec: Object.spec.template.spec{
+          nodeSelector: @labels@}}}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: speculaire-bench-daemonsets
+spec:
+  policyName: speculaire-bench-daemonsets
+---
+# A bare pod, such as Spegel's post-delete hook's.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: speculaire-bench-pods
+spec:
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [speculaire-bench, spegel, spegel-benchmark]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{nodeSelector: @labels@}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: speculaire-bench-pods
+spec:
+  policyName: speculaire-bench-pods
