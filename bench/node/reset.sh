@@ -5,11 +5,21 @@ set -euo pipefail
 if systemctl cat speculaire.service >/dev/null 2>&1; then
     systemctl disable --now speculaire.service >/dev/null 2>&1
 fi
-if [[ -x /usr/bin/speculaire ]]; then
-    /usr/bin/speculaire unconfigure >/dev/null
-fi
-rm -rf /usr/bin/speculaire /usr/lib/systemd/system/speculaire.service /etc/speculaire /var/lib/speculaire \
-    /var/lib/spegel
+# The bench's install, in /opt/bin (D236), or the packages' one, which `just e2e-up` makes (D69): both configure the
+# same entries.
+for bin in /opt/bin/speculaire /usr/bin/speculaire; do
+    if [[ -x "$bin" ]]; then
+        "$bin" unconfigure >/dev/null
+        break
+    fi
+done
+# Only what exists: an rm in the read-only /usr of Flatcar fails.
+for path in /opt/bin/speculaire /etc/systemd/system/speculaire.service /usr/bin/speculaire \
+    /usr/lib/systemd/system/speculaire.service /etc/speculaire /var/lib/speculaire /var/lib/spegel; do
+    if [[ -e "$path" ]]; then
+        rm -rf "$path"
+    fi
+done
 systemctl daemon-reload
 
 images="$(crictl images | awk '$1 == "ghcr.io/spegel-org/benchmark" { print $3 }')"

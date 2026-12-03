@@ -6,14 +6,16 @@
 #
 # Usage, from the repository's root: bench/bench.sh <kubeconfig> <output dir> <set>..., a set being
 # <size>-<layers> such as 100MB-4. kubectl, helm, benchmark, jq and cargo come from PATH; BENCH_NODE names the node pod's
-# image, SPEGEL_VERSION the Spegel chart's version, BENCH_ROUNDS the rounds (1 when unset). Each node's speculaire is the
-# binary of `just musl` for its architecture, built when missing.
+# image, SPEGEL_VERSION the Spegel chart's version, BENCH_ROUNDS the rounds (1 when unset), BENCH_NODE_SELECTOR the
+# nodes, as `<label>=<value>[,...]` (every node when unset, D236). Each node's speculaire is the binary of `just musl`
+# for its architecture, built when missing.
 set -euo pipefail
 
 kubeconfig="$1" out="$2"
 shift 2
 sets=("$@")
 rounds="${BENCH_ROUNDS:-1}"
+selector="${BENCH_NODE_SELECTOR:-}"
 ns=speculaire-bench
 runs=(baseline spegel speculaire)
 
@@ -75,15 +77,19 @@ install_speculaire() { # the reflectors first, on the control-plane nodes, then 
     sed -e "s|^#url = \"\"$|url = \"$url\"|" -e "s|^#members = \[\]$|members = [$members]|" \
         -e 's/^#mode = "audit"$/mode = "audit"/' packaging/config.toml >"$out/agent.toml"
     sed 's/^#role = "agent"$/role = "reflector"/' "$out/agent.toml" >"$out/reflector.toml"
+    sed 's|^ExecStart=/usr/bin/speculaire |ExecStart=/opt/bin/speculaire |' packaging/speculaire.service \
+        >"$out/speculaire.service"
     grep -q '^url = ' "$out/agent.toml"
     grep -q '^members = ' "$out/agent.toml"
     grep -q '^mode = "audit"$' "$out/agent.toml"
     grep -q '^role = "reflector"$' "$out/reflector.toml"
+    grep -q '^ExecStart=/opt/bin/speculaire agent$' "$out/speculaire.service"
     for node in "${reflectors[@]}" "${agents[@]}"; do
         bin="$(binary "$node")"
-        on "$node" sh -c 'cat >/usr/bin/speculaire.part && chmod 0755 /usr/bin/speculaire.part &&
-            mv /usr/bin/speculaire.part /usr/bin/speculaire' <"$bin"
-        on "$node" sh -c 'cat >/usr/lib/systemd/system/speculaire.service' <packaging/speculaire.service
+        # /opt/bin and /etc/systemd/system: /usr is read-only on Flatcar (D236).
+        on "$node" sh -c 'mkdir -p /opt/bin && cat >/opt/bin/speculaire.part && chmod 0755 /opt/bin/speculaire.part &&
+            mv /opt/bin/speculaire.part /opt/bin/speculaire' <"$bin"
+        on "$node" sh -c 'cat >/etc/systemd/system/speculaire.service' <"$out/speculaire.service"
         if [[ " ${reflectors[*]} " == *" $node "* ]]; then
             on "$node" sh -c 'mkdir -p /etc/speculaire && cat >/etc/speculaire/config.toml' <"$out/reflector.toml"
         else
@@ -227,10 +233,23 @@ for tool in kubectl helm benchmark jq cargo; do
     command -v "$tool" >/dev/null || die "no $tool on PATH"
 done
 [[ "$rounds" =~ ^[1-9][0-9]*$ ]] || die "BENCH_ROUNDS $rounds: not a positive number"
+if [[ -n "$selector" ]]; then
+    [[ "$selector" =~ ^[^=,!]+=[^=,]*(,[^=,!]+=[^=,]*)*$ ]] ||
+        die "BENCH_NODE_SELECTOR $selector: not <label>=<value>[,...]"
+    labels="$(jq -cn --arg s "$selector" '$s | split(",") | map(split("=") | { (.[0]): .[1] }) | add')"
+fi
 cargo build -p e2e --locked --quiet --bin histogram
 mkdir -p "$out"
-k get nodes -o json >"$out/nodes.json"
+# A mirror the bench did not install would serve its pulls, and its reset would remove it: the bench owns only the
+# namespace spegel's Spegel.
+others="$(k get daemonsets --all-namespaces -o json | jq -r '.items[] | .metadata as $set
+    | select([.spec.template.spec.containers[], .spec.template.spec.initContainers[]?] | map(.image)
+        | any(test("/speculaire[:@]")) or (any(test("/spegel-org/spegel[:@]")) and $set.namespace != "spegel"))
+    | "\($set.namespace)/\($set.name)"')"
+[[ -z "$others" ]] || die "a mirror the bench did not install runs: "$'\n'"$others"
+k get nodes ${selector:+--selector "$selector"} -o json >"$out/nodes.json"
 mapfile -t nodes < <(jq -r '.items[].metadata.name' "$out/nodes.json")
+((${#nodes[@]} > 0)) || die "no node matches BENCH_NODE_SELECTOR $selector"
 jq '[.items[] | select(.metadata.labels | has("node-role.kubernetes.io/control-plane"))
     | { node: .metadata.name, address: first(.status.addresses[] | select(.type == "InternalIP") | .address) }]' \
     "$out/nodes.json" >"$out/reflectors.json"
@@ -242,11 +261,42 @@ for node in "${nodes[@]}"; do
     [[ -x "$bin" ]] || just musl "$(basename "$(dirname "$bin")")" >&2
 done
 
-sed "s|@image@|$BENCH_NODE|" bench/node.yaml | k apply -f - >/dev/null
+cleanup() { # the bench's state, what a failed reset left included
+    # One PID per word.
+    # shellcheck disable=SC2046
+    kill $(jobs -p) 2>/dev/null || true
+    [[ ! -s "$out/pods.tsv" ]] || (reset) || true
+    k delete namespace "$ns" --ignore-not-found --wait >/dev/null || true
+    [[ -z "$selector" ]] || k delete -f "$out/node-selector.yaml" --ignore-not-found >/dev/null || true
+}
+trap cleanup EXIT
+sed "s|@image@|$BENCH_NODE|" bench/node.yaml >"$out/node.yaml"
+if [[ -n "$selector" ]]; then
+    sed "s|@labels@|$labels|" bench/node-selector.yaml >"$out/node-selector.yaml"
+    k apply -f "$out/node-selector.yaml" >/dev/null
+    k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null
+    # The API server applies a new policy a moment later: no pod starts before a dry run of the node pods comes back
+    # held.
+    held=no
+    # A jq filter.
+    # shellcheck disable=SC2016
+    holds='. as $got | $want | to_entries | all($got[.key] == .value)'
+    for _ in $(seq 30); do
+        if k apply --dry-run=server -f "$out/node.yaml" -o json | jq -e --argjson want "$labels" \
+            ".items[] | select(.kind == \"DaemonSet\") | .spec.template.spec.nodeSelector // {} | $holds" >/dev/null &&
+            k -n "$ns" run held --image="$BENCH_NODE" --restart=Never --dry-run=server -o json |
+            jq -e --argjson want "$labels" ".spec.nodeSelector // {} | $holds" >/dev/null; then
+            held=yes
+            break
+        fi
+        sleep 1
+    done
+    [[ "$held" == yes ]] || die "the API server holds no pod of $ns to BENCH_NODE_SELECTOR: $out/node-selector.yaml"
+fi
+k apply -f "$out/node.yaml" >/dev/null
 k -n "$ns" rollout status daemonset/node --timeout=180s >/dev/null
 k -n "$ns" get pods -l app=speculaire-bench-node \
     -o jsonpath='{range .items[*]}{.spec.nodeName}{"\t"}{.metadata.name}{"\n"}{end}' >"$out/pods.tsv"
-trap 'kill $(jobs -p) 2>/dev/null || true; reset || true; k delete namespace "$ns" --ignore-not-found --wait >/dev/null || true' EXIT
 
 # Rounds interleave the runs, so that a drift of the host or of ghcr.io over the bench weighs on each run alike.
 for round in $(seq "$rounds"); do
