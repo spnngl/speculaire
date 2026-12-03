@@ -162,7 +162,7 @@ The mirror answers a blob from peers as soon as one answers, and sends its bytes
 
 - `journalctl -u speculaire` shows the agent's logs, at `warn` and above by default. Change `log.filter` (`EnvFilter` syntax) and reload to see more (D37).
 - At `log.filter = "debug"` (or `speculaire_mirror=debug,speculaire_reflect=debug`), set `log.timings = true` and reload to log each span as it closes, as JSON on stderr with `time.busy` and `time.idle`. Turn it off once read: each request writes a line. The spans, with their fields (D116, D232):
-  - `mirror request` (`kind`, `digest`, `source`, `result`) closes at the body's last byte; within it, `lookup` (`digest`) and `peer fetch` (`peer`, `rank`, `result`) at the attempt's end.
+  - `mirror request` (`kind`, `digest`, `source`, `result`) closes at the body's last byte; within it, `lookup` (`digest`) and `peer fetch` (`peer`, `rank`, `result`) at the attempt's end. On the node asked, `peer request` (`digest`, `status`) closes once the answer's head is ready, linked to that `peer fetch` when both export spans (D234).
   - `reflector connection` (`peer`, `node`) on a reflector, and `reflector stream` (`node`, `address`) on an agent, close at the connection's end.
   - `nri connection` (`socket`); within it, `gate request` (`namespace`, `pod`, `container`, `path`, `result`) for each container creation that waits for its verdict.
   - `verification` (`image`) per root, and within it `key verification` (`policies`) per key, which logs its outcome as it ends; `discovery` (`root`, `again`); `store collection` (`listed`).

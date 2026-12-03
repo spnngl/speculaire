@@ -26,6 +26,7 @@ use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt as _, Empty};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
+use opentelemetry::trace::TraceContextExt as _;
 use rustls::pki_types::ServerName;
 use speculaire_oci::hash::Hash;
 use speculaire_oci::reference::Digest;
@@ -38,9 +39,10 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
 use tokio_rustls::TlsConnector;
 use tracing::{Instrument as _, Span, debug, debug_span, field, info, warn};
+use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::metrics::{FetchSeries, Fetched, Proximity};
-use crate::request::Kind;
+use crate::request::{Kind, TRACEPARENT, traceparent_of};
 use crate::space::{Claim, Space};
 
 mod referrers;
@@ -666,6 +668,10 @@ async fn ask(
     let mut request = Request::get(path).header(HOST, holder.address.to_string());
     if offset > 0 {
         request = request.header(RANGE, format!("bytes={offset}-"));
+    }
+    // The attempt's span, when exported, which the holder's own span links to (D234).
+    if let Some(fetch) = traceparent_of(Span::current().context().span().span_context()) {
+        request = request.header(TRACEPARENT, fetch);
     }
     let request = request
         .body(Empty::<Bytes>::new())

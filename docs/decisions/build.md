@@ -1043,7 +1043,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** —
 
 
-## D233: Spans go to an OpenTelemetry collector when `trace.endpoint` names one (amends D37, D116)
+## D233: Spans go to an OpenTelemetry collector when `trace.endpoint` names one (amends D37, D116; amended by D234)
 
 - **Decision:**
   - With `trace.endpoint` set to an `http://` URL, the agent sends the spans of its own crates over OTLP/gRPC, whatever `log.filter` says: D116's and D232's, with their fields, and no event and no span of a library. `""`, the default, sends none and builds no exporter.
@@ -1055,3 +1055,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - It costs the static musl aarch64 binary 0.77 MB, 4.6 % (16.62 MB to 17.39 MB in CI's artifacts), and 9 crates new to `Cargo.lock`: tonic and prost are those of `containerd-client`.
   - Library spans would trace the exporter's own requests; events would send log lines out, which D37 keeps on the node.
 - **Revisit when:** a collector must be reached across the network, which needs TLS; or a user needs the dropped spans counted.
+
+
+## D234: A peer fetch names its span to the peer it asks (amends D233)
+
+- **Decision:**
+  - A peer fetch sends its span in a W3C `traceparent` header when it is exported (D233). The peer API gives each request a `peer request` span at `DEBUG` (`digest`, `status`), linked to the fetch that header names.
+  - The peer API trusts the header for that link and nothing else: the request keeps its own trace and its own sampling, and a header that is not version `00` in lowercase hex, or names no valid span, is ignored. A link survives sampling when both traces are kept: at `trace.sample_percent` p, p² of them.
+- **Because:**
+  - A slow pull's trace shows `peer fetch` on the fetching node, while the time goes on the node asked. The link leads from one to the other with no change to the reflector's protocol.
+  - A parent from a peer would let any node with a node identity choose which of our traces are kept, and join our spans to traces it makes up; a link keeps the sampling ours.
+- **Revisit when:** a user needs peer requests in the fetching node's trace, as children.
