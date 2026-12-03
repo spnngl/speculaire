@@ -12,7 +12,7 @@ use http::{Method, StatusCode};
 use http_body_util::{BodyExt as _, Limited};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
-use speculaire_registry::{Client, Request};
+use speculaire_registry::{Client, HEADER_TIMEOUT, Request};
 use speculaire_runtime::registries::{Credentials, Endpoint, Tls};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -193,7 +193,8 @@ impl Api {
     }
 }
 
-/// The status and the body of `GET path` on the API server at `endpoint`. Nothing logs the request's headers (D37).
+/// The status and the body of `GET path` on the API server at `endpoint`, both within [`HEADER_TIMEOUT`]. Nothing logs
+/// the request's headers (D37).
 pub(crate) async fn get(
     client: &Client,
     endpoint: &Endpoint,
@@ -205,16 +206,26 @@ pub(crate) async fn get(
         repository: String::new(),
         headers: Vec::new(),
     };
-    let response = client
-        .send(endpoint, &Credentials::Anonymous, &request)
-        .await?;
-    let status = response.status;
-    let body = Limited::new(response.body, MAX_BODY)
-        .collect()
+    let answer = async {
+        let response = client
+            .send(endpoint, &Credentials::Anonymous, &request)
+            .await?;
+        let body = Limited::new(response.body, MAX_BODY)
+            .collect()
+            .await
+            .map_err(|e| anyhow::anyhow!("GET {path}: {e}"))?
+            .to_bytes();
+        Ok((response.status, body))
+    };
+    // A server that sends its headers and then stalls would otherwise hold the read forever.
+    tokio::time::timeout(HEADER_TIMEOUT, answer)
         .await
-        .map_err(|e| anyhow::anyhow!("GET {path}: {e}"))?
-        .to_bytes();
-    Ok((status, body))
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "GET {path}: no answer within {} s",
+                HEADER_TIMEOUT.as_secs()
+            )
+        })?
 }
 
 /// The start of an error's body: the API server's `Status` names the missing object or permission, and holds no secret.

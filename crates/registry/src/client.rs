@@ -24,7 +24,7 @@ use crate::token::{self, Key, Tokens};
 const MAX_REDIRECTS: usize = 5;
 
 /// How long a registry may take to answer a request with its headers.
-const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+pub const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The largest answer of a token endpoint that is read.
 const MAX_TOKEN_ANSWER: usize = 1 << 20;
