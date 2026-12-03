@@ -66,6 +66,9 @@ const ROUNDS: usize = 3;
 /// The longest denial, 100 years: a longer `peer.deny_ttl` is cut to it, so its end stays within the clocks' range and
 /// prints as a date. It outlasts any agent.
 const DENY_MAX: Duration = Duration::from_hours(876_000);
+/// The most a connection to a peer reads at once. hyper's own bound, about 400 KiB, is held per body being fetched, and
+/// again by the chunks still being staged (D107).
+const READ_MAX: usize = 64 * 1024;
 
 /// An agent that announced a digest: its node name, which its certificate must carry, and its peer address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -661,7 +664,9 @@ async fn ask(
         .connect(ServerName::IpAddress(holder.address.ip().into()), tcp)
         .await
         .map_err(|err| failed(holder, &err))?;
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
+        .max_buf_size(READ_MAX)
+        .handshake(TokioIo::new(tls))
         .await
         .map_err(|err| failed(holder, &err))?;
     tokio::spawn(connection);
