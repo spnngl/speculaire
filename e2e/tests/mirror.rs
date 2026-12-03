@@ -26,16 +26,6 @@ fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
 }
 
-fn workers(cluster: &Cluster) -> Vec<String> {
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .filter(|name| !name.contains("control-plane"))
-        .collect()
-}
-
 /// The value of a series of the node's `/metrics`, 0 when it is not there.
 fn series(cluster: &Cluster, node: &str, name: &str) -> f64 {
     cluster.metrics(node).unwrap().get(name).unwrap_or(0.0)
@@ -101,7 +91,7 @@ fn the_mirror_serves_a_client_with_the_local_certificate_and_refuses_one_without
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_digest_the_node_does_not_hold_falls_through_in_under_25_ms_at_p99() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(0);
+    let node = cluster.first_worker();
     let before = series(
         &cluster,
         &node,
@@ -153,7 +143,7 @@ fn a_digest_the_node_does_not_hold_falls_through_in_under_25_ms_at_p99() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_pull_goes_through_the_mirror() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(1);
+    let node = cluster.second_worker();
     sh(
         &cluster,
         &node,
@@ -177,7 +167,7 @@ fn a_pull_goes_through_the_mirror() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn the_mirror_metrics_are_exported() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(0);
+    let node = cluster.first_worker();
     let text = sh(&cluster, &node, "curl -sf http://127.0.0.1:7482/metrics");
     for name in [
         r#"speculaire_mirror_requests_total{kind="blob",result="served"}"#,
