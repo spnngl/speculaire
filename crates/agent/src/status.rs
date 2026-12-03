@@ -1,15 +1,18 @@
-//! The plain-HTTP listener on `metrics.address`: `/livez`, `/readyz` and `/metrics` (D42, D45).
+//! The plain-HTTP listener on `metrics.address`: `/livez`, `/readyz` and `/metrics` (D42, D45), and
+//! `/debug/pprof/profile` with `debug.pprof` (D237).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use metrics_exporter_prometheus::PrometheusHandle;
 
+use crate::config::Debugging;
+use crate::profile;
 use crate::telemetry::Runtime;
 
 /// The content type of the protobuf exposition, as the exporter's own listener sends it
@@ -23,6 +26,7 @@ pub struct Status {
     mirror: AtomicBool,
     reflector: AtomicBool,
     nri: AtomicBool,
+    pprof: AtomicBool,
     metrics: PrometheusHandle,
     runtime: Runtime,
 }
@@ -37,6 +41,7 @@ impl Status {
             mirror: AtomicBool::new(false),
             reflector: AtomicBool::new(!reflector),
             nri: AtomicBool::new(false),
+            pprof: AtomicBool::new(false),
             metrics,
             runtime: Runtime::new(),
         }
@@ -67,6 +72,11 @@ impl Status {
             && self.nri.load(Ordering::Relaxed)
     }
 
+    /// Serves `/debug/pprof/profile` or answers it 404, from now on: `debug.pprof` is a live key (D237).
+    pub fn apply(&self, debug: &Debugging) {
+        self.pprof.store(debug.pprof, Ordering::Relaxed);
+    }
+
     /// Makes `/readyz` answer 503 from now on (D39).
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
@@ -79,7 +89,30 @@ pub fn router(status: Arc<Status>) -> Router {
         .route("/livez", get(|| async { StatusCode::OK }))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
+        .route("/debug/pprof/profile", get(pprof))
         .with_state(status)
+}
+
+/// A CPU profile of `seconds`, as Go's `net/http/pprof` serves it; 404 without `debug.pprof`, 409 while another runs.
+async fn pprof(State(status): State<Arc<Status>>, uri: Uri) -> Response {
+    if !status.pprof.load(Ordering::Relaxed) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(duration) = profile::duration(uri.query()) else {
+        let message = format!(
+            "seconds is a whole number from 1 to {}",
+            profile::MAX_SECONDS
+        );
+        return (StatusCode::BAD_REQUEST, message).into_response();
+    };
+    match profile::cpu(duration).await {
+        Ok(body) => ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response(),
+        Err(err @ profile::Error::Busy) => (StatusCode::CONFLICT, err.to_string()).into_response(),
+        Err(err) => {
+            tracing::warn!(error = %err, "no CPU profile");
+            (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response()
+        }
+    }
 }
 
 async fn readyz(State(status): State<Arc<Status>>) -> StatusCode {

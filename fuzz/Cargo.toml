@@ -288,6 +288,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "profile_query"
+path = "fuzz_targets/profile_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "policy"
 path = "fuzz_targets/policy.rs"
 test = false

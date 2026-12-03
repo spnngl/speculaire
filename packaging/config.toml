@@ -157,6 +157,10 @@
 # The share of traces sent, in percent. Restart only.
 #sample_percent = 100
 
+[debug]
+# Whether the metrics listener serves a CPU profile at /debug/pprof/profile, to anyone who reaches it (D237).
+#pprof = false
+
 [shutdown]
 # How long in-flight transfers may finish after SIGTERM (D39).
 #drain_timeout = 10

@@ -1020,7 +1020,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** every milestone is done, yet `speculaire_artifact_fetches_total` and `speculaire_artifact_store_bytes` kept their `M4` cell after M4 built them, so neither test covered them. A mark that must be removed by hand hides a metric from both tests when forgotten. A metric's labels are agreed in its decision before the code, which the catalog only repeats.
 - **Revisit when:** —
 
-## D230: No profiler in the agent; node profiles come from perf or an eBPF profiler (amends D116)
+## D230: No profiler in the agent; node profiles come from perf or an eBPF profiler (amends D116; amended by D237)
 
 - **Decision:**
   - The agent links no profiler and serves no `/debug/pprof`. A node's CPU profile comes from outside the process, through the frame pointers D116 keeps: `perf record --call-graph fp -p <pid>`, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf` (`docs/operations.md` § Profiling).
@@ -1080,3 +1080,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A shared cluster has nodes that are not the bench's. Kubernetes' `PodNodeSelector` acts on pods only: a DaemonSet's controller schedules by its template, and its rollout would wait for pods it cannot place.
   - An admission policy is the API server's own and needs no webhook to run; the bench owns it for its run only.
 - **Revisit when:** the measuring tool takes a node selector, or a cluster runs an API server without `MutatingAdmissionPolicy` (Kubernetes 1.36 serves it as v1).
+
+
+## D237: `debug.pprof` serves a CPU profile at `/debug/pprof/profile` (amends D42, D230)
+
+- **Decision:**
+  - With `debug.pprof = true`, a live key (D47), the status listener (D42) answers `GET /debug/pprof/profile?seconds=N` with a CPU profile of the whole agent, as a gzipped `perftools.profiles.Profile`, which `go tool pprof`, Parca and Pyroscope read. `seconds` is 30 by default, from 1 to 120, else 400; a profile asked while one runs gets 409. With `false`, the default, the path answers 404, and nothing of the profiler exists: its `SIGPROF` handler and timer live only while a profile runs.
+  - The `pprof` crate samples at 99 Hz on the frame pointers D116 keeps. The agent writes the protobuf itself, on the workspace's `prost`, and gzips it with `flate2`, rather than take `pprof`'s `prost-codec`. No index page, and no heap profile: the musl binaries allocate with mimalloc (D217), which `pprof` does not see.
+  - Function names come from the binary's symbol table, as an outside profiler's do (D230): the image of spnngl/images keeps it, and a stripped binary's profile names no function. The walk starts at the interrupted function's return address, so a sample counts in that function's caller.
+- **Because:**
+  - The user asked for an option to turn `/debug/pprof` on: a profile over the port Prometheus already reaches, where neither perf nor an eBPF profiler may run on the node.
+  - It costs the static musl binaries 0.34 MB on aarch64, 2.0 % (17.43 MB to 17.78 MB in CI's artifacts), and 0.37 MB on x86_64, 1.8 % (20.33 MB to 20.70 MB), and 25 crates new to `Cargo.lock`: `pprof`, `backtrace` and its symbolizer (`addr2line`, `gimli`, `object`), `symbolic-demangle`, `findshlibs`, a second `nix` (0.26) and `flate2`. With `prost-codec` it was 40, among them a second `prost` (0.12) and `prost-build`.
+  - Live and off by default: a node is profiled without a restart, and pays nothing until then. The first profile allocates `pprof`'s sample table, about 18 MB, which stays with the parsed symbol table until the agent restarts, and needs a writable temporary directory for the samples that table evicts: the unit's `PrivateTmp`, an `emptyDir` on `/tmp` in a pod.
+  - D42's listener has no authentication: while on, anyone who reaches it can make the agent sample itself for up to two minutes at a time, and read its function names (`docs/security.md`).
+- **Revisit when:** a user needs heap, lock or wall-clock profiles, or the status listener gets authentication.
