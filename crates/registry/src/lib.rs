@@ -12,5 +12,5 @@ pub mod link;
 pub mod retry_after;
 pub mod token;
 
-pub use client::{Client, Error, Request, Response};
+pub use client::{Client, Error, HEADER_TIMEOUT, Request, Response};
 pub use retry_after::Refusal;
