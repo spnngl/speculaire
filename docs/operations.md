@@ -207,6 +207,10 @@ kubelet retries a rejected container creation with a backoff, and each retry is 
 
 The agent has no profiling endpoint (D230). Its Linux binaries keep frame pointers, so a profiler outside it walks its stacks: `perf record --call-graph fp -p "$(pidof speculaire)" -- sleep 30` on the node, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf`. Release binaries are stripped: for function names, run a build with `CARGO_PROFILE_RELEASE_STRIP=debuginfo`. `just profile` does all of it on a laptop (D116).
 
+## Tracing
+
+Set `trace.endpoint` to an OpenTelemetry collector's OTLP/gRPC port, such as `"http://localhost:4317"`, and restart: the agent sends it every span of "Logs and audit" with its fields, whatever `log.filter` says, and no log line (D233). The exporter has no TLS, so run the collector on the node or as a DaemonSet with a host port. `trace.sample_percent` keeps that share of the traces; lower it on a large cluster. Each span names `service.name = speculaire`, `host.name` and `speculaire.role`; `OTEL_RESOURCE_ATTRIBUTES=k8s.cluster.name=prod` in the agent's environment adds more. While the collector is down or behind, up to 2,048 spans wait and the newest are dropped.
+
 ## Stopping
 
 `systemctl stop speculaire` runs D39's steps in order (D177):

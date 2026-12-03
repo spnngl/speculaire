@@ -150,6 +150,13 @@
 # Whether audit events are written, whatever log.filter says (D37).
 #enabled = false
 
+[trace]
+# The http:// URL of the OpenTelemetry collector that the agent's spans are sent to over OTLP/gRPC, without TLS; "" sends
+# none (D233). Restart only.
+#endpoint = ""
+# The share of traces sent, in percent. Restart only.
+#sample_percent = 100
+
 [shutdown]
 # How long in-flight transfers may finish after SIGTERM (D39).
 #drain_timeout = 10

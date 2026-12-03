@@ -284,6 +284,20 @@ pub(crate) const KEYS: &[(&str, &[&str])] = &[
     ),
     ("log.timings", &["false", "true", r#""true""#, "1"]),
     ("audit.enabled", &["false", "true", r#""true""#, "1"]),
+    (
+        "trace.endpoint",
+        &[
+            r#""""#,
+            r#""http://localhost:4317""#,
+            r#""https://collector:4317""#,
+            r#""http://collector:4317/v1""#,
+            r#""http://user@collector:4317""#,
+        ],
+    ),
+    (
+        "trace.sample_percent",
+        &["1", "0", "100", "101", "-1", r#""1""#],
+    ),
     ("shutdown.drain_timeout", SPANS),
 ];
 

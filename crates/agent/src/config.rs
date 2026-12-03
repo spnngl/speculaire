@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use speculaire_reflect::prewarm::Plan;
 use speculaire_verify::Glob;
 pub use value::{
-    Absolute, ByteSize, Interval, InvalidValue, LogFilter, Loopback, MaxUploads, NodeName,
-    PeerAddress, PeerZone, Percent, PrewarmImages, ReflectorUrl, RegistryName, Span, TrustedRoot,
-    TufUrl,
+    Absolute, ByteSize, CollectorUrl, Interval, InvalidValue, LogFilter, Loopback, MaxUploads,
+    NodeName, PeerAddress, PeerZone, Percent, PrewarmImages, ReflectorUrl, RegistryName, Span,
+    TrustedRoot, TufUrl,
 };
 
 /// Where the agent reads its settings when `--config` names no other file (D30).
@@ -60,6 +60,8 @@ pub struct Config {
     pub log: Log,
     /// `[audit]`: the audit log (D37).
     pub audit: Audit,
+    /// `[trace]`: spans sent to an OpenTelemetry collector (D233).
+    pub trace: Trace,
     /// `[shutdown]`: how the agent stops (D39).
     pub shutdown: Shutdown,
 }
@@ -159,6 +161,10 @@ impl Config {
                 timings: _,
             },
             audit: Audit { enabled: _ },
+            trace: Trace {
+                endpoint,
+                sample_percent,
+            },
             shutdown: Shutdown { drain_timeout: _ },
         } = self;
         let mut kept = Vec::new();
@@ -264,6 +270,18 @@ impl Config {
             "reflector.listen",
             listen,
             &running.reflector.listen,
+        );
+        keep(
+            &mut kept,
+            "trace.endpoint",
+            endpoint,
+            &running.trace.endpoint,
+        );
+        keep(
+            &mut kept,
+            "trace.sample_percent",
+            sample_percent,
+            &running.trace.sample_percent,
         );
         kept
     }
@@ -718,6 +736,25 @@ impl Default for Log {
 pub struct Audit {
     /// Whether audit events are written (D37).
     pub enabled: bool,
+}
+
+/// `[trace]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Trace {
+    /// The collector that spans are sent to over OTLP/gRPC; none sends no span (D233).
+    pub endpoint: Restart<CollectorUrl>,
+    /// The share of traces sent.
+    pub sample_percent: Restart<Percent>,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Self {
+            endpoint: Restart(CollectorUrl::default()),
+            sample_percent: Restart(Percent::new(100).expect("100 is a percent")),
+        }
+    }
 }
 
 /// `[shutdown]`.
