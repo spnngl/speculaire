@@ -83,7 +83,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 
 | Metric | Type | Labels | Runtime | Meaning |
 |---|---|---|---|---|
-| `speculaire_build_info` | gauge | `version`, `runtime` = `containerd`\|`cri-o`, `runtime_version`, `nri_version` | both | 1 for the versions in use; the last three are empty until NRI's `Configure`, and a series a later `Configure` replaced is 0 (D68, D168); `nri_version` stays empty when NRI gives none and infers none, as on CRI-O 1.35 and 1.36 |
+| `speculaire_build_info` | gauge | `version`, `runtime` = `containerd`\|`cri-o`, `runtime_version`, `nri_version` | both | 1 for the versions in use, from NRI's first `Configure`; a series a later `Configure` replaced is 0 (D68, D168); `nri_version` stays empty when NRI gives none and infers none, as on CRI-O 1.35 and 1.36 |
 | `speculaire_runtime_alive_tasks` | gauge | — | both | Tasks alive in the agent's async runtime, read at each scrape |
 | `speculaire_runtime_global_queue_depth` | gauge | — | both | Tasks waiting in the async runtime's global queue, read at each scrape: above zero for long, the workers cannot keep up |
 | `speculaire_config_reload_failures_total` | counter | — | both | Reloads rejected, of the agent's config or of the node's registry config, which the previous one then serves, and registry config reloads that left a credential, certificate or key file out, once per reload, and reads of the kubelet certificate or the cluster CA that failed, once per file (D30, D91, D92, D95, D154) |
