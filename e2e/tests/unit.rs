@@ -139,6 +139,8 @@ fn every_scraped_metric_is_in_the_catalog() {
     let catalog = e2e::catalog::rows().unwrap();
     for node in cluster.nodes().unwrap() {
         let node = node.name;
+        // `speculaire_build_info` exists from NRI's first `Configure` (D168).
+        cluster.wait_ready(&node).unwrap();
         // The protobuf exposition, the only one with native histograms (D34).
         let exposition = cluster.exposition(&node).unwrap().unwrap();
         let names = e2e::node::families(&exposition).unwrap();

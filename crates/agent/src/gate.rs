@@ -63,7 +63,7 @@ impl Gate {
             runtime,
             decider: Arc::clone(&decider),
             status,
-            versions: Mutex::new(Versions::default()),
+            versions: Mutex::new(None),
             path: Mutex::new(None),
             refused: Notify::new(),
             synchronized,
@@ -175,8 +175,8 @@ struct Plugin {
     /// Decides each container, through the image identity the node's runtime gives (D169, D172).
     decider: Arc<Decider>,
     status: Arc<Status>,
-    /// The versions `speculaire_build_info` names: empty until the first `Configure` (D61, D168).
-    versions: Mutex<Versions>,
+    /// The versions `speculaire_build_info` names: none until the first `Configure` (D168).
+    versions: Mutex<Option<Versions>>,
     /// The path `speculaire_identity_path` names: none until the first `Configure` (D170).
     path: Mutex<Option<&'static str>>,
     /// Notified when `Configure` names a runtime that is not the node's.
@@ -215,10 +215,12 @@ impl Plugin {
             .versions
             .lock()
             .expect("no thread panics holding the versions");
-        if *named != versions {
-            telemetry::build_info(&named).set(0);
+        if named.as_ref() != Some(&versions) {
+            if let Some(before) = &*named {
+                telemetry::build_info(before).set(0);
+            }
             telemetry::build_info(&versions).set(1);
-            *named = versions;
+            *named = Some(versions);
         }
     }
 

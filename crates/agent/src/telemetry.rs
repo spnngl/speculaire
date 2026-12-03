@@ -90,8 +90,6 @@ pub fn install() -> anyhow::Result<PrometheusHandle> {
         .map_err(|_| anyhow::anyhow!("a metrics recorder is already installed"))?;
 
     describe();
-    // The runtime, its version and NRI's come from NRI's `Configure` (D9, D68); empty until then.
-    build_info(&Versions::default()).set(1);
     gauge!(NRI_CONNECTED).set(0);
     counter!(CONFIG_RELOAD_FAILURES).absolute(0);
     for result in ["loaded", "discarded"] {
@@ -113,7 +111,7 @@ pub fn install() -> anyhow::Result<PrometheusHandle> {
 }
 
 /// The runtime versions `speculaire_build_info` names, as NRI's `Configure` gives them (D68).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Versions {
     /// `containerd` or `cri-o`.
     pub(crate) runtime: &'static str,

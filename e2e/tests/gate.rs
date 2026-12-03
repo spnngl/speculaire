@@ -300,9 +300,7 @@ fn readyz_is_503_until_the_gate_registers_and_build_info_names_the_runtime() {
     worker.cluster.restart_agent(&worker.node).unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(worker.sh(&format!("{STATE}; state")).trim(), "503 0");
-    let version = env!("CARGO_PKG_VERSION");
-    let empty = format!(r#"version="{version}",runtime="",runtime_version="",nri_version=""}}"#);
-    assert_eq!(worker.build_info(), [format!("{empty} 1")]);
+    assert_eq!(worker.build_info(), Vec::<String>::new());
 
     worker.sh(&format!("ln -s {NRI_SOCKET} {HELD}"));
     let start = Instant::now();
@@ -316,11 +314,10 @@ fn readyz_is_503_until_the_gate_registers_and_build_info_names_the_runtime() {
     let release = worker.cluster.release();
     let runtime = worker.cluster.runtime();
     let info = worker.build_info();
-    assert!(info.contains(&format!("{empty} 0")), "{info:?}");
-    let named: Vec<&String> = info.iter().filter(|s| s.ends_with(" 1")).collect();
-    let [named] = named.as_slice() else {
-        panic!("not one series at 1: {info:?}")
+    let [named] = info.as_slice() else {
+        panic!("not one series: {info:?}")
     };
+    let version = env!("CARGO_PKG_VERSION");
     let prefix = format!(
         r#"version="{version}",runtime="{}",runtime_version=""#,
         runtime.scheme()

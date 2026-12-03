@@ -268,14 +268,14 @@ fn the_gate_registers_again_at_once_and_within_2_s_of_a_runtime_that_comes_back(
     let version = env!("CARGO_PKG_VERSION");
     // The recorder is the process's: the series of the tests before are there too.
     let series = agent.build_info();
-    for want in [
-        format!(r#"version="{version}",runtime="",runtime_version="",nri_version=""}} 0"#),
-        format!(
-            r#"version="{version}",runtime="containerd",runtime_version="v2.4.2",nri_version="v0.12.3"}} 1"#
-        ),
-    ] {
-        assert!(series.contains(&want), "{want} not in {series:?}");
-    }
+    let want = format!(
+        r#"version="{version}",runtime="containerd",runtime_version="v2.4.2",nri_version="v0.12.3"}} 1"#
+    );
+    assert!(series.contains(&want), "{want} not in {series:?}");
+    assert!(
+        !series.iter().any(|s| s.contains(r#"runtime="""#)),
+        "no series before Configure: {series:?}"
+    );
 
     // The runtime closes the connection: the gate registers again at once. Meanwhile `gate.wait` became half of
     // the oracle's 2 s request timeout: the new `Configure` logs both, and the gate stays registered (Q5).
