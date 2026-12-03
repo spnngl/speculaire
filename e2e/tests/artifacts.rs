@@ -12,13 +12,13 @@ use std::net::SocketAddr;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use e2e::Cluster;
 use e2e::balancer::PORT;
 use e2e::logs::tail;
 use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::KUBELET;
 use e2e::registry::PASSWORD;
 use e2e::upstream::{Digest, Kind, Request, SIGNED, UNSIGNED, Upstream};
+use e2e::{Cluster, until};
 use serde_json::Value;
 
 const STORE: &str = "/var/lib/speculaire/artifacts";
@@ -211,20 +211,17 @@ impl Worker {
     /// announced its artifacts (D152).
     fn listed(&self, root: &Digest) {
         let mark = format!("{STORE}/fetched/sha256/{}", root.hex());
-        let start = Instant::now();
-        while self
-            .cluster
-            .exec_output(&self.name, &["test", "-e", &mark])
-            .unwrap()
-            .success
-        {
-            assert!(
-                start.elapsed() < WITHIN,
-                "{} does not list {root}",
-                self.name
-            );
-            sleep(Duration::from_millis(100));
-        }
+        until(
+            WITHIN,
+            || format!("{} does not list {root}", self.name),
+            || {
+                !self
+                    .cluster
+                    .exec_output(&self.name, &["test", "-e", &mark])
+                    .unwrap()
+                    .success
+            },
+        );
     }
 
     /// The digests of `expected` the worker's store holds.

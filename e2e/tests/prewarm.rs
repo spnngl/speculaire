@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use e2e::logs::Entry;
 use e2e::prewarm::{Prewarm, SEEDS};
 use e2e::upstream::{Digest, Kind, Upstream};
-use e2e::{Cluster, IpFamily, Runtime};
+use e2e::{Cluster, IpFamily, Runtime, until};
 
 /// How long after the write every node holds the image, the reflectors polling their config every second (§ M7,
 /// question 9).
@@ -93,24 +93,13 @@ fn counter(cluster: &Cluster, node: &str, series: &str) -> u64 {
     value.to_string().parse().unwrap()
 }
 
-/// Waits until `done`, at most `within`; `what` says what did not happen.
-fn wait(within: Duration, what: &dyn Fn() -> String, done: &mut dyn FnMut() -> bool) {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < within, "after {within:?}: {}", what());
-        std::thread::sleep(Duration::from_millis(250));
-    }
-}
-
 /// Waits until the runtime of each of `nodes` lists `reference`, at most [`WITHIN`] after `since`; how long after
 /// `since` the last did.
 fn held(cluster: &Cluster, nodes: &[&str], reference: &str, since: Instant) -> Duration {
     for node in nodes {
         let within = WITHIN.saturating_sub(since.elapsed());
         let what = || format!("{node} does not hold {reference}");
-        wait(within, &what, &mut || {
-            cluster.lists(node, reference).unwrap()
-        });
+        until(within, what, || cluster.lists(node, reference).unwrap());
     }
     since.elapsed()
 }
@@ -170,7 +159,7 @@ fn an_image_written_into_prewarm_images_is_held_everywhere_within_30_s_with_its_
     for (node, before) in nodes.iter().zip(before) {
         let pulled = || counter(&cluster, node, PULLED);
         let what = || format!("{node} counts {} pulls, not {}", pulled(), before + 1);
-        wait(Duration::from_secs(5), &what, &mut || pulled() > before);
+        until(Duration::from_secs(5), what, || pulled() > before);
         assert_eq!(pulled(), before + 1, "{node}");
     }
     let gets = upstream.blob_gets_by_node(&image, &nodes, 0).unwrap();
@@ -230,16 +219,14 @@ fn a_reflector_restarted_mid_wave_leaves_the_other_to_release_and_resends_nothin
     let up = streams(&cluster, &restarted);
     let written = prewarm.write(&[reference], SEEDS, SEED_TIMEOUT).unwrap();
     let what = || format!("{restarted} sent no seed {reference}");
-    wait(WITHIN, &what, &mut || {
+    until(WITHIN, what, || {
         counter(&cluster, &restarted, SENT_SEED) > seeded
     });
     cluster.restart_agent(&restarted).unwrap();
     let restart = Instant::now();
     cluster.wait_ready(&restarted).unwrap();
     let what = || format!("{restarted} streams to no reflector since its restart");
-    wait(WITHIN, &what, &mut || {
-        streams(&cluster, &restarted) >= up + 2
-    });
+    until(WITHIN, what, || streams(&cluster, &restarted) >= up + 2);
     drop(slow);
     let all: Vec<&str> = nodes.iter().map(String::as_str).collect();
     let took = held(&cluster, &all, reference, written);
@@ -261,10 +248,10 @@ fn a_reflector_restarted_mid_wave_leaves_the_other_to_release_and_resends_nothin
             sent()
         )
     };
-    wait(
+    until(
         Duration::from_secs(90).saturating_sub(restart.elapsed()),
-        &what,
-        &mut || sent() >= 3,
+        what,
+        || sent() >= 3,
     );
     eprintln!(
         "{reference}: {restarted} sent it again {:?} after its restart",
@@ -272,7 +259,7 @@ fn a_reflector_restarted_mid_wave_leaves_the_other_to_release_and_resends_nothin
     );
     for (node, dropped) in nodes.iter().zip(dropped) {
         let what = || format!("{node} dropped no second {reference}");
-        wait(Duration::from_secs(5), &what, &mut || {
+        until(Duration::from_secs(5), what, || {
             counter(&cluster, node, DROPPED) > dropped
         });
         assert_eq!(prewarmed(&cluster, node, reference), 1, "{node}");
@@ -339,7 +326,7 @@ fn a_seed_that_reaches_neither_upstream_nor_peers_holds_its_round_until_seed_tim
     // Each reflector runs its own wave, which may start a poll and a resolution later.
     for (reflector, before) in reflectors.iter().zip(timed_out) {
         let what = || format!("{reflector} timed no round out");
-        wait(Duration::from_secs(5), &what, &mut || {
+        until(Duration::from_secs(5), what, || {
             counter(&cluster, reflector, TIMED_OUT) > before
         });
     }
@@ -351,7 +338,7 @@ fn a_seed_that_reaches_neither_upstream_nor_peers_holds_its_round_until_seed_tim
     drop(rules);
     let unblocked = Instant::now();
     let what = || format!("{blocked} does not hold {reference}");
-    wait(Duration::from_secs(70), &what, &mut || {
+    until(Duration::from_secs(70), what, || {
         cluster.lists(&blocked, reference).unwrap()
     });
     eprintln!(
@@ -367,7 +354,7 @@ fn pins(cluster: &Cluster, node: &str, reference: &str, pinned: bool, within: Du
         let state = if pinned { "does not pin" } else { "still pins" };
         format!("{node} {state} {reference}")
     };
-    wait(within, &what, &mut || {
+    until(within, what, || {
         cluster.pinned(node).unwrap().contains(reference) == pinned
     });
 }
@@ -591,7 +578,7 @@ fn on_containerd_a_seed_that_holds_the_layers_of_an_image_without_their_blobs_re
             before + u64::try_from(missing.len()).unwrap()
         )
     };
-    wait(Duration::from_secs(5), &what, &mut || refetched() > before);
+    until(Duration::from_secs(5), what, || refetched() > before);
     assert_eq!(refetched(), before + u64::try_from(missing.len()).unwrap());
     for digest in missing {
         let path = cluster.blob_path(digest);

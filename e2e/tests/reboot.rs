@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use e2e::{Cluster, Failure, Runtime, validator};
+use e2e::{Cluster, Failure, Runtime, until, validator};
 use jiff::Timestamp;
 use serde_json::Value;
 
@@ -166,18 +166,22 @@ impl<'a> Required<'a> {
             )
             .unwrap();
         for pod in [POD.to_owned(), format!("{POD}-{node}")] {
-            wait_until(&format!("{node}: {pod}"), || {
-                cluster
-                    .kubectl(&[
-                        "wait",
-                        "--namespace",
-                        "default",
-                        "--for=condition=Ready",
-                        &format!("pod/{pod}"),
-                        "--timeout=60s",
-                    ])
-                    .is_ok()
-            });
+            until(
+                Duration::from_secs(90),
+                || format!("{node}: {pod} is not ready"),
+                || {
+                    cluster
+                        .kubectl(&[
+                            "wait",
+                            "--namespace",
+                            "default",
+                            "--for=condition=Ready",
+                            &format!("pod/{pod}"),
+                            "--timeout=60s",
+                        ])
+                        .is_ok()
+                },
+            );
         }
         required
     }
@@ -340,12 +344,4 @@ fn rejections(cluster: &Cluster, since: Timestamp) -> BTreeMap<String, u64> {
         }
     }
     rejections
-}
-
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(90);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}: not after 90 s");
-        std::thread::sleep(Duration::from_secs(1));
-    }
 }

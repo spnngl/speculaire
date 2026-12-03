@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
-use e2e::IpFamily;
 use e2e::node::CONFIG;
 use e2e::upstream::Kind;
+use e2e::{IpFamily, until};
 use peers::Nodes;
 
 const LABEL: &str = "topology.kubernetes.io/zone";
@@ -41,16 +41,6 @@ const SAVED: &str = "/etc/speculaire/config.toml.zones";
 const SIZE: u32 = 1 << 20;
 /// How long after the write every node holds a prewarmed image (D188).
 const PREWARMED: Duration = Duration::from_secs(30);
-
-/// Waits until `done`, at most `within`; `what` says what did not happen. Returns how long it took.
-fn until(within: Duration, what: impl Fn() -> String, mut done: impl FnMut() -> bool) -> Duration {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < within, "after {within:?}: {}", what());
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    start.elapsed()
-}
 
 /// The three nodes with their configs saved; dropping it removes every zone label, puts the configs back and has
 /// each agent read its node again, so that it ends with no zone.

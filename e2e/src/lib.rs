@@ -12,6 +12,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::str::FromStr;
+use std::time::{Duration, Instant};
 
 pub mod balancer;
 pub mod catalog;
@@ -278,6 +279,24 @@ impl Cluster {
             })
             .collect())
     }
+}
+
+/// Waits until `done`, at most `within`, and returns when it held; `what` says what did not happen.
+///
+/// # Panics
+///
+/// After `within`, with `what`.
+pub fn until(
+    within: Duration,
+    what: impl Fn() -> String,
+    mut done: impl FnMut() -> bool,
+) -> Instant {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < within, "after {within:?}: {}", what());
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Instant::now()
 }
 
 /// What a command run in a node left: its exit status and both streams.
