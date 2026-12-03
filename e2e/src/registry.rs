@@ -487,7 +487,7 @@ pub struct Proxy {
     name: String,
 }
 
-const PROXY_SCRIPT: &str = r#"import http.client, http.server, os, re, socketserver, threading, time
+const PROXY_SCRIPT: &str = r#"import http.client, http.server, os, re, socketserver, sys, threading, time
 
 HOST, _, PORT = os.environ["UPSTREAM"].partition(":")
 PORT = PORT or "80"
@@ -520,18 +520,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    # The registry's combined log format, which `Request::parse` reads.
+    # The registry's combined log format, which `Request::parse` reads, in one write: `print` writes the line and its
+    # end apart, and two threads' lines interleave.
     def log_request(self, code="-", size="-"):
-        print(
-            '%s - - [%s] "%s" %d - "" "%s"'
+        sys.stdout.write(
+            '%s - - [%s] "%s" %d - "" "%s"\n'
             % (
                 self.client_address[0],
                 self.log_date_time_string(),
                 self.requestline,
                 int(code),
                 self.headers.get("User-Agent", ""),
-            ),
-            flush=True,
+            )
         )
 
     def do_GET(self):
