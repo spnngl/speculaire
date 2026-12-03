@@ -19,12 +19,17 @@ spec:
         resources: [daemonsets]
   failurePolicy: Fail
   reinvocationPolicy: Never
+  variables:
+    - name: labels
+      expression: '@labels@'
   mutations:
-    - patchType: ApplyConfiguration
-      applyConfiguration:
+    # nodeSelector is an atomic map, which an ApplyConfiguration cannot merge into: a JSON patch adds each label.
+    - patchType: JSONPatch
+      jsonPatch:
         expression: >-
-          Object{spec: Object.spec{template: Object.spec.template{spec: Object.spec.template.spec{
-          nodeSelector: @labels@}}}}
+          (has(object.spec.template.spec.nodeSelector) ? [] : [JSONPatch{op: "add",
+          path: "/spec/template/spec/nodeSelector", value: {}}]) + variables.labels.map(k, JSONPatch{op: "add",
+          path: "/spec/template/spec/nodeSelector/" + jsonpatch.escapeKey(k), value: variables.labels[k]})
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
@@ -52,11 +57,16 @@ spec:
         resources: [pods]
   failurePolicy: Fail
   reinvocationPolicy: Never
+  variables:
+    - name: labels
+      expression: '@labels@'
   mutations:
-    - patchType: ApplyConfiguration
-      applyConfiguration:
+    - patchType: JSONPatch
+      jsonPatch:
         expression: >-
-          Object{spec: Object.spec{nodeSelector: @labels@}}
+          (has(object.spec.nodeSelector) ? [] : [JSONPatch{op: "add", path: "/spec/nodeSelector", value: {}}]) +
+          variables.labels.map(k, JSONPatch{op: "add", path: "/spec/nodeSelector/" + jsonpatch.escapeKey(k),
+          value: variables.labels[k]})
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
