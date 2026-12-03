@@ -1199,10 +1199,7 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
     lap("exempt and unmatched");
 
     // Read before the agent restarts, which empties its histograms.
-    if latency(&worker) == "annotation" {
-        mismatch(&worker, &runnable, &unsigned);
-        lap("mismatch");
-    }
+    let path = latency(&worker);
 
     enforced.set(
         r#"/^\[gate.exempt\]/,/^\[/ s/^namespaces = \["kube-system"\]$/namespaces = []/"#,
@@ -1210,6 +1207,10 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
     );
     create(&worker, "kube-system", "speculaire-e2e-exempt", &signed);
     rejected(&worker, "kube-system", "speculaire-e2e-exempt", "unmatched");
+    if path == "annotation" {
+        mismatch(&worker, &runnable, &unsigned);
+        lap("mismatch");
+    }
     enforced.set(
         r#"/^\[gate\]/,/^\[/ s/^#unmatched = "deny"$/unmatched = "allow"/"#,
         r#"unmatched = "allow""#,
@@ -1346,7 +1347,7 @@ fn another_name(enforced: &Enforced<'_>, host: &str, unsigned: &str) {
 
 /// On containerd 2.3, a container whose image name another image took after the kubelet resolved it, as a retag between
 /// the pull and the creation does, is rejected (D15, D170). The container is created as the kubelet creates it: from
-/// the image ID, naming the image as the pod spec does.
+/// the image ID, naming the image as the pod spec does, in [`KUBE_PROXY`]'s pod: run while `kube-system` is not exempt.
 fn mismatch(worker: &Worker, a: &str, b: &str) {
     assert!(remove(worker, a) && remove(worker, b));
     let dir = "/tmp/speculaire-e2e-mismatch";
@@ -1355,14 +1356,13 @@ fn mismatch(worker: &Worker, a: &str, b: &str) {
          crictl inspecti -o go-template --template '{{{{.status.id}}}}' {a}"
     ));
     let id = id.trim();
-    let pod = r#"{"metadata":{"name":"speculaire-e2e-mismatch","namespace":"default","uid":"speculaire-e2e-mismatch"},"linux":{"cgroup_parent":"speculaire-e2e.slice"}}"#;
+    let pod = r#"{"metadata":{"name":"speculaire-e2e-mismatch","namespace":"default","uid":"speculaire-e2e-mismatch"}}"#;
     let container = format!(
-        r#"{{"metadata":{{"name":"mismatch"}},"image":{{"image":"{id}","user_specified_image":"{a}"}},"command":["sleep","3600"],"linux":{{}}}}"#
+        r#"{{"metadata":{{"name":"mismatch"}},"image":{{"image":"{id}","user_specified_image":"{a}"}},"command":["sleep","3600"],"linux":{{"security_context":{{"namespace_options":{{"pid":1}}}}}}}}"#
     );
     let sandbox = worker.sh(&format!(
-        "crictl pods -q --name speculaire-e2e-mismatch | xargs -r -n1 crictl rmp -f >/dev/null 2>&1; mkdir -p {dir} && \
-         printf '%s' '{pod}' > {dir}/pod.json && printf '%s' '{container}' > {dir}/container.json && \
-         crictl runp {dir}/pod.json && ctr -n k8s.io images tag --force {b} {a} >/dev/null"
+        "mkdir -p {dir} && printf '%s' '{pod}' > {dir}/pod.json && printf '%s' '{container}' > {dir}/container.json && \
+         ctr -n k8s.io images tag --force {b} {a} >/dev/null && {KUBE_PROXY}"
     ));
     let sandbox = sandbox.trim();
     // The agent follows the retag by containerd's events: a container created before it is removed, and made again.
@@ -1380,16 +1380,17 @@ fn mismatch(worker: &Worker, a: &str, b: &str) {
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    // Cleanup only: the CNI plugin may fail to tear the sandbox network down at once ("failed to delete \"eth0\": no
-    // such device", run 46178911838), so removal is retried and a sandbox left behind fails nothing; the next run
-    // removes it by name.
-    worker.sh(&format!(
-        "rm -rf {dir}; for _ in 1 2 3 4 5; do crictl rmp -f {sandbox} >/dev/null 2>&1 && exit 0; sleep 1; done; \
-         echo \"sandbox {sandbox} left behind\" >&2"
-    ));
+    worker.sh(&format!("rm -rf {dir}"));
     assert!(refused.contains(MISMATCH), "{refused}");
     assert!(remove(worker, id) && remove(worker, b));
 }
+
+/// Prints the ID of kube-proxy's pod, which runs on every node, to create a test's containers in. The kubelet kills a
+/// pod it did not make, such as one of `crictl runp`, at its next housekeeping, every 2 s
+/// (`pkg/kubelet/kubelet_pods.go:1423`, `pkg/kubelet/kubelet.go:183` at Kubernetes v1.37.0). kube-proxy's pod has no
+/// PID namespace: give the container one.
+const KUBE_PROXY: &str =
+    "crictl pods --namespace kube-system --name kube-proxy --state ready -q | head -1";
 
 /// The validator's message for a container created while the agent is not registered.
 const MISSING: &str = r#"required plugin "speculaire" not present"#;
@@ -1418,10 +1419,9 @@ fn after_a_stop_the_first_container_in_a_running_pod_passes(worker: &Worker) {
 fn stopped_creations(worker: &Worker) -> String {
     const GAP: &str = "speculaire-e2e-gap";
     // The creations run in the stop's `docker exec`, so that no other request reaches NRI between them; listing pods and
-    // images does not reach it. In kube-proxy's pod, which runs; of the pause image, which the node holds, in a PID
-    // namespace of its own, as kube-proxy's pod has none.
+    // images does not reach it. In [`KUBE_PROXY`]'s pod, of the pause image, which the node holds.
     let creations = format!(
-        r#"pod=$(crictl pods --namespace kube-system --name kube-proxy --state ready -q | head -1)
+        r#"pod=$({KUBE_PROXY})
            image=$(crictl images -o json | grep -o '"registry.k8s.io/pause:[^"]*"' | head -1)
            printf '{{"metadata":{{"name":"{GAP}","namespace":"default","uid":"{GAP}"}}}}' >/tmp/{GAP}-pod.json
            for i in 1 2; do
