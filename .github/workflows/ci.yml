@@ -49,8 +49,11 @@ jobs:
           just-version: "1.59.0"
       # The pinned stable and nightly, before rust-cache: its key includes the rustc version.
       - run: just toolchains
+      # Caches save on main only, which pull requests restore: theirs filled the repository's 10 GB and evicted main's
+      # within half an hour, and every job missed.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # `just check` also builds fuzz/, a workspace of its own.
           workspaces: |
             .
@@ -87,6 +90,8 @@ jobs:
           just-version: "1.59.0"
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
@@ -168,6 +173,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.recipe }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-hack@${{ env.CARGO_HACK_VERSION }},cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-vet@${{ env.CARGO_VET_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
@@ -224,6 +230,8 @@ jobs:
           just-version: "1.59.0"
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}

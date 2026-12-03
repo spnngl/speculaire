@@ -65,8 +65,10 @@ jobs:
           just-version: "1.59.0"
       # The pinned stable, before rust-cache: its key includes the rustc version.
       - run: rustup toolchain install
-      # Before the artifact: restoring a cache replaces target/.
+      # Before the artifact: restoring a cache replaces target/. Saved on main only, as ci.yml's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
