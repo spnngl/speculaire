@@ -14,11 +14,11 @@ mod peers;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use e2e::Runtime;
 use e2e::balancer::PORT;
 use e2e::node::{CONFIG, PEER_PORT};
 use e2e::reflector::Holder;
 use e2e::upstream::Digest;
+use e2e::{Runtime, until};
 use peers::Nodes;
 
 const UPLOAD_BYTES: &str = "speculaire_peer_upload_bytes_total";
@@ -84,11 +84,11 @@ impl Nodes {
     /// Waits up to `within` until `node`'s peer API listens; returns how long it waited.
     fn wait_listens(&self, node: &str, within: Duration) -> Duration {
         let start = Instant::now();
-        while !self.listens(node) {
-            assert!(start.elapsed() < within, "{node}'s peer API is closed");
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        start.elapsed()
+        until(
+            within,
+            || format!("{node}'s peer API is closed"),
+            || self.listens(node),
+        ) - start
     }
 }
 

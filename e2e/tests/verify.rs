@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use e2e::logs::{Entry, Level, tail};
 use e2e::node::{CONFIG, POLICY, TRUSTED_ROOT};
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, UNSIGNED, Upstream, runnable_policy};
-use e2e::{Cluster, IpFamily, Runtime};
+use e2e::{Cluster, IpFamily, Runtime, until};
 use serde_json::Value;
 use speculaire_artifacts::store::Artifact;
 use speculaire_artifacts::testing::{self, Layout};
@@ -383,8 +383,9 @@ impl<'a> Holder<'a> {
             record,
         };
         until(
-            &|| format!("{} never discovered {reference}", holder.name),
-            &mut || holder.recorded(),
+            WITHIN,
+            || format!("{} never discovered {reference}", holder.name),
+            || holder.recorded(),
         );
         cluster.stop_agent(&holder.name).unwrap();
         let blobs: Vec<String> = case
@@ -433,21 +434,12 @@ fn first(worker: &Worker, since: SystemTime, line: &str) -> Option<Entry> {
         .find(|entry| entry.message.contains(line))
 }
 
-/// Waits until `done` holds, at most [`WITHIN`], and returns when it did; `what` names it otherwise.
-fn until(what: &dyn Fn() -> String, done: &mut dyn FnMut() -> bool) -> Instant {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < WITHIN, "{}", what());
-        sleep(Duration::from_millis(200));
-    }
-    Instant::now()
-}
-
 /// Waits until the worker's agent logs since `since` have a message holding `line`.
 fn logged(worker: &Worker, since: SystemTime, line: &str) -> Instant {
     until(
-        &|| format!("no {line:?} in:\n{}", tail(&logs(worker, since), 30)),
-        &mut || first(worker, since, line).is_some(),
+        WITHIN,
+        || format!("no {line:?} in:\n{}", tail(&logs(worker, since), 30)),
+        || first(worker, since, line).is_some(),
     )
 }
 
@@ -489,8 +481,9 @@ fn an_image_whose_artifacts_no_source_serves_is_unverifiable_until_a_peer_discov
         let _a_alone = cluster.reject_upstreams(&worker.name).unwrap();
         let pull = ["crictl", "pull", reference.as_str()];
         until(
-            &|| format!("{} never pulled from {}", worker.name, b.name),
-            &mut || cluster.exec_output(&worker.name, &pull).unwrap().success,
+            WITHIN,
+            || format!("{} never pulled from {}", worker.name, b.name),
+            || cluster.exec_output(&worker.name, &pull).unwrap().success,
         );
         let line = format!("verdict of {root} under fixtures: unverifiable: artifacts unreachable");
         let unverifiable = logged(&worker, since, &line);
@@ -507,8 +500,9 @@ fn an_image_whose_artifacts_no_source_serves_is_unverifiable_until_a_peer_discov
     cluster.stop_agent(&b.name).unwrap();
     cluster.start_agent(&b.name).unwrap();
     let discovered = until(
-        &|| format!("{} has not discovered {root}", b.name),
-        &mut || b.recorded(),
+        WITHIN,
+        || format!("{} has not discovered {root}", b.name),
+        || b.recorded(),
     );
     let allowed = logged(
         &worker,
@@ -669,7 +663,11 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
     assert!(held(), "{root} collected within its grace");
 
     // Collected as its grace ends, blobs too.
-    let collected = until(&|| format!("{root} kept after its grace"), &mut || !held());
+    let collected = until(
+        WITHIN,
+        || format!("{root} kept after its grace"),
+        || !held(),
+    );
     let left = worker.sh(&format!("ls {} 2>/dev/null; true", blobs.join(" ")));
     assert_eq!(left.trim(), "", "blobs kept after the grace");
     let after = collected - fetched;
@@ -686,8 +684,9 @@ fn a_manifest_fetched_and_never_pulled_keeps_its_artifacts_through_a_restart_unt
 /// Waits until the worker's agent logs since `since` have an error `message` whose fields hold `reason`.
 fn logged_error(worker: &Worker, since: SystemTime, message: &str, reason: &str) {
     until(
-        &|| format!("no {reason:?} in:\n{}", tail(&logs(worker, since), 30)),
-        &mut || {
+        WITHIN,
+        || format!("no {reason:?} in:\n{}", tail(&logs(worker, since), 30)),
+        || {
             logs(worker, since).iter().any(|entry| {
                 entry.level >= Some(Level::Error)
                     && entry.message == message
@@ -761,13 +760,14 @@ fn a_changed_policy_verifies_again_on_sighup_or_a_poll_and_a_refused_one_keeps_t
     };
     let wait = |verdict: &str, count: usize| {
         until(
-            &|| {
+            WITHIN,
+            || {
                 format!(
                     "not {count} {verdict} verdicts in:\n{}",
                     tail(&logs(&worker, since), 30)
                 )
             },
-            &mut || verdicts(verdict) == count,
+            || verdicts(verdict) == count,
         )
     };
     let hangup = || cluster.reload_agent(&worker.name).unwrap();
@@ -918,11 +918,15 @@ fn a_pod_runs_the_runnable_fixture_which_speculaire_verify_on_its_node_allows() 
     ready.unwrap();
     // Pulled by digest, the image escapes `rmi`, and the agent would verify it in the next test. CRI-O removes it only
     // once the kubelet has removed the pod's container.
-    until(&|| format!("{image} stays on {}", worker.name), &mut || {
-        cluster
-            .exec_output(&worker.name, &["crictl", "rmi", &image])
-            .is_ok_and(|output| output.success)
-    });
+    until(
+        WITHIN,
+        || format!("{image} stays on {}", worker.name),
+        || {
+            cluster
+                .exec_output(&worker.name, &["crictl", "rmi", &image])
+                .is_ok_and(|output| output.success)
+        },
+    );
 
     let verified = worker.sh(&format!("speculaire verify {image}; echo \"exit $?\""));
     assert!(verified.starts_with("allow\n"), "{verified}");

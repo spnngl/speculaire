@@ -19,7 +19,7 @@ use e2e::logs::{Entry, Level, tail};
 use e2e::node::{CONFIG, DropIn, POLICY, STATE};
 use e2e::prewarm::SEEDS;
 use e2e::upstream::{FIXTURES, Kind, RUNNABLE, SIGNED, UNSIGNED, runnable_policy};
-use e2e::{Cluster, IpFamily, Runtime};
+use e2e::{Cluster, IpFamily, Runtime, until};
 use speculaire_oci::chain::of_config;
 use speculaire_oci::index::Index;
 use speculaire_oci::manifest::{Children, children};
@@ -389,20 +389,17 @@ fn count(worker: &Worker, name: &str, labels: &[&str]) -> u64 {
 
 /// Waits until the agent counts a rejected verification since it started, of `image`.
 fn wait_rejected(worker: &Worker, image: &str) {
-    let start = Instant::now();
-    while count(
-        worker,
-        "speculaire_verifications_total",
-        &[r#"result="rejected""#],
-    ) == 0
-    {
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "{}: no rejected verification of {image}",
-            worker.node
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    until(
+        Duration::from_secs(60),
+        || format!("{}: no rejected verification of {image}", worker.node),
+        || {
+            count(
+                worker,
+                "speculaire_verifications_total",
+                &[r#"result="rejected""#],
+            ) > 0
+        },
+    );
 }
 
 /// Runs `pod`, a container of `image` on the worker, and waits until it is ready.
@@ -1487,18 +1484,20 @@ fn a_pod_running_before_the_agent_starts_is_verified_under_synchronize_warned_of
     worker.cluster.reset_agent(&worker.node).unwrap();
 
     let synchronized = [r#"result="rejected""#, r#"trigger="synchronize""#];
-    let start = Instant::now();
-    while count(&worker, "speculaire_verifications_total", &synchronized) == 0
-        || warnings(&worker, guard.pod).is_empty()
-    {
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "{}: no rejected verification under synchronize, or no warning: {:?}",
-            worker.node,
-            worker.series("speculaire_verifications_total")
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    until(
+        Duration::from_secs(60),
+        || {
+            format!(
+                "{}: no rejected verification under synchronize, or no warning: {:?}",
+                worker.node,
+                worker.series("speculaire_verifications_total")
+            )
+        },
+        || {
+            count(&worker, "speculaire_verifications_total", &synchronized) > 0
+                && !warnings(&worker, guard.pod).is_empty()
+        },
+    );
     // A retry or reload landing the same verdict again warns no more.
     std::thread::sleep(Duration::from_secs(2));
     let warned = warnings(&worker, guard.pod);

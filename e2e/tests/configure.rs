@@ -7,10 +7,10 @@
     reason = "the helpers of a test fail it by panicking"
 )]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use e2e::upstream::Kind;
-use e2e::{Cluster, Runtime};
+use e2e::{Cluster, Runtime, until};
 
 const MIRROR_DIR: &str = "/var/lib/speculaire/mirror";
 const CONTAINERD_SOCKET: &str = "/run/containerd/containerd.sock";
@@ -54,13 +54,8 @@ fn state(cluster: &Cluster, node: &str) -> String {
     )
 }
 
-fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(90);
-    while !ready() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        std::thread::sleep(Duration::from_millis(500));
-    }
-}
+/// How long the runtime takes at most to come back after a change.
+const BACK: Duration = Duration::from_secs(90);
 
 /// The three commands against a node, with what each wrote to stderr; each must have failed.
 fn refusals(cluster: &Cluster, node: &str) -> Vec<String> {
@@ -200,31 +195,14 @@ fn unconfigure_refuses_while_the_plugin_is_required() {
             "nri_validator_required_plugins",
         ),
     };
-    let ready = |cluster: &Cluster| {
-        wait_until("the runtime", || match cluster.runtime() {
-            Runtime::Containerd => cluster
-                .exec_output(&node, &["crictl", "version"])
-                .is_ok_and(|o| o.success),
-            Runtime::Crio => cluster
-                .exec_output(
-                    &node,
-                    &[
-                        "sh",
-                        "-c",
-                        "crictl version && crio status config | grep -q nri",
-                    ],
-                )
-                .is_ok_and(|o| o.success),
-        });
-    };
     sh(&cluster, &node, require);
-    ready(&cluster);
+    cluster.wait_runtime(&node).unwrap();
     let refused = cluster
         .exec_output(&node, &["speculaire", "unconfigure"])
         .unwrap();
     let during = state(&cluster, &node);
     sh(&cluster, &node, unrequire);
-    ready(&cluster);
+    cluster.wait_runtime(&node).unwrap();
     assert!(
         !refused.success && refused.stderr.contains(key),
         "{refused:?}"
@@ -241,26 +219,12 @@ fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeou
     }
     let node = workers(&cluster).remove(1);
     // CRI-O reads its NRI settings at start only.
-    let ready = || {
-        wait_until("CRI-O", || {
-            cluster
-                .exec_output(
-                    &node,
-                    &[
-                        "sh",
-                        "-c",
-                        "crictl version && crio status config | grep -q nri",
-                    ],
-                )
-                .is_ok_and(|o| o.success)
-        });
-    };
     sh(
         &cluster,
         &node,
         "printf '[crio.nri]\\nnri_plugin_request_timeout = \"500ms\"\\n' > /etc/crio/crio.conf.d/90-timeout.conf && systemctl restart crio",
     );
-    ready();
+    cluster.wait_runtime(&node).unwrap();
     let check = cluster
         .exec_output(&node, &["speculaire", "check-config"])
         .unwrap();
@@ -269,7 +233,7 @@ fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeou
         &node,
         "rm /etc/crio/crio.conf.d/90-timeout.conf && systemctl restart crio",
     );
-    ready();
+    cluster.wait_runtime(&node).unwrap();
     assert!(
         !check.success
             && check.stderr.contains(&format!(
@@ -334,23 +298,29 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
             &format!("{script} && systemctl restart crio"),
         );
         let want = format!("auto_reload_registries = {auto_reload}");
-        wait_until("CRI-O", || {
-            cluster
-                .exec_output(
-                    &node,
-                    &[
-                        "sh",
-                        "-c",
-                        &format!("crictl version && crio status config | grep -q '{want}'"),
-                    ],
-                )
-                .is_ok_and(|o| o.success)
-        });
+        until(
+            BACK,
+            || "CRI-O is not back".into(),
+            || {
+                cluster
+                    .exec_output(
+                        &node,
+                        &[
+                            "sh",
+                            "-c",
+                            &format!("crictl version && crio status config | grep -q '{want}'"),
+                        ],
+                    )
+                    .is_ok_and(|o| o.success)
+            },
+        );
     };
     let reloaded_after = |before: usize| {
-        wait_until("CRI-O to apply the registry config", || {
-            registry_reloads(&cluster, &node) > before
-        });
+        until(
+            BACK,
+            || "CRI-O did not apply the registry config".into(),
+            || registry_reloads(&cluster, &node) > before,
+        );
     };
     restart(
         "printf '[crio.image]\\nauto_reload_registries = true\\n' > /etc/crio/crio.conf.d/90-auto-reload.conf",
@@ -513,11 +483,15 @@ fn with_neither_runtime_socket_or_both_all_three_commands_refuse_naming_both() {
             ],
         )
         .unwrap();
-    wait_until("the other socket", || {
-        cluster
-            .exec_output(&node, &["test", "-S", other])
-            .is_ok_and(|o| o.success)
-    });
+    until(
+        BACK,
+        || "the other socket is not there".into(),
+        || {
+            cluster
+                .exec_output(&node, &["test", "-S", other])
+                .is_ok_and(|o| o.success)
+        },
+    );
     let both = std::panic::catch_unwind(|| refusals(&cluster, &node));
     sh(
         &cluster,
