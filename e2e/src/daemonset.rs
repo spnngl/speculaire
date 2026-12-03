@@ -284,23 +284,18 @@ impl Cluster {
         if id.is_empty() {
             return act().map(|()| Vec::new());
         }
-        // `crictl logs --follow` ends once it finds the container ended, which it checks on a change in the log's
-        // directory or else every second: once the agent's process has gone, touching the log tells it at once. The
-        // runtime records the exit code a little after.
+        // The exit code is read as soon as the runtime records it: the kubelet removes the ended container of a deleted
+        // pod a second or so later. `crictl logs --follow` ends once it finds the container ended, which it checks on
+        // a change in the log's directory or else every second: touching the log then tells it at once.
         let mut follow = Command::new("docker");
         follow.args(["exec", node, "sh", "-c"]).arg(format!(
-            "pid=$(crictl inspect --output go-template --template '{{{{.info.pid}}}}' {id})
-             log=$(crictl inspect --output go-template --template '{{{{.status.logPath}}}}' {id})
-             (while kill -0 \"$pid\" 2>/dev/null; do sleep 0.05; done
-              while touch -c \"$log\"; do sleep 0.05; done) >/dev/null 2>&1 &
-             crictl logs --follow --timestamps {id} 2>&1 | {LINES}
-             kill $! 2>/dev/null
-             for _ in $(seq 100); do
-               state=$(crictl inspect --output go-template --template '{{{{.status.state}}}} {{{{.status.exitCode}}}}' {id}) || break
+            "log=$(crictl inspect --output go-template --template '{{{{.status.logPath}}}}' {id})
+             crictl logs --follow --timestamps {id} 2>&1 | {LINES} &
+             while state=$(crictl inspect --output go-template --template '{{{{.status.state}}}} {{{{.status.exitCode}}}}' {id}); do
                [ \"${{state%% *}}\" = CONTAINER_EXITED ] && mkdir -p {DIR} && echo \"${{state#* }}\" >{EXIT} && break
                sleep 0.05
-             done
-             true"
+             done 2>/dev/null
+             while kill -0 $! 2>/dev/null; do touch -c \"$log\"; sleep 0.05; done"
         ));
         let follow = Lines::spawn(follow)?;
         // Up to the first line, the follow may not have opened the log yet.
