@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -33,7 +34,6 @@ use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::Zone;
 use speculaire_runtime::content::Blob;
-use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
@@ -241,31 +241,33 @@ impl Fetcher {
         })
     }
 
-    /// The rest of `download` in an unnamed file of the staging directory, hashed into `hash`.
+    /// The rest of `download` in an unnamed file of the staging directory, hashed into `hash`. A blocking task writes
+    /// each chunk while the next arrives; the chunk moves into it, where `tokio::fs::File` would copy it (D107).
     async fn write(&self, download: &mut Download, hash: &mut Hash) -> Option<Blob> {
         let staging = self.0.staging.clone();
-        let file = tokio::task::spawn_blocking(move || {
+        let mut written = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&staging)?;
             tempfile::tempfile_in(&staging)
-        })
-        .await
-        .map_err(std::io::Error::other)
-        .and_then(|opened| opened)
-        .map_err(|err| warn!(error = %err, directory = %self.0.staging.display(), "cannot stage a blob from peers: it is pulled from upstream"))
-        .ok()?;
-        let mut file = tokio::fs::File::from_std(file);
+        });
         while let Some(chunk) = download.next().await? {
             hash.update(&chunk);
-            if let Err(err) = file.write_all(&chunk).await {
-                warn!(error = %err, "cannot stage a blob from peers: it is pulled from upstream");
-                return None;
-            }
+            let file = self.staged(written.await)?;
+            written = tokio::task::spawn_blocking(move || (&file).write_all(&chunk).map(|()| file));
         }
-        if let Err(err) = file.flush().await {
-            warn!(error = %err, "cannot stage a blob from peers: it is pulled from upstream");
-            return None;
-        }
-        Some(Blob::from_open(file.into_std().await, download.size))
+        let file = self.staged(written.await)?;
+        Some(Blob::from_open(file, download.size))
+    }
+
+    /// The staging file once `written` has opened or written it; `None`, warned, when it could not.
+    fn staged(
+        &self,
+        written: Result<std::io::Result<std::fs::File>, tokio::task::JoinError>,
+    ) -> Option<std::fs::File> {
+        written
+            .map_err(std::io::Error::other)
+            .and_then(|file| file)
+            .map_err(|err| warn!(error = %err, directory = %self.0.staging.display(), "cannot stage a blob from peers: it is pulled from upstream"))
+            .ok()
     }
 }
 
