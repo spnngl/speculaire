@@ -66,6 +66,7 @@ pub const TARGETS: &[(&str, Entry)] = &[
     ("link", link),
     ("retry_after", retry_after),
     ("duration", duration),
+    ("profile_query", profile_query),
     ("policy", policy),
     ("trusted_root", trusted_root),
     ("bundle", bundle),
@@ -1093,6 +1094,25 @@ pub fn retry_after(data: &[u8]) {
         // 9999-12-31T23:59:59Z, the last time an HTTP date names.
         let last = SystemTime::UNIX_EPOCH + Duration::from_secs(253_402_300_799);
         assert!(now + delay <= last, "{text:?}");
+    }
+}
+
+/// The query of `/debug/pprof/profile` (D237).
+///
+/// Reading never panics, and a duration read lasts from 1 to 120 seconds.
+///
+/// # Panics
+///
+/// When reading panics, or a duration read is out of that range.
+pub fn profile_query(data: &[u8]) {
+    let Ok(query) = std::str::from_utf8(data) else {
+        return;
+    };
+    if let Some(duration) = speculaire_agent::profile::duration(Some(query)) {
+        assert!(
+            (1..=speculaire_agent::profile::MAX_SECONDS).contains(&duration.as_secs()),
+            "{query:?}"
+        );
     }
 }
 

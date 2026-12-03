@@ -13,6 +13,7 @@ pub mod log;
 pub mod node;
 mod open_files;
 mod prewarm;
+pub mod profile;
 mod pulls;
 mod refetch;
 mod serve;

@@ -298,6 +298,7 @@ pub(crate) const KEYS: &[(&str, &[&str])] = &[
         "trace.sample_percent",
         &["1", "0", "100", "101", "-1", r#""1""#],
     ),
+    ("debug.pprof", &["false", "true", r#""true""#, "1"]),
     ("shutdown.drain_timeout", SPANS),
 ];
 

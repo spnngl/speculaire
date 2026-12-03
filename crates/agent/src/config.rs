@@ -62,6 +62,8 @@ pub struct Config {
     pub audit: Audit,
     /// `[trace]`: spans sent to an OpenTelemetry collector (D233).
     pub trace: Trace,
+    /// `[debug]`: the profile the metrics listener serves (D237).
+    pub debug: Debugging,
     /// `[shutdown]`: how the agent stops (D39).
     pub shutdown: Shutdown,
 }
@@ -165,6 +167,7 @@ impl Config {
                 endpoint,
                 sample_percent,
             },
+            debug: Debugging { pprof: _ },
             shutdown: Shutdown { drain_timeout: _ },
         } = self;
         let mut kept = Vec::new();
@@ -738,6 +741,14 @@ pub struct Audit {
     pub enabled: bool,
 }
 
+/// `[debug]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Debugging {
+    /// Whether `/debug/pprof/profile` serves a CPU profile (D237).
+    pub pprof: bool,
+}
+
 /// `[trace]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -970,10 +981,12 @@ mod tests {
     fn a_reload_keeps_restart_keys_and_takes_live_ones() {
         let running = Config::default();
         let mut new =
-            parse("[metrics]\naddress = \"127.0.0.1:9000\"\n[log]\nfilter = \"debug\"\n").unwrap();
+            parse("[metrics]\naddress = \"127.0.0.1:9000\"\n[log]\nfilter = \"debug\"\n[debug]\npprof = true\n")
+                .unwrap();
         assert_eq!(new.keep_restart_keys(&running), ["metrics.address"]);
         assert_eq!(new.metrics, running.metrics);
         assert_eq!(new.log.filter.as_str(), "debug");
+        assert!(new.debug.pprof);
     }
 
     #[test]

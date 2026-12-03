@@ -22,6 +22,14 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[[exemptions.addr2line]]
+version = "0.27.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.aligned-vec]]
+version = "0.6.4"
+criteria = "safe-to-deploy"
+
 [[exemptions.annotate-snippets]]
 version = "0.12.18"
 criteria = "safe-to-deploy"
@@ -68,6 +76,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.axum-core]]
 version = "0.5.6"
+criteria = "safe-to-deploy"
+
+[[exemptions.backtrace]]
+version = "0.3.77"
 criteria = "safe-to-deploy"
 
 [[exemptions.base64]]
@@ -146,6 +158,10 @@ criteria = "safe-to-deploy"
 version = "0.3.4"
 criteria = "safe-to-run"
 
+[[exemptions.crc32fast]]
+version = "1.5.6"
+criteria = "safe-to-deploy"
+
 [[exemptions.crossbeam-epoch]]
 version = "0.9.21"
 criteria = "safe-to-deploy"
@@ -214,6 +230,14 @@ criteria = "safe-to-run"
 version = "0.1.8"
 criteria = "safe-to-deploy"
 
+[[exemptions.equator]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
+[[exemptions.equator-macro]]
+version = "0.4.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.evmap]]
 version = "11.0.0"
 criteria = "safe-to-deploy"
@@ -230,12 +254,20 @@ criteria = "safe-to-deploy"
 version = "0.1.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.findshlibs]]
+version = "0.10.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.fixedbitset]]
 version = "0.5.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.flagset]]
 version = "0.4.7"
+criteria = "safe-to-deploy"
+
+[[exemptions.flate2]]
+version = "1.1.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.fs_extra]]
@@ -264,6 +296,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.getset]]
 version = "0.1.7"
+criteria = "safe-to-deploy"
+
+[[exemptions.gimli]]
+version = "0.34.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.glob]]
@@ -350,6 +386,10 @@ criteria = "safe-to-deploy"
 version = "0.1.49"
 criteria = "safe-to-deploy"
 
+[[exemptions.lock_api]]
+version = "0.4.14"
+criteria = "safe-to-deploy"
+
 [[exemptions.log]]
 version = "0.4.35"
 criteria = "safe-to-deploy"
@@ -360,6 +400,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.matchit]]
 version = "0.8.4"
+criteria = "safe-to-deploy"
+
+[[exemptions.memmap2]]
+version = "0.9.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.metrics]]
@@ -382,12 +426,20 @@ criteria = "safe-to-deploy"
 version = "0.2.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.miniz_oxide]]
+version = "0.9.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.mio]]
 version = "1.2.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.multimap]]
 version = "0.10.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.nix]]
+version = "0.15.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.nix]]
@@ -400,6 +452,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.num-integer]]
 version = "0.1.47"
+criteria = "safe-to-deploy"
+
+[[exemptions.object]]
+version = "0.28.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.oci-spec]]
@@ -464,6 +520,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.powerfmt]]
 version = "0.2.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.pprof]]
+version = "0.15.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.ppv-lite86]]
@@ -540,6 +600,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.roaring]]
 version = "0.12.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.rustc-demangle]]
+version = "0.1.28"
 criteria = "safe-to-deploy"
 
 [[exemptions.rusticata-macros]]
@@ -654,6 +718,10 @@ criteria = "safe-to-deploy"
 version = "0.16.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.simd-adler32]]
+version = "0.3.10"
+criteria = "safe-to-deploy"
+
 [[exemptions.sketches-ddsketch]]
 version = "0.3.2"
 criteria = "safe-to-deploy"
@@ -670,8 +738,24 @@ criteria = "safe-to-deploy"
 version = "0.6.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.spin]]
+version = "0.10.1"
+criteria = "safe-to-deploy"
+
 [[exemptions.spki]]
 version = "0.7.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.stable_deref_trait]]
+version = "1.2.1"
+criteria = "safe-to-deploy"
+
+[[exemptions.symbolic-common]]
+version = "12.18.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.symbolic-demangle]]
+version = "12.18.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.tempfile]]
@@ -772,6 +856,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.unicode-width]]
 version = "0.2.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.uuid]]
+version = "1.29.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.wasm-bindgen]]

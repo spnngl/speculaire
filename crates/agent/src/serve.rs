@@ -160,6 +160,7 @@ async fn serve(
         speculaire_reflect::metrics::describe();
     }
     let status = Arc::new(Status::new(metrics.clone(), role == Role::Reflector));
+    status.apply(&config.debug);
     let configured = *config.metrics.address.get();
     let listener = listen::listen(configured)
         .await
@@ -268,6 +269,7 @@ async fn serve(
                 watch = watch.again();
                 reload(path, &mut config, &logs);
                 mirror.apply(&config);
+                status.apply(&config.debug);
                 report_registries(registries.reload());
                 identity.reload();
                 policy.reload(config.verify.policy.get());
@@ -280,6 +282,7 @@ async fn serve(
                     watch = now;
                     reload(path, &mut config, &logs);
                     mirror.apply(&config);
+                    status.apply(&config.debug);
                 }
                 if let Some(reloaded) = registries.poll() {
                     report_registries(reloaded);

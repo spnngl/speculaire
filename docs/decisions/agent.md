@@ -76,7 +76,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - 10 s finishes a 1 GB blob at 1 Gb/s; a bigger transfer resumes elsewhere.
 - **Revisit when:** —
 
-## D42: `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, plain HTTP (amended by D45)
+## D42: `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, plain HTTP (amended by D45, D237)
 
 - **Decision:** one HTTP listener serves `/metrics`, `/readyz` and `/livez` on `metrics.address`, port 7482 (default address: D45). It is plain HTTP without authentication, and a restart key (D47).
 - **Because:**

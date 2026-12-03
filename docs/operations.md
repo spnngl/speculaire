@@ -205,7 +205,11 @@ kubelet retries a rejected container creation with a backoff, and each retry is 
 
 ## Profiling
 
-The agent has no profiling endpoint (D230). Its Linux binaries keep frame pointers, so a profiler outside it walks its stacks: `perf record --call-graph fp -p "$(pidof speculaire)" -- sleep 30` on the node, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf`. Release binaries are stripped: for function names, run a build with `CARGO_PROFILE_RELEASE_STRIP=debuginfo`. `just profile` does all of it on a laptop (D116).
+Set `debug.pprof = true` and reload: the status listener then serves a CPU profile of the agent, which `go tool pprof http://<node>:7482/debug/pprof/profile?seconds=30` fetches and opens, as do Parca and Pyroscope (D237). `seconds` runs from 1 to 120; a profile asked while one runs gets 409. A sample counts in the caller of the function it interrupted. The port has no authentication, so set the key back to `false` once done (`docs/security.md`).
+
+Function names need the binary's symbol table: the image of spnngl/images keeps it; the release binaries of this repository are stripped, so for those run a build with `CARGO_PROFILE_RELEASE_STRIP=debuginfo`. The profiler needs a writable `/tmp`: the unit has its own (`PrivateTmp`), and the chart mounts an `emptyDir` there from version 0.5.0.
+
+Without the key, a profiler outside the agent walks its stacks on the frame pointers its Linux binaries keep (D230): `perf record --call-graph fp -p "$(pidof speculaire)" -- sleep 30` on the node, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf`. `just profile` does it on a laptop (D116).
 
 ## Tracing
 
