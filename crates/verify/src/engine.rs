@@ -803,7 +803,6 @@ impl<D: Discover> Engine<D> {
 
     /// Keeps each key of `digest` unverifiable as its discovery failed, and schedules the next try.
     fn unverified(&mut self, digest: &Digest, error: &Error) {
-        let reason = undiscovered(error);
         let at = match error {
             // A rate limit is upstream's to set (D38).
             Error::Unverifiable {
@@ -813,20 +812,20 @@ impl<D: Discover> Engine<D> {
             _ => None,
         };
         let started = Instant::now();
-        let Some(retry_at) = self.roots.get_mut(digest).and_then(|root| retry(root, at)) else {
+        let Some(root) = self.roots.get_mut(digest) else {
             return;
         };
-        let Some(root) = self.roots.get_mut(digest) else {
+        let Some(retry_at) = retry(root, at) else {
             return;
         };
         let trigger = root.trigger();
         let groups = groups(&self.policies, &root.names);
         let trust = self.trust_hash();
+        let verdict = Verdict::Unverifiable {
+            reason: Arc::from(undiscovered(error)),
+            retry_at,
+        };
         for group in &groups {
-            let verdict = Verdict::Unverifiable {
-                reason: Arc::from(reason.as_str()),
-                retry_at,
-            };
             decide(
                 &self.verdicts,
                 Key {
