@@ -22,16 +22,6 @@ fn sh(cluster: &Cluster, node: &str, script: &str) -> String {
     cluster.exec(node, &["sh", "-c", script]).unwrap()
 }
 
-fn workers(cluster: &Cluster) -> Vec<String> {
-    cluster
-        .nodes()
-        .unwrap()
-        .into_iter()
-        .map(|n| n.name)
-        .filter(|name| !name.contains("control-plane"))
-        .collect()
-}
-
 /// The directories `configure` writes in, for the node's runtime.
 fn directories(cluster: &Cluster) -> String {
     match cluster.runtime() {
@@ -132,7 +122,7 @@ fn crio_applied_the_new_registry_configuration() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn check_config_passes_and_names_the_file_that_lacks_the_entry() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(0);
+    let node = cluster.first_worker();
     let check = || {
         cluster
             .exec_output(&node, &["speculaire", "check-config"])
@@ -184,7 +174,7 @@ fn check_config_passes_and_names_the_file_that_lacks_the_entry() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn unconfigure_refuses_while_the_plugin_is_required() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(1);
+    let node = cluster.second_worker();
     let before = state(&cluster, &node);
 
     // The runtime requires the plugin: unconfigure stops, and changes nothing.
@@ -239,7 +229,7 @@ fn check_config_refuses_the_default_gate_wait_against_crios_500ms_request_timeou
     if cluster.runtime() != Runtime::Crio {
         return;
     }
-    let node = workers(&cluster).remove(1);
+    let node = cluster.second_worker();
     // CRI-O reads its NRI settings at start only.
     let ready = || {
         wait_until("CRI-O", || {
@@ -324,7 +314,7 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
     if cluster.runtime() != Runtime::Crio || !cluster.has_unit() {
         return;
     }
-    let node = workers(&cluster).remove(0);
+    let node = cluster.first_worker();
     let dropin = "/etc/containers/registries.conf.d/99-speculaire.conf";
     // CRI-O reads its own config at start only.
     let restart = |script: &str, auto_reload: bool| {
@@ -413,7 +403,7 @@ fn crio_watching_registries_conf_d_needs_no_systemctl() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn unconfigure_removes_only_its_own_and_pulls_still_work() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(1);
+    let node = cluster.second_worker();
     let before = state(&cluster, &node);
 
     // An admin's own file, edited after `configure`, survives; the certificates and our entries go; pulls work. On
@@ -490,7 +480,7 @@ fn unconfigure_removes_only_its_own_and_pulls_still_work() {
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn with_neither_runtime_socket_or_both_all_three_commands_refuse_naming_both() {
     let cluster = Cluster::from_env();
-    let node = workers(&cluster).remove(0);
+    let node = cluster.first_worker();
     let (socket, other) = match cluster.runtime() {
         Runtime::Containerd => (CONTAINERD_SOCKET, CRIO_SOCKET),
         Runtime::Crio => (CRIO_SOCKET, CONTAINERD_SOCKET),
