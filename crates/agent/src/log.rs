@@ -1,9 +1,15 @@
-//! Diagnostic and audit logs (D37): journald under systemd, JSON on stderr otherwise; span timings on stderr.
+//! Diagnostic and audit logs (D37): journald under systemd, JSON on stderr otherwise; span timings on stderr; spans to an
+//! OpenTelemetry collector (D233).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context as _;
+use opentelemetry::KeyValue;
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry_otlp::WithExportConfig as _;
+use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider, TracerProviderBuilder};
 /// The target of audit events; they bypass `log.filter` and follow `audit.enabled` (D37). The crates that audit name it.
 pub use speculaire_mirror::fetch::AUDIT_TARGET;
 use tracing_subscriber::filter::{FilterExt as _, filter_fn};
@@ -44,12 +50,16 @@ impl Logs {
     }
 }
 
-/// Installs the global subscriber: journald when `JOURNAL_STREAM` is set, JSON on stderr otherwise.
+/// Installs the global subscriber: journald when `JOURNAL_STREAM` is set, JSON on stderr otherwise, and the span exporter
+/// when `trace.endpoint` is set. Runs in the runtime's context, which the exporter's connection is spawned on.
 ///
 /// # Errors
 ///
-/// When the journald socket cannot be opened, or a subscriber is already installed.
-pub fn install(log: &config::Log, audit: &config::Audit) -> anyhow::Result<Logs> {
+/// When the journald socket cannot be opened, the exporter cannot be built, or a subscriber is already installed.
+pub fn install(config: &config::Config) -> anyhow::Result<Logs> {
+    let config::Config {
+        log, audit, trace, ..
+    } = config;
     let (filter, handle) = reload::Layer::new(log.filter.env_filter());
     let diagnostics = filter.and(filter_fn(|meta| meta.target() != AUDIT_TARGET));
     let enabled = Arc::new(AtomicBool::new(audit.enabled));
@@ -88,6 +98,13 @@ pub fn install(log: &config::Log, audit: &config::Audit) -> anyhow::Result<Logs>
             .with_filter(spans.and(timings_filter(Arc::clone(&timings))))
             .boxed(),
     );
+    if let Some(endpoint) = trace.endpoint.get().get() {
+        layers.push(exporter(
+            endpoint,
+            *trace.sample_percent.get(),
+            *config.role.get(),
+        )?);
+    }
     Registry::default()
         .with(layers)
         .try_init()
@@ -98,6 +115,63 @@ pub fn install(log: &config::Log, audit: &config::Audit) -> anyhow::Result<Logs>
         audit: enabled,
         timings,
     })
+}
+
+/// The layer that sends every span of the agent's crates to `endpoint` over OTLP/gRPC, whatever `log.filter` says
+/// (D233). It takes no event, and so no log line, and no span of the libraries, such as the exporter's own.
+fn exporter(
+    endpoint: &http::Uri,
+    sample: config::Percent,
+    role: config::Role,
+) -> anyhow::Result<Box<dyn tracing_subscriber::Layer<Registry> + Send + Sync>> {
+    let exporter = opentelemetry_otlp::SpanExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint.to_string())
+        .build()
+        .context("building the span exporter")?;
+    // The batch processor's queue holds 2,048 spans and drops the newest while the collector is behind.
+    Ok(traces(
+        SdkTracerProvider::builder().with_batch_exporter(exporter),
+        sample,
+        role,
+    ))
+}
+
+/// The layer of [`exporter`] on `provider`'s exporter, which sends `sample` percent of the traces.
+fn traces(
+    provider: TracerProviderBuilder,
+    sample: config::Percent,
+    role: config::Role,
+) -> Box<dyn tracing_subscriber::Layer<Registry> + Send + Sync> {
+    let provider = provider
+        .with_sampler(Sampler::TraceIdRatioBased(f64::from(sample.get()) / 100.0))
+        .with_resource(resource(role))
+        .build();
+    tracing_opentelemetry::layer()
+        .with_tracer(provider.tracer("speculaire"))
+        .with_filter(filter_fn(|meta| {
+            meta.is_span() && meta.target().starts_with("speculaire")
+        }))
+        .boxed()
+}
+
+/// What every exported span comes from: the service, the node and its role.
+fn resource(role: config::Role) -> Resource {
+    let role = match role {
+        config::Role::Agent => "agent",
+        config::Role::Reflector => "reflector",
+    };
+    let host = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .into_owned();
+    Resource::builder()
+        .with_service_name("speculaire")
+        .with_attributes([
+            KeyValue::new("host.name", host),
+            KeyValue::new("speculaire.role", role),
+        ])
+        .build()
 }
 
 /// Passes spans while `enabled` is set, and no event: the layer writes a span's close itself.
@@ -116,13 +190,15 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
+    use opentelemetry::{Key, Value};
+    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     use tracing::{debug_span, info};
     use tracing_subscriber::filter::{FilterExt as _, filter_fn};
     use tracing_subscriber::fmt::format::FmtSpan;
     use tracing_subscriber::layer::{Identity, SubscriberExt as _};
     use tracing_subscriber::{EnvFilter, Layer as _, Registry, fmt, reload};
 
-    use super::{AUDIT_TARGET, Logs, audit_filter, timings_filter};
+    use super::{AUDIT_TARGET, Logs, audit_filter, resource, timings_filter, traces};
     use crate::config;
 
     /// A writer that keeps what the subscriber writes.
@@ -161,6 +237,54 @@ mod tests {
         assert!(written.contains("audit while on"), "{written}");
         assert!(!written.contains("audit while off"), "{written}");
         assert!(!written.contains("diagnostic"), "{written}");
+    }
+
+    #[test]
+    fn the_exporter_sends_the_sampled_spans_of_the_agent_and_no_event() {
+        // A thousand traces, each of one span with an event, and a library's span.
+        let export = |sample| {
+            let exported = InMemorySpanExporter::default();
+            let provider = SdkTracerProvider::builder().with_simple_exporter(exported.clone());
+            let layer = traces(
+                provider,
+                config::Percent::new(sample).unwrap(),
+                config::Role::Agent,
+            );
+            // Dropping the subscriber shuts its exporter down, which forgets the spans.
+            let _guard = tracing::subscriber::set_default(Registry::default().with(layer));
+            for _ in 0..1000 {
+                debug_span!("gate request").in_scope(|| info!("an event"));
+            }
+            debug_span!(target: "h2", "a library's span").in_scope(|| ());
+            exported.get_finished_spans().unwrap()
+        };
+        assert_eq!(export(0).len(), 0);
+        // About 10: a thousand traces at 1 % send more than 100 with a chance under 10^-40.
+        assert!(export(1).len() < 100);
+        let spans = export(100);
+        assert_eq!(spans.len(), 1000);
+        assert!(
+            spans
+                .iter()
+                .all(|span| span.name == "gate request" && span.events.is_empty())
+        );
+    }
+
+    #[test]
+    fn the_exported_spans_name_the_service_and_the_role() {
+        let reflector = resource(config::Role::Reflector);
+        assert_eq!(
+            reflector.get(&Key::new("service.name")),
+            Some(Value::from("speculaire"))
+        );
+        assert_eq!(
+            reflector.get(&Key::new("speculaire.role")),
+            Some(Value::from("reflector"))
+        );
+        assert_eq!(
+            resource(config::Role::Agent).get(&Key::new("speculaire.role")),
+            Some(Value::from("agent"))
+        );
     }
 
     /// Logs as `install` builds them, with the diagnostics' filter and the timings': a test layers both, or `apply`

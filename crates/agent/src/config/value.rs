@@ -44,6 +44,7 @@ string_conversions!(
     TrustedRoot,
     TufUrl,
     ReflectorUrl,
+    CollectorUrl,
     NodeName,
     LogFilter
 );
@@ -615,37 +616,83 @@ impl ReflectorUrl {
 impl FromStr for ReflectorUrl {
     type Err = InvalidValue;
     fn from_str(s: &str) -> Result<Self, InvalidValue> {
-        if s.is_empty() {
-            return Ok(Self(None));
-        }
-        let invalid = || {
-            InvalidValue(format!(
-                "expected \"\" or a URL such as \"https://reflector.example:7483\", found {s:?}"
-            ))
-        };
-        let uri: http::Uri = s.parse().map_err(|_| invalid())?;
-        let bare = uri.path_and_query().is_none_or(|p| p.as_str() == "/");
-        // `Uri` takes `user:password@` into the authority, which `Display` and `Debug` would print (D37).
-        let credentials = uri.authority().is_some_and(|a| a.as_str().contains('@'));
-        if uri.scheme() == Some(&http::uri::Scheme::HTTPS)
-            && uri.host().is_some()
-            && bare
-            && !credentials
-        {
-            Ok(Self(Some(uri)))
-        } else {
-            Err(invalid())
-        }
+        bare_url(
+            s,
+            &http::uri::Scheme::HTTPS,
+            "https://reflector.example:7483",
+        )
+        .map(Self)
     }
 }
 
 impl fmt::Display for ReflectorUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // `Uri` prints the path `/` it adds to a bare authority; the URL was checked to have no other path.
-        match self.0.as_ref().and_then(http::Uri::authority) {
-            None => Ok(()),
-            Some(authority) => write!(f, "https://{authority}"),
-        }
+        write_bare_url(f, "https", self.get())
+    }
+}
+
+/// The `http://` URL of an OpenTelemetry collector's OTLP/gRPC port (D233), or none, written `""`: then no span leaves
+/// the node. The exporter has no TLS: the collector runs on the node or beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CollectorUrl(Option<http::Uri>);
+
+impl CollectorUrl {
+    /// The URL, when one is set.
+    #[must_use]
+    pub const fn get(&self) -> Option<&http::Uri> {
+        self.0.as_ref()
+    }
+}
+
+impl FromStr for CollectorUrl {
+    type Err = InvalidValue;
+    fn from_str(s: &str) -> Result<Self, InvalidValue> {
+        bare_url(s, &http::uri::Scheme::HTTP, "http://localhost:4317").map(Self)
+    }
+}
+
+impl fmt::Display for CollectorUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_bare_url(f, "http", self.get())
+    }
+}
+
+/// `""` as none, or a `scheme` URL with a host and no credentials, path or query, such as `example`.
+fn bare_url(
+    s: &str,
+    scheme: &http::uri::Scheme,
+    example: &str,
+) -> Result<Option<http::Uri>, InvalidValue> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let invalid = || {
+        InvalidValue(format!(
+            "expected \"\" or a URL such as {example:?}, found {s:?}"
+        ))
+    };
+    let uri: http::Uri = s.parse().map_err(|_| invalid())?;
+    let bare = uri.path_and_query().is_none_or(|p| p.as_str() == "/");
+    // `Uri` takes `user:password@` into the authority, which `Display` and `Debug` would print (D37).
+    let credentials = uri.authority().is_some_and(|a| a.as_str().contains('@'));
+    if uri.scheme() == Some(scheme) && uri.host().is_some() && bare && !credentials {
+        Ok(Some(uri))
+    } else {
+        Err(invalid())
+    }
+}
+
+/// Writes a URL [`bare_url`] parsed, or nothing for none.
+fn write_bare_url(
+    f: &mut fmt::Formatter<'_>,
+    scheme: &str,
+    uri: Option<&http::Uri>,
+) -> fmt::Result {
+    // `Uri` prints the path `/` it adds to a bare authority; the URL was checked to have no other path.
+    match uri.and_then(http::Uri::authority) {
+        None => Ok(()),
+        Some(authority) => write!(f, "{scheme}://{authority}"),
     }
 }
 
@@ -889,6 +936,9 @@ mod tests {
         for s in ["", "https://reflector.example:7483", "https://10.0.0.1"] {
             assert_eq!(s.parse::<ReflectorUrl>().unwrap().to_string(), s);
         }
+        for s in ["", "http://localhost:4317", "http://[::1]:4317"] {
+            assert_eq!(s.parse::<CollectorUrl>().unwrap().to_string(), s);
+        }
         for s in ["auto", "10.0.0.1:7481", "[::1]:7481"] {
             assert_eq!(s.parse::<PeerAddress>().unwrap().to_string(), s);
         }
@@ -1002,6 +1052,13 @@ mod tests {
             "https://alice@reflector:7483",
         ] {
             assert!(s.parse::<ReflectorUrl>().is_err(), "{s}");
+        }
+        for s in [
+            "https://collector:4317",
+            "http://collector:4317/v1",
+            "http://alice@collector:4317",
+        ] {
+            assert!(s.parse::<CollectorUrl>().is_err(), "{s}");
         }
         for s in ["", "Node-1", "-node", "node-", "node_1", "a..b"] {
             assert!(s.parse::<NodeName>().is_err(), "{s}");

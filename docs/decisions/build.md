@@ -573,7 +573,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a one-second sample misses a peak shorter than a second, and a sampler per node runs through each set.
 - **Revisit when:** the agent pins page cache the kernel cannot reclaim, such as by locking or mapping blobs.
 
-## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232)
+## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232, D233)
 
 - **Decision:**
   - **Metrics** (catalog in `docs/metrics.md`, D34):
@@ -1041,3 +1041,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - D116's spans time pulls only. With `log.timings`, these say where a slow container creation, verdict or prewarm waits: on the verdict, discovery, a lookup or a registry.
   - A disabled span costs a check of its callsite's level and allocates nothing: the gate's allocation test still counts none, and the whole-request benchmark (D189) moved within its noise. Over two runs each on one laptop, its fastest sample on the three paths spanned 5.4 to 6.8 µs before and 5.7 to 6.5 µs after.
 - **Revisit when:** —
+
+
+## D233: Spans go to an OpenTelemetry collector when `trace.endpoint` names one (amends D37, D116)
+
+- **Decision:**
+  - With `trace.endpoint` set to an `http://` URL, the agent sends the spans of its own crates over OTLP/gRPC, whatever `log.filter` says: D116's and D232's, with their fields, and no event and no span of a library. `""`, the default, sends none and builds no exporter.
+  - `trace.sample_percent`, 100 by default, keeps that share of the traces, by trace ID. Both keys take a restart (D47).
+  - Every span names the service `speculaire`, the host's name and `speculaire.role`; `OTEL_RESOURCE_ATTRIBUTES` adds more.
+  - The exporter speaks gRPC without TLS, on the tonic `containerd-client` already brings: the collector runs on the node, or as a DaemonSet beside it. Its batch queue holds 2,048 spans and drops the newest while the collector is behind or down; the spans of the last seconds before a stop are lost.
+- **Because:**
+  - `log.timings` shows one node's spans as lines; a collector joins them into traces across nodes and keeps them, and every tracing backend reads OTLP.
+  - It costs the static musl aarch64 binary 0.77 MB, 4.6 % (16.62 MB to 17.39 MB in CI's artifacts), and 9 crates new to `Cargo.lock`: tonic and prost are those of `containerd-client`.
+  - Library spans would trace the exporter's own requests; events would send log lines out, which D37 keeps on the node.
+- **Revisit when:** a collector must be reached across the network, which needs TLS; or a user needs the dropped spans counted.

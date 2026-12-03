@@ -65,7 +65,10 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     // Stamped before the first read, so that a write during it is a change the first poll finds (D93).
     let watch = Watch::new(vec![path.to_owned()]);
     let config = config::load(path)?;
-    let logs = log::install(&config.log, &config.audit)?;
+    let logs = {
+        let _entered = runtime.enter();
+        log::install(&config)?
+    };
     open_files::raise();
     let policy = Followed::read("the policy file", config.verify.policy.get(), read_policy)?;
     let trust = trust::Source::read(&config.verify)?;
