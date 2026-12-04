@@ -12,6 +12,7 @@ use speculaire_oci::referrers::{self, Descriptor};
 use tokio::time::timeout;
 use tracing::debug;
 
+use super::links::Client;
 use super::{Fetcher, Holder, WIDTH, ask};
 
 impl Fetcher {
@@ -23,6 +24,7 @@ impl Fetcher {
         };
         let stall = self.settings().stall_timeout;
         let path = format!("/v2/speculaire/referrers/{target}");
+        let client = link.links.client();
         let asked = link
             .lookup
             .holders(target)
@@ -31,10 +33,9 @@ impl Fetcher {
             .filter(|holder| self.0.allowed(&holder.node))
             .take(WIDTH)
             .map(|holder| {
-                let config = link.credentials.client(&holder.node);
-                let path = &path;
+                let (client, path) = (&client, &path);
                 async move {
-                    timeout(stall, list(&holder, config, path))
+                    timeout(stall, list(client, &holder, path))
                         .await
                         .ok()
                         .flatten()
@@ -52,12 +53,8 @@ impl Fetcher {
 }
 
 /// The referrers index `holder` serves at `path`; `None` when it gives none.
-async fn list(
-    holder: &Holder,
-    config: rustls::ClientConfig,
-    path: &str,
-) -> Option<Vec<Descriptor>> {
-    let (body, size) = ask(holder, config, path, 0).await.ok()?;
+async fn list(client: &Client, holder: &Holder, path: &str) -> Option<Vec<Descriptor>> {
+    let (body, size) = ask(client, holder, path, 0).await.ok()?;
     let Some(limit) = usize::try_from(size)
         .ok()
         .filter(|_| size <= manifest::MAX_SIZE)

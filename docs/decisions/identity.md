@@ -42,14 +42,14 @@ Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
   - `WebPkiClientVerifier` already makes D16's chain and `clientAuth` check, and its errors are rustls' own variants: no direct dependency on `rustls-webpki`.
   - kubelet renews once 70 to 90% of the lifetime has passed (`util/certificate/certificate_manager.go:737-738`, same version), so a poll's delay never presents an expired certificate.
 - **Cost:**
-  - A rotation reaches new handshakes up to one `config.poll_interval` late; a link open before it keeps the old certificate.
+  - A rotation reaches new handshakes up to one `config.poll_interval` late; a link open before it closes once its request in flight ends (D238).
   - A poll between kubelet's remove and rename sees no file: one `info` line, and the pair in use stays.
   - kubeadm names every cluster CA `kubernetes`, so a certificate of another kubeadm cluster fails with `BadSignature`; `UnknownIssuer` comes only from a CA named otherwise.
   - The TLS 1.2 signature checks the verifier traits require never run, and no test reaches them: rustls makes no `DigitallySignedStruct` outside itself.
 - **Measured (macOS arm64, local runs):** `rcgen` CA unit tests: every case of D16 fails as listed, from both sides; another node fails as `expected node b, certificate is for node c` on the client and passes on the server; a server-auth-only certificate fails with `InvalidPurposeContext`, an expired one with `ExpiredContext`. A handshake in memory after the files were deleted succeeds with the loaded pair. A repointed link presents the new certificate on the next poll. The agent with no certificate is ready with `speculaire_p2p_enabled 0`, and 1 after the file is written, within the 1 s poll of the test. `node_subject` fuzzed for 60 s: 246 684 runs, no crash.
 - **Revisit when:** a peer link must outlive a rotation with the old certificate refused, or a distro keeps the certificate outside a file (D16).
 
-## D215: Node links resume no TLS session (amends D95)
+## D215: Node links resume no TLS session (amends D95; amended by D238)
 
 - **Decision:** `Credentials::server` sends no session ticket, and `Credentials::client` and `client_any` keep no session. Every connection between nodes is a full handshake that checks both certificates against the identity and CA in use.
 - **Because:**
@@ -57,3 +57,21 @@ Who may talk to whom between nodes. Index: `docs/decisions/README.md`.
   - Callers build a config per connection, so no session was ever resumed, yet rustls 0.23.46's defaults paid for it: each client config allocated a session cache (`src/client/builder.rs:172`, `src/client/client_conn.rs:535`) and stored the tickets it got, and the server made, stored and sent 2 tickets per connection (`src/server/builder.rs:113,123`), each holding the client's chain.
 - **Measured (macOS arm64, in-memory handshake of `crates/pki/src/testing.rs`, release):** 1694 to 1510 bytes on the wire per handshake; the time, about 210 µs, moved within its noise.
 - **Revisit when:** handshakes between nodes show in a profile, so that resuming would pay for a check skipped.
+
+## D238: Node links outlive one request, until idle for 5 s or a reload (amends D95, D100, D215)
+
+- **Decision:**
+  - **Fetcher:** one HTTP/1.1 link per holder, by node and address, from hyper-util'"'"'s pooled client: at most one idle per holder, closed after 5 s idle. Every request to a peer takes it: blobs and manifests, their `Range` resumes, referrers, artifacts and tags (D102, D123, D124, D126). A link that fails, or whose body is dropped unread, as a race'"'"'s loser'"'"'s is, is not reused.
+  - **Reload:** once the identity or the CA loads again (`Credentials::generation`), the fetcher'"'"'s next request takes a new pool, and the links of the old one close once their requests end. The peer API tells the links open then to close, as at a stop (D39): a request in flight is answered first.
+  - **Peer API:** a link stays open between requests until it idles for 10 s, hyper'"'"'s header timeout; the fetcher'"'"'s shorter 5 s keeps it from asking on a link the peer is closing. `peer.max_uploads` counts bodies, not links (D100).
+  - No TLS session is resumed (D215): a link checks both certificates once, at its handshake.
+- **Because:**
+  - On the real cluster (D35'"'"'s second run), RSA-2048 signatures of handshakes took 40% of a reflector node'"'"'s CPU in the first minute, at least 612 full handshakes, one per request, when start-up discovery (D121) asks up to 4 holders per image (D126).
+  - The registry client already uses hyper-util'"'"'s pool (`crates/registry/src/client.rs`): no pool or idle timer to write.
+  - Closing on a reload keeps D215'"'"'s reason: what a reload swaps in reaches every link once its request in flight ends. Resuming would let a new connection skip the check; a kept link skips none it made.
+- **Cost:**
+  - A link carries one request at a time: a second request to a busy holder opens a second link, closed once done.
+  - The pool keys a link by its URI'"'"'s authority, so the node name rides as the URI'"'"'s user part, `https://<node>@<address>/…`.
+  - A reload drops the handshakes under way, and a request sent as the peer closes fails over to the next holder. kubelet rotates its certificate once in months; kind, every 7.5 min (D16).
+- **Measured (kind, containerd 2.4, a control plane and 4 workers holding 14 images each; every agent restarted at once and read 60 s later, two runs each):** connections the peer APIs accepted, counted by an `iptables` rule on port 7481, 392 and 387 → 60 and 56; the agents'"'"' CPU time summed, from their units'"'"' `CPUUsageNSec`, 1647 and 1423 ms → 1072 and 1120 ms. kind'"'"'s kubelet keys are EC P-256, whose signatures cost less than the real cluster'"'"'s RSA-2048. Unit tests: a second fetch from a holder opens no connection, one after an identity or a CA load does, and one after a link was cut does; the peer API closes an idle link after 10 s, and the links open at a reload of its identity.
+- **Revisit when:** a profile still shows handshakes between nodes, or a peer request needs several at once on one link (HTTP/2).

@@ -124,7 +124,7 @@ impl Nodes {
         let address = listener.local_addr().unwrap();
         tokio::spawn(serve(
             listener,
-            self.credentials(node).server(),
+            self.credentials(node),
             Arc::new(content),
             Listed::follow(Arc::new(NoImages)),
             store,

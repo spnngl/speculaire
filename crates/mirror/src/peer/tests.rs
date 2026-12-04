@@ -96,6 +96,7 @@ fn credentials(cluster: &Cluster, dir: &TempDir, node: &str) -> Arc<Credentials>
 struct Test {
     cluster: Cluster,
     dir: TempDir,
+    identity: Arc<Credentials>,
     address: SocketAddr,
     uploads: Arc<Uploads>,
     stop: oneshot::Sender<()>,
@@ -119,14 +120,14 @@ impl Test {
     ) -> Self {
         let cluster = Cluster::new("kubernetes");
         let dir = tempfile::tempdir().unwrap();
-        let tls = credentials(&cluster, &dir, SERVER).server();
+        let identity = credentials(&cluster, &dir, SERVER);
         let listener = TcpListener::bind((IP, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let uploads = Arc::new(Uploads::new(NonZeroUsize::new(max_uploads).unwrap()));
         let (stop, stopped) = oneshot::channel::<()>();
         let served = tokio::spawn(serve(
             listener,
-            tls,
+            Arc::clone(&identity),
             content,
             listed,
             artifacts,
@@ -139,6 +140,7 @@ impl Test {
         Self {
             cluster,
             dir,
+            identity,
             address,
             uploads,
             stop,
@@ -760,4 +762,53 @@ async fn once_stopped_new_requests_answer_503_and_the_api_ends_after_the_body_in
         .await
         .expect("the API ends once its body is sent")
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_link_takes_requests_until_idle_for_10_s_or_until_the_identity_loads_again() {
+    let held = digest_of(1);
+    let test = Test::start(
+        Arc::new(Held(HashMap::from([(held.clone(), pattern(1000))]))),
+        1,
+    )
+    .await;
+    let mut sender = test.client("node-c").await;
+    // Each body ends its upload: the cap of 1 counts requests, not links (D100).
+    for _ in 0..2 {
+        assert_eq!(
+            get(&mut sender, &blob_path(&held)).await.status,
+            StatusCode::OK
+        );
+    }
+    tokio::time::pause();
+    let idle = tokio::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !sender.is_closed() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("an idle link closes");
+    assert!(
+        idle.elapsed() >= Duration::from_secs(10),
+        "{:?}",
+        idle.elapsed()
+    );
+    // Paused, time would leap past the peer's timeouts while a socket is waited for.
+    tokio::time::resume();
+    let mut sender = test.client("node-c").await;
+    assert_eq!(
+        get(&mut sender, &blob_path(&held)).await.status,
+        StatusCode::OK
+    );
+    test.identity
+        .load_identity(&test.dir.path().join(format!("{SERVER}.pem")))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !sender.is_closed() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a reload closes the links open");
 }

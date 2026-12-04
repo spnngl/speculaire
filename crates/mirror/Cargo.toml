@@ -18,7 +18,7 @@ futures-util.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
-hyper-util.workspace = true
+hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
 metrics.workspace = true
 opentelemetry.workspace = true
 percent-encoding.workspace = true
@@ -36,6 +36,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }
 tokio-rustls.workspace = true
+tower.workspace = true
 tracing.workspace = true
 tracing-opentelemetry.workspace = true
 

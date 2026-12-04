@@ -20,10 +20,10 @@ use http_body_util::BodyExt as _;
 use hyper::body::{Frame, Incoming};
 use hyper::header::{HeaderValue, RANGE};
 use hyper::{Request, Response, StatusCode};
-use rustls::ServerConfig;
 use speculaire_oci::manifest::{self, Children};
 use speculaire_oci::reference::Digest;
 use speculaire_oci::tagged::Tagged;
+use speculaire_pki::node::Credentials;
 use speculaire_runtime::content::Content;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -40,18 +40,19 @@ use crate::serve::{Api, listen, manifest_response, media_type, status};
 /// Serves the peer API on `listener`, from `content`, the tags `listed` and the `artifacts` the node holds, under
 /// `uploads`, until `stop` completes.
 ///
-/// `tls` is the node identity's server side (`speculaire_pki::node::Credentials::server`). Once `stop` completes, it
+/// The node identity `credentials` checks each link, which closes once it loads again (D238). Once `stop` completes, it
 /// returns when every connection open then has closed: an idle one at once, one with a body in flight once it has sent
 /// the body (D39, D103); until then a new connection is answered as `uploads` says, 503 once stopped (D177).
 pub async fn serve<C: Content, A: Referrers>(
     listener: TcpListener,
-    mut tls: ServerConfig,
+    credentials: Arc<Credentials>,
     content: Arc<C>,
     listed: Listed,
     artifacts: Arc<A>,
     uploads: Arc<Uploads>,
     stop: impl Future<Output = ()>,
 ) {
+    let mut tls = credentials.server();
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
     let tls = Arc::new(tls);
     let peer = Arc::new(Peer {
@@ -60,7 +61,14 @@ pub async fn serve<C: Content, A: Referrers>(
         artifacts,
         uploads,
     });
-    listen(listener, move || Arc::clone(&tls), peer, stop).await;
+    listen(
+        listener,
+        move || Arc::clone(&tls),
+        peer,
+        credentials.reloads(),
+        stop,
+    )
+    .await;
 }
 
 /// The blob bodies the peer API sends at once, at most `peer.max_uploads` (D24), and whether it still takes requests

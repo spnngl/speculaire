@@ -22,6 +22,7 @@ use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, OtherError,
     RootCertStore, ServerConfig, SignatureScheme,
 };
+use tokio::sync::watch;
 use x509_parser::certificate::X509Certificate;
 use x509_parser::prelude::FromDer as _;
 use x509_parser::x509::AttributeTypeAndValue;
@@ -248,6 +249,8 @@ pub struct Credentials {
     provider: Arc<CryptoProvider>,
     identity: ArcSwapOption<Identity>,
     authority: ArcSwapOption<Authority>,
+    /// How many loads swapped either in: see [`Credentials::generation`].
+    loads: watch::Sender<u64>,
 }
 
 impl Default for Credentials {
@@ -257,6 +260,7 @@ impl Default for Credentials {
             provider: Arc::new(aws_lc_rs::default_provider()),
             identity: ArcSwapOption::empty(),
             authority: ArcSwapOption::empty(),
+            loads: watch::Sender::new(0),
         }
     }
 }
@@ -278,6 +282,7 @@ impl Credentials {
             },
         )?);
         self.identity.store(Some(Arc::clone(&identity)));
+        self.loads.send_modify(|loads| *loads += 1);
         Ok(identity)
     }
 
@@ -293,7 +298,21 @@ impl Credentials {
                 problem,
             })?;
         self.authority.store(Some(Arc::new(authority)));
+        self.loads.send_modify(|loads| *loads += 1);
         Ok(())
+    }
+
+    /// A number that changes once the identity or the CA is loaded again: links opened under another one are not reused
+    /// (D238). A handshake started after it was read may already use what was loaded since.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        *self.loads.borrow()
+    }
+
+    /// Changes as [`Self::generation`] does, for the peer API to close the links opened before (D238).
+    #[must_use]
+    pub fn reloads(&self) -> watch::Receiver<u64> {
+        self.loads.subscribe()
     }
 
     /// The identity in use, if one was loaded.
@@ -915,6 +934,21 @@ mod tests {
         let credentials = Credentials::default();
         credentials.load_authority(&a.ca()).unwrap();
         assert!(!credentials.is_ready());
+    }
+
+    #[test]
+    fn each_load_changes_the_generation_and_a_failed_one_does_not() {
+        let cluster = Cluster::new("kubernetes");
+        let a = Node::new(&cluster, &cluster.kubelet("a"));
+        let loaded = a.credentials.generation();
+        a.credentials.load_identity(&a.certificate()).unwrap();
+        let identity = a.credentials.generation();
+        assert_ne!(identity, loaded);
+        a.credentials.load_authority(&a.ca()).unwrap();
+        let authority = a.credentials.generation();
+        assert_ne!(authority, identity);
+        a.credentials.load_authority(a.dir.path()).unwrap_err();
+        assert_eq!(a.credentials.generation(), authority);
     }
 
     #[test]
