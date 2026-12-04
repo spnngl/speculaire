@@ -212,6 +212,19 @@ async fn a_blob_deleted_behind_the_cache_is_forgotten_at_the_next_read() {
 }
 
 #[tokio::test]
+async fn a_blob_kept_again_while_evicted_stays_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
+    keep(&cache, &digest(1), b"one").await;
+    // An eviction deletes the file and has yet to forget it when another pull keeps the blob again.
+    std::fs::remove_file(dir.path().join("blobs/sha256").join(digest(1).encoded())).unwrap();
+    keep(&cache, &digest(1), b"one").await;
+    assert!(!cache.forget(&digest(1)));
+    assert!(cache.contains(&digest(1)));
+    assert_eq!(cache.size(), 3);
+}
+
+#[tokio::test]
 async fn a_blob_that_cannot_be_opened_is_an_error_and_stays_counted() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::open(dir.path(), Space::new(1 << 20)).unwrap();
