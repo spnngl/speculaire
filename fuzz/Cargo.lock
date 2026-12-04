@@ -2337,7 +2337,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-artifacts"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "http",
@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-configure"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "speculaire-runtime",
 ]
@@ -2441,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-mirror"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-nri"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "futures-util",
  "prost",
@@ -2485,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-oci"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "oci-spec",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-pki"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arc-swap",
  "rcgen",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-reflect"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "fastrand",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-registry"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-registry-config"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "secrecy",
  "serde",
@@ -2572,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "speculaire-runtime"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -2598,14 +2598,14 @@ dependencies = [
 
 [[package]]
 name = "speculaire-time"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "speculaire-verify"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "jiff",

@@ -2,7 +2,7 @@
 
 A peer-to-peer container image mirror and supply-chain gate for the CRI runtimes containerd and CRI-O, written in Rust.
 
-> **Status:** 0.1.1, a fix release of the first minor, 0.1. Releases stay `0.x`, where a minor may remove or rename a setting, a command or a metric (D40): try it in `audit` on a cluster you can rebuild first.
+> **Status:** 0.1.2, a fix release of the first minor, 0.1. Releases stay `0.x`, where a minor may remove or rename a setting, a command or a metric (D40): try it in `audit` on a cluster you can rebuild first.
 
 ## What it does
 
