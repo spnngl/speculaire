@@ -17,7 +17,7 @@ use speculaire_mirror::peer::Uploads;
 use speculaire_mirror::relay::Relay;
 use speculaire_mirror::space::Space;
 use speculaire_mirror::tls::Tls;
-use speculaire_mirror::{Fetched, Local};
+use speculaire_mirror::{Local, Serving};
 use speculaire_oci::platform::Host;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
@@ -31,7 +31,6 @@ use speculaire_runtime::watch::Watch;
 use speculaire_runtime::{Fallback, Node as RuntimeNode, NodeContent, images};
 use speculaire_verify::{Engine, Policies, Running, Signatures};
 use tokio::signal::unix::{Signal, SignalKind, signal};
-use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::time::{Duration, Interval, MissedTickBehavior, interval};
 use tracing::{debug, error, info, warn};
@@ -194,7 +193,7 @@ async fn serve(
     // open either stops (D55).
     let registries = node.registries();
     report_registries(registries.reload());
-    let (mirror, fetched) = start_mirror(&config, &node, Arc::clone(&registries)).await?;
+    let (mirror, fetching) = start_mirror(&config, &node, Arc::clone(&registries)).await?;
     // Discovery waits for a reflector stream, so that it asks peers before upstream, and asks a root again soon when it
     // failed just after one came up (D126, D134). Without `reflector.url` the sender drops: discovery waits for none.
     let (up, last_up) = watch::channel(None);
@@ -214,7 +213,7 @@ async fn serve(
     let (store, verifier, saver) = start_discovery(
         &config,
         &node,
-        (&mirror, fetched),
+        (&mirror, fetching),
         Arc::clone(&registries),
         last_up,
         (policy.subscribe(), trust.subscribe()),
@@ -504,13 +503,13 @@ impl Mirror {
 }
 
 /// Opens the mirror on `mirror.address` with the certificates of `configure` (D14, D55). On containerd it serves what
-/// the node holds; on CRI-O it relays pulls through the blob cache (D66, D67). The receiver hears of each manifest it
-/// is asked for (D152).
+/// the node holds; on CRI-O it relays pulls through the blob cache (D66, D67). Discovery hears of each manifest it is
+/// asked for, and of the pulls it serves, through the [`Fetching`] returned (D152, D240).
 async fn start_mirror(
     config: &Config,
     node: &RuntimeNode,
     registries: Arc<dyn Registries>,
-) -> anyhow::Result<(Mirror, UnboundedReceiver<Fetched>)> {
+) -> anyhow::Result<(Mirror, Fetching)> {
     let directory = config.mirror.directory.get().get();
     let tls = Tls::load(directory).with_context(|| {
         format!(
@@ -538,6 +537,7 @@ async fn start_mirror(
     let fetcher = Fetcher::new(blobs.join("staging"), space.clone(), fetch_settings(config));
     speculaire_mirror::metrics::describe_fetch();
     let (tell, asked) = tokio::sync::mpsc::unbounded_channel();
+    let (serve, serving) = watch::channel(Serving::default());
     let (task, relay, listed, refetch) = match node.fallback() {
         Fallback::PerBlob => {
             let NodeContent::Containerd(containerd) = node.content() else {
@@ -555,6 +555,7 @@ async fn start_mirror(
                     tls,
                     Arc::new(Local::new(node.content(), fetcher.clone())),
                     tell,
+                    serve,
                     stopped,
                 )),
                 None,
@@ -581,6 +582,7 @@ async fn start_mirror(
                 tls,
                 Arc::clone(&relay),
                 tell,
+                serve,
                 stopped,
             ));
             let listed = relay.listed().clone();
@@ -600,7 +602,11 @@ async fn start_mirror(
             listed,
             refetch: Arc::new(refetch),
         },
-        asked,
+        Fetching {
+            fetched: asked,
+            serving,
+            grace: config.artifacts.grace.get().get(),
+        },
     ))
 }
 
@@ -612,9 +618,9 @@ const LINK_WAIT: Duration = Duration::from_secs(10);
 ///
 /// Discovery starts once `last_up` holds the time a reflector stream came up, or its sender drops, or after
 /// [`LINK_WAIT`]: a root it found unreachable waits [`speculaire_artifacts::discover::RETRY`], so its first pass asks
-/// peers when the node has any. A manifest `fetched` through the mirror starts a discovery too, and the store keeps
-/// what it names for `artifacts.grace` unless it is listed (D152, D153). The store is collected from the first listing
-/// on (D131).
+/// peers when the node has any. A manifest the mirror tells of in `fetching` starts a discovery too, and the store keeps
+/// what it names for `artifacts.grace` unless it is listed (D152, D153); the roots a listing queues wait for the pulls
+/// it serves (D240). The store is collected from the first listing on (D131).
 ///
 /// The verdict engine verifies each root against the policies and the trust root `held` holds as its discovery ends,
 /// and paces the discoveries of the roots it waits on (D151); it verifies again as they change (D21). The gate reads its
@@ -622,7 +628,7 @@ const LINK_WAIT: Duration = Duration::from_secs(10);
 fn start_discovery(
     config: &Config,
     node: &RuntimeNode,
-    (mirror, fetched): (&Mirror, UnboundedReceiver<Fetched>),
+    (mirror, fetching): (&Mirror, Fetching),
     registries: Arc<dyn Registries>,
     last_up: tokio::sync::watch::Receiver<Option<tokio::time::Instant>>,
     (policies, trust): (
@@ -678,10 +684,7 @@ fn start_discovery(
     let follow = speculaire_artifacts::follow(
         discovery,
         node.images(),
-        Fetching {
-            fetched,
-            grace: config.artifacts.grace.get().get(),
-        },
+        fetching,
         linked_or_after(last_up.clone(), LINK_WAIT),
         last_up,
         found,

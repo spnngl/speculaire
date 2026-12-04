@@ -60,6 +60,7 @@ struct Server {
     directory: tempfile::TempDir,
     mirror: Mirror,
     fetched: mpsc::UnboundedReceiver<Fetched>,
+    serving: watch::Receiver<Serving>,
     stop: oneshot::Sender<()>,
     served: tokio::task::JoinHandle<()>,
 }
@@ -97,15 +98,24 @@ async fn start_pulls<P: Pulls>(pulls: P) -> Server {
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
     let (fetching, fetched) = mpsc::unbounded_channel();
-    let served = tokio::spawn(serve(listener, tls, Arc::new(pulls), fetching, async {
-        // An error means the sender went with the test: stop too.
-        let _ = stopped.await;
-    }));
+    let (open, serving) = watch::channel(Serving::default());
+    let served = tokio::spawn(serve(
+        listener,
+        tls,
+        Arc::new(pulls),
+        fetching,
+        open,
+        async {
+            // An error means the sender went with the test: stop too.
+            let _ = stopped.await;
+        },
+    ));
     Server {
         address,
         directory,
         mirror,
         fetched,
+        serving,
         stop,
         served,
     }
@@ -790,6 +800,50 @@ async fn upstreams_refusal_is_a_429_with_its_retry_after_or_a_502_and_counted_as
     ] {
         assert!(text.lines().any(|l| l == line), "no `{line}` in\n{text}");
     }
+}
+
+/// What `serving` tells next, within 5 s.
+async fn told(serving: &mut watch::Receiver<Serving>) -> Serving {
+    tokio::time::timeout(Duration::from_secs(5), serving.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    *serving.borrow_and_update()
+}
+
+#[tokio::test]
+async fn a_pull_is_open_until_its_body_ends_or_its_client_goes_told_as_the_first_opens_and_the_last_ends()
+ {
+    let held = digest_of(1);
+    let mut server = start(Fake(HashMap::from([(held.clone(), pattern(64 << 20))]))).await;
+    let mut sender = client(&server).await;
+    let request = || {
+        Request::get(blob_path(&held))
+            .header("host", "mirror")
+            .body(Empty::new())
+            .unwrap()
+    };
+
+    let response = sender.send_request(request()).await.unwrap();
+    assert_eq!(
+        told(&mut server.serving).await.open,
+        1,
+        "its body is in flight"
+    );
+    get(&mut client(&server).await, "/v2/").await;
+    assert!(
+        !server.serving.has_changed().unwrap(),
+        "another opened and ended"
+    );
+    response.into_body().collect().await.unwrap();
+    let ended = told(&mut server.serving).await;
+    assert_eq!(ended.open, 0);
+    assert!(ended.ended.is_some());
+
+    let response = sender.send_request(request()).await.unwrap();
+    assert_eq!(told(&mut server.serving).await.open, 1);
+    drop((response, sender));
+    assert_eq!(told(&mut server.serving).await.open, 0, "its client went");
 }
 
 #[tokio::test]
