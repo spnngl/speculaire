@@ -27,6 +27,13 @@ pub const PEER_PORT: u16 = 7481;
 pub const POLICY: &str = "/etc/speculaire/policy.yaml";
 /// The trusted root each node pins: the one recorded with the Sigstore fixtures (D141).
 pub const TRUSTED_ROOT: &str = "/etc/speculaire/trusted_root.json";
+/// The image of the previous release, whose agent [`Cluster::previous`] runs; Renovate moves it to each release (D197,
+/// D239).
+pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.1.1@sha256:8d8c35b3a0b42c35e9aa610b3e2305189859ded339a1d6d8b36b9e3e7bc37abf";
+/// Where [`Cluster::previous`] puts [`PREVIOUS`]'s binary, its config and the drop-in that runs it.
+const PREVIOUS_BINARY: &str = "/opt/speculaire-previous";
+const PREVIOUS_CONFIG: &str = "/etc/speculaire/previous.toml";
+const PREVIOUS_UNIT: &str = "/etc/systemd/system/speculaire.service.d/e2e-previous.conf";
 
 /// A shell function `state` that prints the agent's `/readyz` status and `speculaire_nri_connected` as one line: `200 1`
 /// when registered, `000 ` before the listener opens.
@@ -378,6 +385,52 @@ impl Cluster {
             path,
         };
         self.sh(node, "systemctl daemon-reload")?;
+        Ok(guard)
+    }
+
+    /// Runs the agent of [`PREVIOUS`] on the node until the guard drops, with empty logs, and waits until it is ready
+    /// (D197, D239). Its config is the node's less each table that sets no key: such a table may be newer than the
+    /// release, which refuses an unknown one.
+    ///
+    /// # Errors
+    ///
+    /// When the binary cannot be copied from the image to the node, or the agent is not ready within 120 s, or is not
+    /// that binary.
+    pub fn previous(&self, node: &str) -> Result<Previous<'_>, Failure> {
+        self.unit_only(node)?;
+        let container = docker(&["create", PREVIOUS])?;
+        let container = container.trim();
+        let host = std::env::temp_dir().join(format!("speculaire-previous-{container}"));
+        let host = host.to_string_lossy();
+        let copied = docker(&["cp", &format!("{container}:/usr/bin/speculaire"), &host])
+            .and_then(|_| docker(&["cp", &host, &format!("{node}:{PREVIOUS_BINARY}")]));
+        let _ = std::fs::remove_file(&*host);
+        docker(&["rm", container])?;
+        copied?;
+        self.sh(
+            node,
+            &format!(
+                "awk '/^\\[/ {{ table = $0; next }} table != \"\" && /^[a-z]/ {{ print table; table = \"\" }} \
+                 table == \"\" {{ print }}' {CONFIG} >{PREVIOUS_CONFIG}"
+            ),
+        )?;
+        let guard = Previous {
+            cluster: self,
+            node: node.to_owned(),
+        };
+        self.write(
+            node,
+            PREVIOUS_UNIT,
+            &format!("[Service]\nExecStart=\nExecStart={PREVIOUS_BINARY} agent --config {PREVIOUS_CONFIG}\n"),
+        )?;
+        self.sh(node, "systemctl daemon-reload")?;
+        self.reset_agent(node)?;
+        self.sh(
+            node,
+            &format!(
+                "test \"$(readlink /proc/$(systemctl show -p MainPID --value speculaire)/exe)\" = {PREVIOUS_BINARY}"
+            ),
+        )?;
         Ok(guard)
     }
 
@@ -1045,6 +1098,23 @@ impl Netem<'_> {
 impl Drop for Netem<'_> {
     fn drop(&mut self) {
         let _ = self.cluster.sh(&self.node, "tc qdisc del dev eth0 root");
+    }
+}
+
+/// [`PREVIOUS`]'s agent on a node; when this drops, the agent under test runs again with empty logs. Nothing scrapes
+/// the previous agent: D182's checks are of the agent under test.
+pub struct Previous<'a> {
+    cluster: &'a Cluster,
+    node: String,
+}
+
+impl Drop for Previous<'_> {
+    fn drop(&mut self) {
+        let _ = self.cluster.sh(
+            &self.node,
+            &format!("systemctl stop speculaire; rm -f {PREVIOUS_UNIT}; systemctl daemon-reload"),
+        );
+        let _ = self.cluster.reset_agent(&self.node);
     }
 }
 
