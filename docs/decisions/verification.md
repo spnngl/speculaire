@@ -137,7 +137,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - The mirror sees the index: containerd requests it by digest through the mirror before the platform manifest (D22, M0 spike 05), so discovery reads it from the artifact store.
 - **Revisit when:** BuildKit attaches its attestations as Sigstore bundle referrers.
 
-## D121: The image list starts discovery at M4; each root is asked of its repositories in list order, for Sigstore bundles and `.sig` only (amends D17, D22, D50, D90, D99; amended by D126, D127, D128, D131, D133, D134, D146, D150, D151, D152, D207)
+## D121: The image list starts discovery at M4; each root is asked of its repositories in list order, for Sigstore bundles and `.sig` only (amends D17, D22, D50, D90, D99; amended by D126, D127, D128, D131, D133, D134, D146, D150, D151, D152, D207, D240)
 
 - **Decision:**
   - **Trait:** `Images` is the sixth trait a `Node` hands out. It sends the runtime's image list, each image as its ID and its repository digests, then each image listed or removed. containerd: CRI `ListImages`, read again at each `/images/create|update|delete` event in `k8s.io`. CRI-O: CRI `ListImages`, read again at each inotify event on the directory of `images.json` (D65). Both list in full every 60 s and whenever the event stream ends, and read the list once more 1 s after a watch starts: no answer tells when containerd holds the subscription, and an image pulled in between waited 60 s in CI. Once the agent stops, a follower that loses the runtime ends without a warning: the agent's own teardown cut it. The CRI-O relay protects the listed images from eviction through it.
@@ -324,7 +324,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Measured:** 8 crates enter `Cargo.lock` (sigstore-verify, sigstore-bundle, sigstore-rekor, sigstore-tsa, sigstore-merkle, cms, serde_json_canonicalizer, ryu-js). One verification takes 1.2 ms for the keyless fixture and 0.65 ms for the key fixture (release, Apple M5); parsing the trusted root with its verifier takes 0.25 ms.
 - **Revisit when:** sigstore-verify matches identities by pattern, or cosign stops counting attestations as signatures.
 
-## D146: The roots of an image just listed have a discovery lane of their own (amends D121, D144; amended by D148, D152, D174)
+## D146: The roots of an image just listed have a discovery lane of their own (amends D121, D144; amended by D148, D152, D174, D240)
 
 - **Decision:**
   - **Lanes:** the follower of the image list runs two discoveries at most, one per lane, each one root at a time. The roots of an image just listed go in the pulled lane, in the order they come. Those a full listing queues, and those due again after a failure (D128, D134), go in the backlog lane.
@@ -527,3 +527,21 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
   - A runner's resolver failing for a moment (`public.ecr.aws: ... failed to lookup address information: Try again`, D120's second Docker Hub mirror) failed `the_journal_holds_structured_entries_and_nothing_at_warning` on main (run 45269308074, containerd 2.4, dual-stack pass). A node's resolver fails the same way; at the default `warn` filter (D37), each such request on each node would be a warning with nothing to do.
   - A lasting outage still shows: `unverifiable: artifacts unreachable` verdicts, the gate's warnings of running containers (D175), the counter's rate. Raised to `info`, the journal says which host failed and how.
 - **Revisit when:** discovery stops asking again on its own, or operators need upstream reachability alerted, which is then the counter's alert, not a log level.
+
+## D240: The backlog lane yields to the mirror's pulls (amends D121, D146)
+
+- **Decision:**
+  - **Yield:** the backlog lane (D146) starts a root only once no request of the pull API has been open in the mirror for 1 s (`QUIET`). A request is open from its arrival until hyper drops its response's body, at its end or as the client goes. A root the backlog lane started runs on; the next one waits.
+  - **Untouched:** the pulled lane, the manifest trigger (D152), the gate's `gate_miss` (D174), the waits of `Synchronize` (D175) and the engine's own discoveries (D151, D155) start as before.
+  - **Signal:** the mirror keeps a `Serving` watch, the requests open and when the latest ended, told only as the first opens and the last ends. The peer API does not count: it serves the discoveries of other nodes.
+- **Because:**
+  - On the real cluster (D35's second run), start-up discovery ran on every node during the first image set and took 0.7 to 1.5 s of CPU, the control-plane nodes included. D238 removed most of it, the handshakes; what is left, the roots already on the node, need not run beside a pull.
+  - A fixed delay only moves the burst: on the real cluster the first image set began 28 s after the install, and pulls go on for minutes. Lower concurrency is already one root per lane. Only a signal from the mirror keeps the two apart whatever the timing.
+  - The gaps between the requests of one pull are far under 1 s, so a pull of several blobs counts as one.
+  - What the gate needs does not wait: the pulled lane and the engine's discoveries go around the backlog lane.
+- **Measured (kind, containerd 2.4, 5 nodes, A/B rounds of a fleet restart with an empty store, 3 images pulled on 3 workers at +3, +6 and +9 s, 4 rounds each):**
+  - With every node holding the 15 other fixture images and `e2e/signed:1`, a backlog of about 25 roots: pulls p50 131.5 ms (134.5 ms before), p90 285 ms (250); agent CPU in the first 60 s, mean 307 ms (305), control plane 402 ms (374).
+  - With 50 ms added to each node's packets to the registries: pulls p50 135.5 ms (127.5 ms), p90 162 ms (158); CPU mean 280 ms (284), control plane 340 ms (355).
+  - No change beyond noise: on kind the whole backlog ends 5 s after the start, a root a peer holds in about 5 ms. The journal shows the yield: a backlog root ended at +3.5 s, the pull at +3.1 s, its pulled-lane root at +3.9 s, the backlog resumed at +4.2 s. A first baseline run while other builds loaded the Docker VM read 1.5 to 5.4 s per pull and 0.65 to 1.8 s of CPU for both, which is why the rounds alternate.
+- **Cost:** a node that pulls without a 1 s gap for long, as a CI node can, discovers the roots already on it only after; its gate still asks for each root it waits on (D174).
+- **Revisit when:** a benchmark on a real cluster (D35) shows pulls slowed by start-up discovery despite this, or the backlog waiting long enough that verdicts of running containers come late (D155).

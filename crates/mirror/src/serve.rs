@@ -4,14 +4,16 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
 use http_body_util::{BodyExt as _, Full, StreamBody};
-use hyper::body::{Frame, Incoming};
+use hyper::body::{Frame, Incoming, SizeHint};
 use hyper::header::{
     ACCEPT, ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderValue, RANGE,
 };
@@ -47,20 +49,80 @@ pub struct Fetched {
     pub name: String,
 }
 
+/// The requests of the pull API open now, and when the latest one ended: the runtime's pulls, which the discovery of
+/// the roots already on the node yields to (D240).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Serving {
+    /// The requests open, each from its arrival to its body's end.
+    pub open: usize,
+    /// When the latest request ended; `None` before any.
+    pub ended: Option<tokio::time::Instant>,
+}
+
+/// A request of the pull API, open in `serving` until it drops, with the body of its response. Receivers are told only
+/// as the first opens and the last ends.
+struct Open(watch::Sender<Serving>);
+
+impl Open {
+    fn new(serving: &watch::Sender<Serving>) -> Self {
+        serving.send_if_modified(|serving| {
+            serving.open += 1;
+            serving.open == 1
+        });
+        Self(serving.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.send_if_modified(|serving| {
+            serving.open = serving.open.saturating_sub(1);
+            serving.ended = Some(tokio::time::Instant::now());
+            serving.open == 0
+        });
+    }
+}
+
+/// A response's body that keeps its request [`Open`] until hyper drops it, at its end or as the client goes.
+struct Held {
+    body: Body,
+    _open: Open,
+}
+
+impl hyper::body::Body for Held {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        Pin::new(&mut self.get_mut().body).poll_frame(cx)
+    }
+
+    // Delegated, so that hyper frames the body as it would unwrapped: an empty body's exact 0 frames as its end would
+    // (hyper 1.13.0 `src/proto/h1/role.rs:947`).
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
 /// Serves the pull API on `listener` until `stop` completes, then answers every request 404, so that the runtime pulls
 /// upstream, until every connection open at the stop has closed: an idle one at once, a busy one once it has sent its
-/// response (D39, D103, D177). Each manifest fetched goes to `fetched`.
+/// response (D39, D103, D177). Each manifest fetched goes to `fetched`, and the requests open to `serving`.
 pub async fn serve<P: Pulls>(
     listener: TcpListener,
     tls: Arc<Tls>,
     pulls: Arc<P>,
     fetched: mpsc::UnboundedSender<Fetched>,
+    serving: watch::Sender<Serving>,
     stop: impl Future<Output = ()>,
 ) {
     let mirror = Arc::new(Mirror {
         pulls,
         series: PullSeries::new(),
         fetched,
+        serving,
         stopping: AtomicBool::new(false),
     });
     let stopping = Arc::clone(&mirror);
@@ -79,18 +141,24 @@ pub(crate) trait Api: Send + Sync + 'static {
     fn answer(&self, request: &Request<Incoming>) -> impl Future<Output = Response<Body>> + Send;
 }
 
-/// The pull API: what `pulls` answers, measured into `series`, each manifest fetched told to `fetched`; 404 once
-/// `stopping`.
+/// The pull API: what `pulls` answers, measured into `series`, each manifest fetched told to `fetched` and each request
+/// open to `serving`; 404 once `stopping`.
 struct Mirror<P> {
     pulls: Arc<P>,
     series: PullSeries,
     fetched: mpsc::UnboundedSender<Fetched>,
+    serving: watch::Sender<Serving>,
     stopping: AtomicBool,
 }
 
 impl<P: Pulls> Api for Mirror<P> {
     fn answer(&self, request: &Request<Incoming>) -> impl Future<Output = Response<Body>> + Send {
-        handle(self, request)
+        let open = Open::new(&self.serving);
+        async move {
+            handle(self, request)
+                .await
+                .map(|body| Body::new(Held { body, _open: open }))
+        }
     }
 }
 
@@ -215,6 +283,7 @@ async fn handle<P: Pulls>(mirror: &Mirror<P>, request: &Request<Incoming>) -> Re
         pulls,
         series,
         fetched,
+        serving: _,
         stopping,
     } = mirror;
     // The runtime falls through to upstream rather than start what the drain may cut (D39 step 2).

@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use speculaire_mirror::Fetched;
+use speculaire_mirror::{Fetched, Serving};
 use speculaire_oci::reference::Digest;
 use speculaire_runtime::images::{Images, List, Update};
 use tokio::sync::{mpsc, watch};
@@ -27,6 +27,10 @@ const SOON: Duration = Duration::from_secs(20);
 
 /// How many times a root is asked again soon, before it waits [`RETRY`] (D134).
 const TRIES: u8 = 3;
+
+/// How long after the mirror's latest pull request ended the backlog lane starts a root (D240): the gaps between the
+/// requests of one pull are shorter.
+const QUIET: Duration = Duration::from_secs(1);
 
 /// The roots each listed manifest digest has, by root: the names the list gives it, once each, in the list's order.
 pub type Roots = HashMap<Digest, Vec<String>>;
@@ -191,10 +195,13 @@ impl Soon {
     }
 }
 
-/// The manifests fetched through the mirror, and how long the store keeps a root fetched and not listed (D152, D153).
+/// The manifests fetched through the mirror, the pulls it serves, and how long the store keeps a root fetched and not
+/// listed (D152, D153, D240).
 pub struct Fetching {
     /// Each manifest fetched, as the mirror tells it.
     pub fetched: mpsc::UnboundedReceiver<Fetched>,
+    /// The pull requests open, as the mirror tells them.
+    pub serving: watch::Receiver<Serving>,
     /// How long after its fetch a root not listed keeps its artifacts.
     pub grace: Duration,
 }
@@ -269,19 +276,19 @@ impl Unlisted {
 ///
 /// The roots of an image just listed or fetched have a lane of their own, beside that of the roots a listing or a
 /// retry queued (D146): a pull waits at most for the discovery of another image just listed, not for a root that a
-/// listing found and whose sources do not answer. A manifest fetched that is listed, fetched already, or named by an
-/// index root is no root (D152).
+/// listing found and whose sources do not answer. The backlog lane starts a root only once no pull request has been open
+/// in the mirror for 1 s (D240): what the node held already waits for what it pulls. A manifest fetched that is
+/// listed, fetched already, or named by an index root is no root (D152).
 ///
 /// `found` is told the roots as they change, then how each discovery ends, and each root found recorded.
 pub async fn follow(
     discovery: Arc<Discovery>,
     images: Arc<dyn Images>,
-    fetching: Fetching,
+    mut fetching: Fetching,
     linked: impl Future<Output = ()> + Send,
     last_up: watch::Receiver<Option<Instant>>,
     found: mpsc::UnboundedSender<Found>,
 ) {
-    let Fetching { mut fetched, grace } = fetching;
     let (sender, mut updates) = mpsc::channel(16);
     let following = tokio::spawn(images.follow(sender));
     let mut linked = std::pin::pin!(linked);
@@ -317,7 +324,7 @@ pub async fn follow(
                 discovery.store(),
                 &listed,
                 &mut unlisted,
-                grace,
+                fetching.grace,
                 &mut done,
                 &mut soon,
                 &found,
@@ -325,21 +332,15 @@ pub async fn follow(
             .await;
             stale = false;
         }
-        if is_linked {
-            let roots = (&listed, &unlisted.roots);
-            start(
-                &discovery,
-                &mut pulled,
-                &mut backlog,
-                roots,
-                &mut done,
-                &found,
-            );
-        }
+        let quiet = quiet(&fetching.serving.borrow_and_update());
+        let roots = (&listed, &unlisted.roots);
+        let lanes = (&mut pulled, &mut backlog);
+        let yielding = is_linked && start(&discovery, lanes, roots, &mut done, &found, quiet);
         let graced = unlisted.ends.filter(|_| listing_came).map(|ends| {
             Instant::now() + ends.duration_since(SystemTime::now()).unwrap_or_default()
         });
-        let wake = wake(retry(&done).into_iter().chain(graced).min());
+        let quieted = quiet.filter(|_| yielding);
+        let wake = wake(retry(&done).into_iter().chain(graced).chain(quieted).min());
         let (root, started, discovered) = tokio::select! {
             ended = pulled.ended() => ended,
             ended = backlog.ended() => ended,
@@ -349,9 +350,9 @@ pub async fn follow(
                 list_changed = true;
                 continue;
             }
-            Some(fetch) = fetched.recv() => {
+            Some(fetch) = fetching.fetched.recv() => {
                 let root = fetch.digest.clone();
-                if unlisted.take(&discovery, &listed, grace, fetch).await {
+                if unlisted.take(&discovery, &listed, fetching.grace, fetch).await {
                     pulled.queue.push_back(root);
                     tell(&found, &listed, &unlisted);
                 }
@@ -361,6 +362,7 @@ pub async fn follow(
                 is_linked = true;
                 continue;
             }
+            Ok(()) = fetching.serving.changed(), if yielding && quiet.is_none() => continue,
             () = wake => {
                 // Due roots are forgotten, so that one which left the list is not woken for again.
                 let now = Instant::now();
@@ -388,17 +390,30 @@ pub async fn follow(
 }
 
 /// Starts the next root of each idle lane, the roots just listed or fetched first, each skipping the root under way in
-/// the other (D146). `roots` are the roots listed, then those fetched.
+/// the other (D146); the backlog lane's only once the mirror is `quiet`, a time [`quiet`] gives (D240). `roots` are the
+/// roots listed, then those fetched. Returns whether the backlog lane waits for the mirror with a root to start.
 fn start(
     discovery: &Arc<Discovery>,
-    pulled: &mut Lane,
-    backlog: &mut Lane,
+    (pulled, backlog): (&mut Lane, &mut Lane),
     (listed, fetched): (&Roots, &Roots),
     done: &mut HashMap<Digest, Done>,
     found: &mpsc::UnboundedSender<Found>,
-) {
+    quiet: Option<Instant>,
+) -> bool {
     pulled.start(discovery, listed, fetched, done, backlog.root(), found);
-    backlog.start(discovery, listed, fetched, done, pulled.root(), found);
+    if quiet.is_some_and(|at| at <= Instant::now()) {
+        backlog.start(discovery, listed, fetched, done, pulled.root(), found);
+    }
+    backlog.running.is_none() && !backlog.queue.is_empty()
+}
+
+/// When the backlog lane may start a root, given the pulls the mirror is `serving` (D240): [`QUIET`] after the latest
+/// ended, or now before any; `None` while one is open.
+fn quiet(serving: &Serving) -> Option<Instant> {
+    match *serving {
+        Serving { open: 0, ended } => Some(ended.map_or_else(Instant::now, |ended| ended + QUIET)),
+        Serving { .. } => None,
+    }
 }
 
 /// The time of the first retry due.

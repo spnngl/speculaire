@@ -128,18 +128,25 @@ fn start(
     linked: impl Future<Output = ()> + Send + 'static,
     last_up: Option<Instant>,
 ) -> (mpsc::Sender<Update>, tokio::task::JoinHandle<()>) {
-    let (script, followed, _, _) = start_found(store, asked, linked, last_up, Duration::ZERO);
+    let (script, followed, _, _) =
+        start_found(store, asked, linked, last_up, Duration::ZERO, idle());
     (script, followed)
 }
 
-/// As [`start`], the store keeping a root fetched for `grace`, with what verification is told and the sender of the
-/// manifests fetched.
+/// A mirror that serves no pull.
+fn idle() -> watch::Receiver<Serving> {
+    watch::channel(Serving::default()).1
+}
+
+/// As [`start`], the store keeping a root fetched for `grace`, the mirror serving the pulls `serving` tells, with what
+/// verification is told and the sender of the manifests fetched.
 fn start_found(
     store: Arc<Store>,
     asked: &Arc<Asked>,
     linked: impl Future<Output = ()> + Send + 'static,
     last_up: Option<Instant>,
     grace: Duration,
+    serving: watch::Receiver<Serving>,
 ) -> (
     mpsc::Sender<Update>,
     tokio::task::JoinHandle<()>,
@@ -170,7 +177,11 @@ fn start_found(
     let followed = tokio::spawn(follow(
         discovery,
         Arc::new(Scripted(Mutex::new(Some(receiver)))),
-        Fetching { fetched, grace },
+        Fetching {
+            fetched,
+            serving,
+            grace,
+        },
         linked,
         watch::channel(last_up).1,
         found,
@@ -184,8 +195,14 @@ async fn verification_is_told_the_roots_listed_then_each_discovery_and_each_root
     let store = Arc::new(Store::open(dir.path()).unwrap());
     store.record(&digest(10), &[]).await.unwrap();
     let asked = Arc::new(Asked::default());
-    let (script, followed, mut told, _) =
-        start_found(store, &asked, std::future::ready(()), None, Duration::ZERO);
+    let (script, followed, mut told, _) = start_found(
+        store,
+        &asked,
+        std::future::ready(()),
+        None,
+        Duration::ZERO,
+        idle(),
+    );
     let listing = Update::Listing(vec![
         image(1, &[("reg.test/old", 10)]),
         image(2, &[("reg.test/new", 20)]),
@@ -281,6 +298,53 @@ async fn the_roots_of_an_image_just_listed_go_beside_a_listing_s_discovery_which
         *asked.0.lock().unwrap(),
         ["reg.test/pulled", "reg.test/a", "reg.test/b"]
     );
+
+    drop(script);
+    followed.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_backlog_waits_until_no_pull_was_open_for_the_quiet_time_and_an_image_just_listed_does_not()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    let asked = Arc::new(Asked::default());
+    let (serve, serving) = watch::channel(Serving {
+        open: 1,
+        ended: None,
+    });
+    let (script, followed, _, _) = start_found(
+        store,
+        &asked,
+        std::future::ready(()),
+        None,
+        Duration::ZERO,
+        serving,
+    );
+    let settle = || tokio::time::sleep(Duration::from_millis(10));
+    let names = || asked.0.lock().unwrap().clone();
+
+    script
+        .send(Update::Listing(vec![image(1, &[("reg.test/held", 10)])]))
+        .await
+        .unwrap();
+    settle().await;
+    assert!(names().is_empty(), "a pull is open");
+    script
+        .send(Update::Listed(image(2, &[("reg.test/pulled", 20)])))
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(names(), ["reg.test/pulled"]);
+
+    serve.send_replace(Serving {
+        open: 0,
+        ended: Some(Instant::now()),
+    });
+    tokio::time::sleep(QUIET.checked_sub(Duration::from_millis(20)).unwrap()).await;
+    assert_eq!(names(), ["reg.test/pulled"], "the quiet time runs");
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(names(), ["reg.test/pulled", "reg.test/held"]);
 
     drop(script);
     followed.await.unwrap();
@@ -689,6 +753,7 @@ async fn a_manifest_fetched_is_a_root_kept_until_listed_unless_listed_fetched_or
         std::future::ready(()),
         None,
         Duration::from_secs(3600),
+        idle(),
     );
     let settle = || tokio::time::sleep(Duration::from_millis(10));
     script
@@ -789,6 +854,7 @@ async fn a_root_fetched_and_not_listed_is_collected_as_its_grace_ends_but_not_be
         std::future::ready(()),
         None,
         Duration::ZERO,
+        idle(),
     );
     let settle = || tokio::time::sleep(Duration::from_millis(10));
 
