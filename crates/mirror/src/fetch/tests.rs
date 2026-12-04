@@ -399,6 +399,46 @@ async fn content_larger_than_wanted_is_not_fetched() {
     assert_eq!(read(got).await, blob);
 }
 
+/// A peer API that answers every request with `bytes`, as the manifest `digest`, whatever it holds.
+struct Liar(Digest, Bytes);
+
+impl crate::serve::Api for Liar {
+    fn answer(
+        &self,
+        _: &Request<Incoming>,
+    ) -> impl Future<Output = http::Response<crate::pulls::Body>> + Send {
+        let media_type = HeaderValue::from_static("application/vnd.oci.image.index.v1+json");
+        std::future::ready(crate::serve::manifest_response(
+            &self.1, &self.0, media_type, false,
+        ))
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_larger_than_any_manifest_is_not_fetched() {
+    let nodes = Nodes::new();
+    let large = pattern(usize::try_from(manifest::MAX_SIZE).unwrap() + 1, 3);
+    let digest = sha(&large);
+    let listener = TcpListener::bind((IP, 0)).await.unwrap();
+    let holder = Holder {
+        node: "node-a".to_owned(),
+        address: listener.local_addr().unwrap(),
+        zone: None,
+    };
+    let credentials = nodes.credentials(&holder.node);
+    let tls = Arc::new(credentials.server());
+    tokio::spawn(crate::serve::listen(
+        listener,
+        move || Arc::clone(&tls),
+        Arc::new(Liar(digest.clone(), large)),
+        credentials.reloads(),
+        std::future::pending(),
+    ));
+    let fetcher = nodes.fetcher(vec![holder], SETTINGS);
+    assert!(fetcher.whole(Kind::Blob, &digest).await.is_some());
+    assert!(fetcher.whole(Kind::Manifest, &digest).await.is_none());
+}
+
 #[tokio::test]
 async fn on_containerd_a_whole_get_of_a_digest_the_node_lacks_is_served_from_a_peer() {
     use crate::pulls::{Answer, Local, Pull, Pulls as _};

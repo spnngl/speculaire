@@ -29,6 +29,7 @@ use http_body_util::{BodyExt as _, Empty};
 use hyper::body::Incoming;
 use opentelemetry::trace::TraceContextExt as _;
 use speculaire_oci::hash::Hash;
+use speculaire_oci::manifest;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::Zone;
@@ -182,8 +183,13 @@ impl Fetcher {
     }
 
     /// Starts staging `digest` from peers: a peer answered, and the space holds the size it said (D205). `None` when no
-    /// peer answers, a peer says it is larger than `max` bytes, or the space cannot hold it.
+    /// peer answers, a peer says it is larger than `max` bytes, or than [`manifest::MAX_SIZE`] for a manifest, or the
+    /// space cannot hold it.
     pub async fn stage(&self, kind: Kind, digest: &Digest, max: u64) -> Option<Staging> {
+        let max = match kind {
+            Kind::Manifest => max.min(manifest::MAX_SIZE),
+            Kind::Blob | Kind::Referrers => max,
+        };
         let download = self.download(kind, digest).await?;
         let size = download.size;
         if size > max {
