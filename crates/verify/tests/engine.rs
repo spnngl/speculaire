@@ -788,7 +788,7 @@ async fn a_change_verifies_the_roots_of_running_containers_first() {
     let fixture = Fixture::load("keyless").await;
     let before = policies(&[("a", "reg.test/a", SAN)]);
     let after = policies(&[("a", "reg.test/a", "https://example.test/another")]);
-    let run = Run::start(&fixture.store, before, true, Ok(pinned()));
+    let run = Run::start(&fixture.store, before.clone(), true, Ok(pinned()));
     run.discovery.upstream.add_permits(1);
     // Roots with the artifacts of another: rejected under either policy, each once upstream was asked once more
     // (D126).
@@ -822,6 +822,19 @@ async fn a_change_verifies_the_roots_of_running_containers_first() {
             })
             .expect("the engine runs");
     }
+    // A rejection lands once the engine took upstream's answer in; a root still asking at the change would verify as
+    // its answer lands, out of the change's order.
+    for root in &roots {
+        let key = Key {
+            image: root,
+            policies: hash(&before, &["a"]),
+            root: Some(pinned().hash()),
+        };
+        assert!(
+            matches!(run.verdict(key).await, Verdict::Rejected { .. }),
+            "{root}"
+        );
+    }
     let asked = || {
         run.discovery
             .asked_again
@@ -829,12 +842,6 @@ async fn a_change_verifies_the_roots_of_running_containers_first() {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     };
-    for _ in 0..200 {
-        if asked().len() == roots.len() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
     assert_eq!(asked().len(), roots.len(), "each root asked once more");
 
     let running = HashSet::from([roots[2].clone(), roots[5].clone()]);
