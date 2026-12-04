@@ -819,7 +819,7 @@ impl Peers {
             info!(%address, "peer API open");
             speculaire_mirror::peer::serve(
                 listener,
-                credentials.server(),
+                credentials,
                 Arc::new(content),
                 listed,
                 store,

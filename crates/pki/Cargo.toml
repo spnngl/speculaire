@@ -19,6 +19,7 @@ rustls.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tokio.workspace = true
 x509-parser.workspace = true
 
 [dev-dependencies]

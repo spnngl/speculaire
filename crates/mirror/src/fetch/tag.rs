@@ -17,6 +17,7 @@ use speculaire_oci::{hash, manifest};
 use tokio::time::timeout;
 use tracing::{debug, warn};
 
+use super::links::Client;
 use super::{Fetcher, Holder, ask};
 use crate::pulls::Body;
 use crate::serve::{manifest_response, media_type};
@@ -52,6 +53,7 @@ impl Fetcher {
         }
         let link = self.0.link.get()?;
         let path = format!("/v2/{}/manifests/{}", tagged.name(), tagged.tag());
+        let client = link.links.client();
         let mut asking: FuturesUnordered<_> = link
             .lookup
             .holders(tagged.key())
@@ -60,10 +62,9 @@ impl Fetcher {
             .filter(|holder| self.0.allowed(&holder.node))
             .take(ASKED)
             .map(|holder| {
-                let config = link.credentials.client(&holder.node);
-                let path = path.clone();
+                let (client, path) = (client.clone(), path.clone());
                 async move {
-                    let answer = timeout(settings.stall_timeout, resolve(&holder, config, &path))
+                    let answer = timeout(settings.stall_timeout, resolve(&client, &holder, &path))
                         .await
                         .ok()
                         .flatten();
@@ -98,8 +99,8 @@ impl Fetcher {
 }
 
 /// The manifest `holder` serves at `path`, whole; `None` when it gives no manifest.
-async fn resolve(holder: &Holder, config: rustls::ClientConfig, path: &str) -> Option<Resolved> {
-    let (body, size) = ask(holder, config, path, 0).await.ok()?;
+async fn resolve(client: &Client, holder: &Holder, path: &str) -> Option<Resolved> {
+    let (body, size) = ask(client, holder, path, 0).await.ok()?;
     let Some(limit) = usize::try_from(size)
         .ok()
         .filter(|_| size <= manifest::MAX_SIZE)

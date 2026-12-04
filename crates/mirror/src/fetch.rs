@@ -4,8 +4,9 @@
 //! and one more at each hedge delay, up to [`WIDTH`] at once; a peer that fails, answers 503 or 404 gives its turn to
 //! the next at once. The first good head wins and the others are dropped, to be asked again after the holders of their
 //! zone not asked yet (D222). A body that breaks off, or is silent for `peer.stall_timeout`, resumes from the next
-//! peer with `Range`. Each connection requires the certificate of the node the lookup named (D16). Content whose
-//! digest does not match denies, for `peer.deny_ttl`, every peer that sent part of it (D52).
+//! peer with `Range`. Each link requires the certificate of the node the lookup named (D16), and serves that node's
+//! next requests while idle a few seconds (D238). Content whose digest does not match denies, for `peer.deny_ttl`,
+//! every peer that sent part of it (D52).
 //!
 //! The hedge after a lookup's answer follows Spegel v0.8.0 (`pkg/registry/registry.go:132`): delays at the 80th, 85th
 //! and 90th percentiles of the time peers took to answer, with 50 ms as the floor.
@@ -22,22 +23,18 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
-use http::header::{CONTENT_LENGTH, CONTENT_RANGE, HOST, RANGE};
+use http::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt as _, Empty};
 use hyper::body::Incoming;
-use hyper_util::rt::TokioIo;
 use opentelemetry::trace::TraceContextExt as _;
-use rustls::pki_types::ServerName;
 use speculaire_oci::hash::Hash;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::Zone;
 use speculaire_runtime::content::Blob;
-use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
-use tokio_rustls::TlsConnector;
 use tracing::{Instrument as _, Span, debug, debug_span, field, info, warn};
 use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
@@ -45,6 +42,7 @@ use crate::metrics::{FetchSeries, Fetched, Proximity};
 use crate::request::{Kind, TRACEPARENT, traceparent_of};
 use crate::space::{Claim, Space};
 
+mod links;
 mod referrers;
 mod tag;
 
@@ -123,7 +121,7 @@ struct Shared {
 
 struct Link {
     lookup: Arc<dyn Lookup>,
-    credentials: Arc<Credentials>,
+    links: links::Links,
     /// The agent's zone, live: each download reads it once.
     zone: watch::Receiver<Option<Zone>>,
 }
@@ -165,7 +163,7 @@ impl Fetcher {
         // Only the first link counts: P2P starts once.
         let _ = self.0.link.set(Link {
             lookup,
-            credentials,
+            links: links::Links::new(credentials),
             zone,
         });
     }
@@ -224,12 +222,9 @@ impl Fetcher {
         if waiting.is_empty() {
             return None;
         }
-        let credentials = Arc::clone(&link.credentials);
-        let (attempt, body, size) =
-            race(&self.0, &credentials, &mut waiting, kind, digest, 0, None).await?;
+        let (attempt, body, size) = race(&self.0, &mut waiting, kind, digest, 0, None).await?;
         Some(Download {
             shared: Arc::clone(&self.0),
-            credentials,
             kind,
             digest: digest.clone(),
             waiting,
@@ -391,7 +386,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// A body coming from peers, resumed from the next peer when one fails.
 pub struct Download {
     shared: Arc<Shared>,
-    credentials: Arc<Credentials>,
     kind: Kind,
     digest: Digest,
     /// Holders not asked yet.
@@ -468,7 +462,6 @@ impl Download {
             let Some(current) = &mut self.current else {
                 let (attempt, body, _) = race(
                     &self.shared,
-                    &self.credentials,
                     &mut self.waiting,
                     self.kind,
                     &self.digest,
@@ -548,13 +541,13 @@ type Asking = Pin<Box<dyn Future<Output = (Attempt, Result<(Incoming, u64), Fetc
 /// Holders that failed leave `waiting`; those still asked when another won go back, as [`requeue`] places them.
 async fn race(
     shared: &Shared,
-    credentials: &Arc<Credentials>,
     waiting: &mut VecDeque<Ranked>,
     kind: Kind,
     digest: &Digest,
     offset: u64,
     size: Option<u64>,
 ) -> Option<(Attempt, Incoming, u64)> {
+    let links = &shared.link.get()?.links;
     let stall = shared.stall();
     let start = Instant::now();
     let mut hedges = shared.hedge_delays().into_iter().map(|delay| start + delay);
@@ -566,11 +559,11 @@ async fn race(
             return false;
         };
         asked.push(ranked.clone());
-        let config = credentials.client(&ranked.holder.node);
+        let client = links.client();
         let path = path(kind, digest);
         let attempt = Attempt::start(ranked);
         asking.push(Box::pin(async move {
-            let answer = timeout(stall, ask(attempt.holder(), config, &path, offset))
+            let answer = timeout(stall, ask(&client, attempt.holder(), &path, offset))
                 .instrument(attempt.span.clone())
                 .await
                 .unwrap_or(Err(Fetched::Timeout));
@@ -649,30 +642,14 @@ fn path(kind: Kind, digest: &Digest) -> String {
     format!("/v2/speculaire/{route}/{digest}")
 }
 
-/// The body of `path` from `offset`, from `holder` alone, and the content's size.
+/// The body of `path` from `offset`, from `holder` alone over `client`'s link to it, and the content's size.
 async fn ask(
+    client: &links::Client,
     holder: &Holder,
-    mut config: rustls::ClientConfig,
     path: &str,
     offset: u64,
 ) -> Result<(Incoming, u64), Fetched> {
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let tcp = TcpStream::connect(holder.address)
-        .await
-        .map_err(|err| failed(holder, &err))?;
-    tcp.set_nodelay(true).map_err(|err| failed(holder, &err))?;
-    // The server name is not checked: the node name is (D16).
-    let tls = TlsConnector::from(Arc::new(config))
-        .connect(ServerName::IpAddress(holder.address.ip().into()), tcp)
-        .await
-        .map_err(|err| failed(holder, &err))?;
-    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-        .max_buf_size(READ_MAX)
-        .handshake(TokioIo::new(tls))
-        .await
-        .map_err(|err| failed(holder, &err))?;
-    tokio::spawn(connection);
-    let mut request = Request::get(path).header(HOST, holder.address.to_string());
+    let mut request = Request::get(links::uri(holder, path));
     if offset > 0 {
         request = request.header(RANGE, format!("bytes={offset}-"));
     }
@@ -684,16 +661,16 @@ async fn ask(
         .body(Empty::<Bytes>::new())
         .map_err(|err| failed(holder, &err))?;
     // A refused certificate arrives as an alert on the first read, here (TLS 1.3).
-    let response = sender
-        .send_request(request)
+    let response = client
+        .request(request)
         .await
         .map_err(|err| failed(holder, &err))?;
     let size = read_head(response.status(), response.headers(), offset)?;
     Ok((response.into_body(), size))
 }
 
-fn failed(holder: &Holder, err: &dyn std::fmt::Display) -> Fetched {
-    debug!(node = %holder.node, peer = %holder.address, error = %err, "a peer cannot be asked");
+fn failed(holder: &Holder, err: &(dyn std::error::Error + 'static)) -> Fetched {
+    debug!(node = %holder.node, peer = %holder.address, error = err, "a peer cannot be asked");
     Fetched::Error
 }
 

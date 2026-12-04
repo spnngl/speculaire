@@ -68,7 +68,9 @@ pub async fn serve<P: Pulls>(
         stop.await;
         stopping.stopping.store(true, Ordering::Relaxed);
     };
-    listen(listener, move || tls.config(), mirror, stop).await;
+    // Clients on loopback are the runtime alone, checked against the mirror's own CA: no reload closes their links.
+    let never = watch::channel(0).1;
+    listen(listener, move || tls.config(), mirror, never, stop).await;
 }
 
 /// What answers the requests of a listener: the pull API, or the peer API.
@@ -97,12 +99,17 @@ impl<P: Pulls> Api for Mirror<P> {
 /// (D177): a new connection gets what `api` answers once stopped, a 404 or a 503 rather than a refusal, and is not
 /// waited for.
 ///
+/// A connection serves one request after another until it idles for [`CLIENT_TIME`], as hyper times the wait for each
+/// request's head, or until `reloads` changes: then those open close, so that none outlives the certificates it was
+/// checked with (D238).
+///
 /// Waiting for the connections, not only for their bodies, is what lets a body's last bytes leave: hyper drops a body
 /// once it has buffered its end, and the process may exit before hyper sends it.
 pub(crate) async fn listen<A: Api>(
     listener: TcpListener,
     tls: impl Fn() -> Arc<ServerConfig>,
     api: Arc<A>,
+    mut reloads: watch::Receiver<u64>,
     stop: impl Future<Output = ()>,
 ) {
     // Each connection holds a receiver: a send tells them all to close, and `closed` waits until they have. Those
@@ -118,6 +125,9 @@ pub(crate) async fn listen<A: Api>(
                 closing.send_replace(());
             }
             () = closing.closed(), if stopped => break,
+            Ok(()) = reloads.changed(), if !stopped => {
+                closing.send_replace(());
+            }
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     let acceptor = TlsAcceptor::from(tls());

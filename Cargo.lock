@@ -2908,6 +2908,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "tower",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
@@ -2963,6 +2964,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "time",
+ "tokio",
  "x509-parser",
 ]
 

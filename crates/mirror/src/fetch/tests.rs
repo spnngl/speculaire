@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::HeaderValue;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
@@ -10,7 +11,7 @@ use speculaire_pki::testing::Cluster;
 use speculaire_runtime::content::{Content, Error};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 use super::*;
@@ -140,7 +141,7 @@ impl Nodes {
         let (stop, stopped) = oneshot::channel::<()>();
         tokio::spawn(serve(
             listener,
-            self.credentials(node).server(),
+            self.credentials(node),
             Arc::new(content),
             listed,
             Arc::new(artifacts),
@@ -203,11 +204,19 @@ pub(crate) enum Fault {
 
 /// `holder` behind a TCP relay that carries the requests as they are and the answers with `fault`.
 pub(crate) async fn behind(holder: &Holder, fault: Fault) -> Holder {
+    relay(holder, fault).await.0
+}
+
+/// [`behind`], and how many connections the relay has accepted.
+async fn relay(holder: &Holder, fault: Fault) -> (Holder, Arc<AtomicUsize>) {
     let listener = TcpListener::bind((IP, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let to = holder.address;
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&accepted);
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::Relaxed);
             tokio::spawn(async move {
                 let server = TcpStream::connect(to).await.unwrap();
                 let (mut client_read, mut client_write) = client.into_split();
@@ -244,10 +253,11 @@ pub(crate) async fn behind(holder: &Holder, fault: Fault) -> Holder {
             });
         }
     });
-    Holder {
+    let holder = Holder {
         address,
         ..holder.clone()
-    }
+    };
+    (holder, accepted)
 }
 
 /// `holder`, announced in `zone`.
@@ -319,6 +329,62 @@ async fn a_blob_and_a_manifest_come_whole_from_a_peer_that_holds_them() {
             r#"speculaire_peer_fetch_seconds_count{result="timeout",zone="none"} 0"#,
         ],
     );
+}
+
+#[tokio::test]
+async fn a_link_serves_its_holders_next_requests_until_the_identity_or_the_ca_is_loaded_again() {
+    let mut nodes = Nodes::new();
+    let blob = pattern(SIZE, 0);
+    let digest = sha(&blob);
+    let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
+    let (a, accepted) = relay(&a, Fault::Late(Duration::ZERO)).await;
+    let fetcher = Fetcher::new(
+        nodes.dir.path().join("staging"),
+        Space::new(u64::MAX),
+        SETTINGS,
+    );
+    let credentials = nodes.credentials(CLIENT);
+    let zone = watch::channel(None).1;
+    fetcher.link(Arc::new(Fixed(vec![a])), Arc::clone(&credentials), zone);
+    let whole = async |opened| {
+        let got = fetcher.whole(Kind::Blob, &digest).await;
+        assert_eq!(accepted.load(Ordering::Relaxed), opened);
+        got.is_some()
+    };
+    assert!(whole(1).await);
+    assert!(whole(1).await, "the link was reused");
+    credentials
+        .load_identity(&nodes.dir.path().join(format!("{CLIENT}.pem")))
+        .unwrap();
+    assert!(whole(2).await, "an identity loaded again opens a link");
+    let ca = nodes.dir.path().join("other.crt");
+    std::fs::write(&ca, Cluster::new("other").ca()).unwrap();
+    credentials.load_authority(&ca).unwrap();
+    assert!(!whole(3).await, "another CA refuses the peer");
+    credentials
+        .load_authority(&nodes.dir.path().join("ca.crt"))
+        .unwrap();
+    assert!(whole(4).await);
+}
+
+#[tokio::test]
+async fn a_link_cut_off_is_not_reused() {
+    let mut nodes = Nodes::new();
+    let (large, small) = (pattern(SIZE, 0), pattern(100, 1));
+    let (large_digest, small_digest) = (sha(&large), sha(&small));
+    let (a, _) = nodes
+        .peer(
+            "node-a",
+            &[(&large_digest, &large), (&small_digest, &small)],
+            4,
+        )
+        .await;
+    let (a, accepted) = relay(&a, Fault::Cut(SIZE / 2)).await;
+    let fetcher = nodes.fetcher(vec![a], SETTINGS);
+    assert!(fetcher.whole(Kind::Blob, &large_digest).await.is_none());
+    assert_eq!(accepted.load(Ordering::Relaxed), 1);
+    assert!(fetcher.whole(Kind::Blob, &small_digest).await.is_some());
+    assert_eq!(accepted.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
