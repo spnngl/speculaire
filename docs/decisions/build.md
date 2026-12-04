@@ -861,7 +861,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The images `release.yml` pushed to `ghcr.io/spnngl/speculaire` stay there, signed.
 - **Revisit when:** spnngl/images stops building speculaire, or a release here needs its own artifacts, such as D27's packages and tarballs.
 
-## D197: Before each minor release, a kind suite runs the previous release's agents against the reflectors under test (amends D27, D40; amended by D228)
+## D197: Before each minor release, a kind suite runs the previous release's agents against the reflectors under test (amends D27, D40; amended by D228, D239)
 
 - **Decision:**
   - Once the first minor that speaks the reflector protocol is released, the e2e cluster runs that release's agents against the reflectors of the commit under test, on the IPv4 pass, before each minor release.
@@ -996,7 +996,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a dispatched bench takes 35 minutes per job instead of 20.
 - **Revisit when:** the kind tier needs to resolve 5% (D35's bar): more samples per round need more workers, or a registry in the cluster in place of `ghcr.io`.
 
-## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213)
+## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213; amended by D239)
 
 - **Decision:**
   - **Release:** a release is an annotated `v<version>` tag on a commit of `main` plus a GitHub release with notes: what the version does, the runtimes it supports and its known limits. Nothing is built or published here (D194). v0.1.0, on the merge commit of this decision, is the first.
@@ -1096,3 +1096,16 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Live and off by default: a node is profiled without a restart, and pays nothing until then. The first profile allocates `pprof`'s sample table, about 18 MB, which stays with the parsed symbol table until the agent restarts, and needs a writable temporary directory for the samples that table evicts: the unit's `PrivateTmp`, an `emptyDir` on `/tmp` in a pod.
   - D42's listener has no authentication: while on, anyone who reaches it can make the agent sample itself for up to two minutes at a time, and read its function names (`docs/security.md`).
 - **Revisit when:** a user needs heap, lock or wall-clock profiles, or the status listener gets authentication.
+
+## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228)
+
+- **Decision:**
+  - `e2e/tests/previous.rs` runs the agent of `e2e::node::PREVIOUS`, the image of spnngl/images for the previous release pinned by digest, on the second worker, beside the agents and reflectors under test. It checks that each of the two versions fetches from the other an image the other announced, nothing from upstream, and that a prewarm the reflectors push reaches the previous agent.
+  - It runs on the IPv4 pass of the unit install, on every push to `main`, not on pull requests. The binary comes out of the image, by `docker create` and `docker cp`, when the suite starts. Its config is the node's less each table that sets no key, since a release refuses a table newer than itself: v0.1.1 refuses `[debug]` (D237).
+  - Renovate moves the pin to each release, so the suite tracks the latest release, the previous one of the next minor.
+- **Because:**
+  - A rolling upgrade mixes versions among the agents, not only between agents and reflectors: one previous agent on a cluster under test checks the reflector protocol, the peer API and the pushes in one run.
+  - On `main`, a break shows within a commit rather than at the release. The image is spnngl/images's, since a release here builds nothing (D228).
+  - Nothing scrapes the previous agent: D182's catalog checks are of the agent under test, and an old agent's metric could hide one the new agent lost.
+- **Measured:** the suite takes 6 to 47 s on a local kind cluster, on containerd 2.4 and CRI-O 1.37, and `unit.rs` and `fetch.rs` pass after it.
+- **Revisit when:** a release changes the agent's on-disk state, which the suite then crosses both ways, or the chart's pods need the same check.
