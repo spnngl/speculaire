@@ -232,19 +232,12 @@ impl Cache {
                     break;
                 }
             }
-            let mut state = self.state();
-            if let Some(entry) = state.entries.remove(&digest) {
-                state.total -= entry.size;
+            if self.forget(&digest) {
                 self.series.evicted();
-                // Nobody following is no error.
-                let _ = self.changes.send(Change::Removed(digest.clone()));
                 evicted.push(digest);
             }
         }
-        self.report();
-        if !evicted.is_empty() {
-            debug!(count = evicted.len(), "the blob cache evicted blobs");
-        }
+        debug!(count = evicted.len(), "the blob cache evicted blobs");
         evicted
     }
 }
@@ -344,14 +337,26 @@ impl Content for Cache {
 }
 
 impl Cache {
-    fn forget(&self, digest: &Digest) {
+    /// Stops counting `digest`, whose file the caller deleted or found missing, unless its file is there again at the
+    /// size counted: a commit of the same digest renamed it in meanwhile, and commits count under the same lock.
+    /// Returns whether it stopped.
+    fn forget(&self, digest: &Digest) -> bool {
         let mut state = self.state();
-        if let Some(entry) = state.entries.remove(digest) {
-            state.total -= entry.size;
-            let _ = self.changes.send(Change::Removed(digest.clone()));
+        let Some(size) = state.entries.get(digest).map(|entry| entry.size) else {
+            return false;
+        };
+        if std::fs::metadata(self.path(digest))
+            .is_ok_and(|meta| meta.is_file() && meta.len() == size)
+        {
+            return false;
         }
+        state.entries.remove(digest);
+        state.total -= size;
+        // Nobody following is no error.
+        let _ = self.changes.send(Change::Removed(digest.clone()));
         drop(state);
         self.report();
+        true
     }
 }
 
