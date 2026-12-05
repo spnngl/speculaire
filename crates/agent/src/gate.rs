@@ -224,10 +224,10 @@ impl Plugin {
         }
     }
 
-    /// Chooses the identity path by NRI's version, and moves `speculaire_identity_path` to it, setting the series it
-    /// named before to 0 (D170). On `annotation`, warns of the gap D15 accepts.
-    fn choose_path(&self, nri_version: &NriVersion, named: &str) {
-        let path = self.decider.identity().configure(nri_version);
+    /// Chooses the identity path by the runtime's version, and moves `speculaire_identity_path` to it, setting the series
+    /// it named before to 0 (D170, D242). On `annotation`, warns of the gap D15 accepts.
+    fn choose_path(&self, runtime_version: &str) {
+        let path = self.decider.identity().configure(runtime_version);
         let mut chosen = self.path.lock().expect("no thread panics holding the path");
         if let Some(before) = chosen.replace(path) {
             metrics::gauge!(IDENTITY_PATH, "path" => before).set(0);
@@ -235,8 +235,8 @@ impl Plugin {
         metrics::gauge!(IDENTITY_PATH, "path" => path).set(1);
         if path == "annotation" {
             warn!(
-                nri_version = named,
-                "NRI below v0.12.2 names no image: the gate identifies a container's image by the name containerd \
+                runtime_version,
+                "containerd below 2.4 names no image: the gate identifies a container's image by the name containerd \
                  annotates it with, and rejects the container when its snapshot does not rest on that image's layers. \
                  An image retagged after the pull to one of the same layers and another config passes as the old one \
                  (identity gap, D15)"
@@ -284,7 +284,7 @@ impl Handler for Plugin {
                  pending may outlast the runtime's wait (D41)"
             );
         }
-        self.choose_path(&configuration.nri_version, &versions.nri_version);
+        self.choose_path(&versions.runtime_version);
         self.name(versions);
         self.registered(true);
     }

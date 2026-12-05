@@ -873,12 +873,13 @@ fn certificates() -> String {
     )
 }
 
-/// containerd 2.3 announces NRI v0.12.0, which names no image: the gate takes the `annotation` path and warns of its
-/// gap at registration; 2.4 takes `nri`, silently (D15, D170).
+/// containerd 2.3 names no image, whatever NRI it links: the gate takes the `annotation` path and warns of its gap at
+/// registration; 2.4 takes `nri`, silently (D15, D170, D242).
 #[test]
-fn the_gate_takes_the_annotation_path_below_nri_v0_12_2_and_warns_of_its_gap() {
+fn the_gate_takes_the_annotation_path_below_containerd_2_4_and_warns_of_its_gap() {
     for (version, nri_version, path) in [
         ("v2.3.7", "v0.12.0", "annotation"),
+        ("v2.3.8", "v0.12.5", "annotation"),
         ("v2.4.2", "v0.12.3", "nri"),
     ] {
         let mut answers = Answers::containerd(version);

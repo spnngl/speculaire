@@ -1240,7 +1240,7 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
 
     // The kubelet's removal of the chart's pod is a request that clears the closed plugin (D208).
     if worker.cluster.has_unit() {
-        after_a_stop_the_first_container_in_a_running_pod_passes(&worker);
+        after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(&worker);
         lap("the first container in a running pod after a stop");
     }
 
@@ -1394,19 +1394,27 @@ const MISSING: &str = r#"required plugin "speculaire" not present"#;
 
 /// Stops the agent and creates two containers, then starts it. NRI up to v0.12.4 keeps a plugin whose connection closed
 /// in its list until the end of the next request, adds it to that request's validation before calling it, and drops it
-/// without an error when the call fails: the default validator counts it present once (D180). Every runtime pinned here
-/// ships such an NRI. Any request clears the closed plugin, even a new pod's `RunPodSandbox`: what gets through is a
-/// container created in a pod that already runs, as the kubelet's retry of a rejected container is.
-fn after_a_stop_the_first_container_in_a_running_pod_passes(worker: &Worker) {
-    let runtime = worker.cluster.runtime();
+/// without an error when the call fails: the default validator counts it present once (D180). The CRI-O releases pinned
+/// here ship such an NRI. Any request clears the closed plugin, even a new pod's `RunPodSandbox`: what gets through is a
+/// container created in a pod that already runs, as the kubelet's retry of a rejected container is. containerd 2.3.8
+/// and 2.4.3 ship NRI v0.12.5, which skips a closed plugin (containerd/nri#338): both creations are rejected.
+fn after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(worker: &Worker) {
+    if worker.cluster.runtime() == Runtime::Containerd {
+        let first = stopped_creations(worker);
+        assert!(
+            first.replace('\\', "").contains(MISSING),
+            "the first creation: {first}"
+        );
+        return;
+    }
     // A request of the kubelet's between the stop and the first creation clears the plugin too: try thrice.
     let first = (0..3)
         .map(|_| stopped_creations(worker))
         .find(|first| first.len() == 64 && first.bytes().all(|b| b.is_ascii_hexdigit()));
     assert!(
         first.is_some(),
-        "{runtime:?} now rejects the first container created after the agent stops: its NRI drops a closed plugin \
-         before the validator counts it (containerd/nri#338, v0.12.5). Revisit D180, mark the gap closed for it in \
+        "CRI-O now rejects the first container created after the agent stops: its NRI drops a closed plugin before \
+         the validator counts it (containerd/nri#338, v0.12.5). Revisit D180, mark the gap closed for it in \
          docs/operations.md § Break glass and docs/security.md, and assert the rejection here."
     );
 }

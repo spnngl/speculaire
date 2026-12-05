@@ -1,4 +1,4 @@
-# Every containerd tag v2.3.0-beta.0…v2.4.2 and CRI-O tag v1.35.0…v1.37.2 as of 2026-11-20 (M6 step 02), one per line:
+# Every containerd tag v2.3.0-beta.0…v2.4.3 and CRI-O tag v1.35.0…v1.37.2 as of 2026-12-05, one per line:
 # the runtime, then the tag. `tests/oracle.rs` checks `speculaire_nri::version::infer` against NRI's on each, and
 # fails when a `justfile` runtime pin is missing, so Renovate's bumps extend the list.
 containerd v2.3.0-beta.0
@@ -14,11 +14,13 @@ containerd v2.3.4
 containerd v2.3.5
 containerd v2.3.6
 containerd v2.3.7
+containerd v2.3.8
 containerd v2.4.0-beta.0
 containerd v2.4.0-rc.0
 containerd v2.4.0
 containerd v2.4.1
 containerd v2.4.2
+containerd v2.4.3
 cri-o v1.35.0
 cri-o v1.35.1
 cri-o v1.35.2
