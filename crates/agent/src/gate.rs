@@ -12,7 +12,7 @@ use metrics::{Counter, Histogram};
 use speculaire_mirror::listed::Listed;
 use speculaire_nri::api::{Container, PodSandbox};
 use speculaire_nri::{
-    Answer, Configuration, End, Handler, NriVersion, REGISTRATION_TIMEOUT, create, serve,
+    Answer, Configuration, End, Handler, NriVersion, OnFailure, REGISTRATION_TIMEOUT, create, serve,
 };
 use speculaire_runtime::detect::Runtime;
 use speculaire_runtime::identity::NodeIdentity;
@@ -57,6 +57,7 @@ impl Gate {
         exempted(gate);
         let (settings, read) = watch::channel(Arc::new(Settings::new(gate)));
         let (stop, stopped) = oneshot::channel();
+        let reloads = read.clone();
         let decider = Arc::new(Decider::new(Arc::new(identity), verifier, read));
         let (synchronized, running) = watch::channel(Arc::default());
         let plugin = Plugin {
@@ -65,6 +66,7 @@ impl Gate {
             status,
             versions: Mutex::new(None),
             path: Mutex::new(None),
+            mode: Mutex::new(None),
             refused: Notify::new(),
             synchronized,
             decisions: Handles::default(),
@@ -84,7 +86,7 @@ impl Gate {
                 future::pending::<()>().await;
             };
             tokio::select! {
-                () = connect(socket, plugin, stopped) => {}
+                () = connect(socket, plugin, reloads, stopped) => {}
                 () = keep => {}
                 () = decider.identity().follow() => {}
                 () = decider.watch_running(running) => {}
@@ -97,7 +99,8 @@ impl Gate {
         }
     }
 
-    /// Takes the `[gate]` settings of a reload, which the next decision reads and the next `Configure` checks.
+    /// Takes the `[gate]` settings of a reload, which the next decision reads and the next `Configure` checks. A changed
+    /// `gate.mode` registers the plugin again, so that NRI reads its failure policy (D198).
     pub fn set(&self, gate: &config::Gate) {
         self.settings.send_replace(Arc::new(Settings::new(gate)));
     }
@@ -119,8 +122,13 @@ fn exempted(gate: &config::Gate) {
     info!(namespaces = ?exempt.namespaces, ?images, "the gate allows these namespaces and images unchecked");
 }
 
-/// Connects until `stop`, and plays the plugin on each connection.
-async fn connect(socket: PathBuf, plugin: Plugin, mut stop: oneshot::Receiver<()>) {
+/// Connects until `stop`, and plays the plugin on each connection; connects again when `settings` change `gate.mode`.
+async fn connect(
+    socket: PathBuf,
+    plugin: Plugin,
+    mut settings: watch::Receiver<Arc<Settings>>,
+    mut stop: oneshot::Receiver<()>,
+) {
     // `Delay`: a connection that lasted past `RETRY` is followed by one at once, a failed one by one after `RETRY`.
     let mut attempts = tokio::time::interval(RETRY);
     attempts.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -146,11 +154,20 @@ async fn connect(socket: PathBuf, plugin: Plugin, mut stop: oneshot::Receiver<()
         };
         down = false;
         let (reader, writer) = stream.into_split();
+        *plugin
+            .mode
+            .lock()
+            .expect("no thread panics holding the mode") = None;
         // Leaving the select drops the session, which closes the connection.
         let end = tokio::select! {
             biased;
             _ = &mut stop => return,
             () = plugin.refused.notified() => None,
+            () = mode_changed(&plugin.mode, &mut settings) => {
+                plugin.registered(false);
+                info!("gate.mode changed: registering with NRI again, which reads the failure policy only then (D198)");
+                continue;
+            }
             end = serve(reader, writer, &plugin, REGISTRATION_TIMEOUT)
                 .instrument(debug_span!("nri connection", socket = %socket.display())) => Some(end),
         };
@@ -168,6 +185,27 @@ async fn connect(socket: PathBuf, plugin: Plugin, mut stop: oneshot::Receiver<()
     }
 }
 
+/// Returns once `gate.mode` in `settings` is not `configured`, the one the connection's `Configure` answered: NRI holds
+/// that failure policy until the plugin registers again (v0.12.5 `pkg/adaptation/plugin.go:502`, D198).
+async fn mode_changed(
+    configured: &Mutex<Option<config::Mode>>,
+    settings: &mut watch::Receiver<Arc<Settings>>,
+) {
+    loop {
+        // An error means the gate was dropped, which also means stop.
+        if settings.changed().await.is_err() {
+            return future::pending().await;
+        }
+        let mode = settings.borrow_and_update().mode;
+        let configured = *configured
+            .lock()
+            .expect("no thread panics holding the mode");
+        if configured.is_some_and(|configured| configured != mode) {
+            return;
+        }
+    }
+}
+
 /// The plugin's handler.
 struct Plugin {
     /// The node's runtime, which `Configure` must name (D64).
@@ -179,6 +217,8 @@ struct Plugin {
     versions: Mutex<Option<Versions>>,
     /// The path `speculaire_identity_path` names: none until the first `Configure` (D170).
     path: Mutex<Option<&'static str>>,
+    /// The `gate.mode` whose failure policy the connection's `Configure` answered: none before it (D198).
+    mode: Mutex<Option<config::Mode>>,
     /// Notified when `Configure` names a runtime that is not the node's.
     refused: Notify,
     /// The containers of the latest `Synchronize` (D175).
@@ -246,7 +286,7 @@ impl Plugin {
 }
 
 impl Handler for Plugin {
-    fn configure(&self, configuration: &Configuration) {
+    fn configure(&self, configuration: &Configuration) -> OnFailure {
         let runtime = self.runtime.name();
         if configuration.runtime_name != runtime {
             error!(
@@ -256,7 +296,7 @@ impl Handler for Plugin {
                  again only when the agent restarts"
             );
             self.refused.notify_one();
-            return;
+            return OnFailure::Allow;
         }
         let versions = Versions {
             runtime,
@@ -274,7 +314,8 @@ impl Handler for Plugin {
             nri_version = versions.nri_version,
             "registered with NRI"
         );
-        let wait = self.decider.settings().wait;
+        let settings = self.decider.settings();
+        let wait = settings.wait;
         let timeout = configuration.request_timeout;
         if wait.saturating_mul(2) >= timeout {
             error!(
@@ -286,7 +327,13 @@ impl Handler for Plugin {
         }
         self.choose_path(&versions.runtime_version);
         self.name(versions);
+        *self.mode.lock().expect("no thread panics holding the mode") = Some(settings.mode);
         self.registered(true);
+        // In `audit`, a stalled agent must not reject what its answer would allow (D54, D198).
+        match settings.mode {
+            config::Mode::Enforce => OnFailure::Reject,
+            config::Mode::Audit => OnFailure::Allow,
+        }
     }
 
     // The gate is ready without it (Q4).
@@ -360,5 +407,34 @@ mod tests {
         gate.set(&reloaded.gate);
         assert_eq!(read.borrow().mode, config::Mode::Enforce);
         assert_eq!(read.borrow().wait, Duration::from_millis(100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_reload_that_changes_the_configured_mode_asks_to_register_again() {
+        let audit = config::Gate::default();
+        let enforce = config::parse("[gate]\nmode = \"enforce\"\n")
+            .expect("the settings parse")
+            .0
+            .gate;
+        let (settings, mut read) = watch::channel(Arc::new(Settings::new(&audit)));
+        let configured = Mutex::new(None);
+        let changed = async |configured: &Mutex<Option<config::Mode>>,
+                             read: &mut watch::Receiver<Arc<Settings>>,
+                             gate: &config::Gate| {
+            settings.send_replace(Arc::new(Settings::new(gate)));
+            tokio::time::timeout(Duration::from_secs(1), mode_changed(configured, read))
+                .await
+                .is_ok()
+        };
+        assert!(
+            !changed(&configured, &mut read, &enforce).await,
+            "before Configure"
+        );
+        *configured.lock().expect("no panic") = Some(config::Mode::Enforce);
+        assert!(
+            !changed(&configured, &mut read, &enforce).await,
+            "same mode"
+        );
+        assert!(changed(&configured, &mut read, &audit).await, "other mode");
     }
 }

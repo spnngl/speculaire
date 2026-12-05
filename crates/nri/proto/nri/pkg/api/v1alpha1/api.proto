@@ -1,4 +1,4 @@
-// Copied from containerd/nri v0.12.3 `pkg/api/api.proto`, Copyright The containerd Authors, Apache License 2.0 (D25):
+// Copied from containerd/nri v0.12.5 `pkg/api/api.proto`, Copyright The containerd Authors, Apache License 2.0 (D25):
 // the messages of D9's subset, each field with its upstream number. A decoder skips the fields left out, so a newer
 // runtime's messages still decode (D166).
 //
@@ -38,6 +38,26 @@ message ConfigureResponse {
   // Events to subscribe the plugin for. Each bit set corresponds to an
   // enumerated Event.
   int32 events = 2;
+  // How the runtime handles a failure of the plugin to receive and respond
+  // to a request within a timeout period. If unset, all fields have their
+  // default value. The defaults match the behavior of NRI before this field
+  // existed.
+  FailurePolicy failure_policy = 3;
+}
+
+// FailurePolicy tells the runtime what to do when a plugin fails to receive
+// and respond to a request within a timeout period.
+// Failure types covered by the FailurePolicy include request timeout, lost
+// connection, and protocol error. Non-transport/timeout errors, such as a
+// plugin returning a rejection to the request, are not covered by the
+// FailurePolicy.
+message FailurePolicy {
+  // When fail_request is set to true, fail the request is the policy. The
+  // error names the plugin and the request, like an error returned by the
+  // plugin. The remaining plugins do not receive the request.
+  bool fail_request = 1;
+  // Keep the plugin registered when it exceeds the request timeout.
+  bool keep_connected = 2;
 }
 
 message SynchronizeRequest {

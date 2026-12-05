@@ -89,13 +89,13 @@ A running agent reads the policy file and a pinned trust root again on SIGHUP an
 
 Work through these steps in order, and stop at the first one that helps.
 
-1. **The gate rejects images it should allow.** Set `gate.mode = "audit"` and run `systemctl reload speculaire`. The mode reloads live (D30), and pods start on kubelet's next retry.
+1. **The gate rejects images it should allow.** Set `gate.mode = "audit"` and run `systemctl reload speculaire`. The mode reloads live (D30): the agent registers with NRI again, which reads its failure policy only then (D198), and pods start on kubelet's next retry.
 2. **The agent is down.** The runtime's validator rejects every container: `required plugin "speculaire" not present`. The one exception is the first container created after the agent goes, if its pod already runs: it starts ungated, as the runtime logs `closing plugin 50-speculaire, failed to handle CreateContainer request` (CRI-O, whose NRI is before v0.12.5; containerd from 2.3.8 and 2.4.3 rejects it too, D180). Run `systemctl restart speculaire`. If it does not start, run `speculaire check-config` and read `journalctl -u speculaire`: both give the refusals of "Startup refusals".
 3. **The agent cannot be started.** Remove `speculaire` from `required_plugins` and run `systemctl restart containerd`; on CRI-O, from `nri_validator_required_plugins`, then `systemctl restart crio`. Running containers survive a runtime restart. New containers then start ungated.
 
 ## Rejection reasons
 
-Shown in `kubectl describe pod` under `CreateContainerError`. On a node, `speculaire verify <name>@<digest>` gives an image's verdict in these words, then each matched policy, authority, attestation and SBOM check with its result and reason; `--json` gives the same as one object. It asks upstream through the runtime's registry config, never a peer, and exits 0 when the image is allowed, 1 when not, 2 when the config cannot be used (D156).
+Shown in `kubectl describe pod` under `CreateContainerError`. One more comes from NRI, not the gate: `plugin 50-speculaire failed to handle CreateContainer request: <cause>`, on containerd from 2.3.8 and 2.4.3 under `enforce`, when the agent did not answer within NRI's request timeout, 2 s by default, or its connection closed mid-call. The agent asked NRI to reject then rather than start the container ungated; CRI-O starts it (D198). kubelet retries once the agent registers again; if it persists, read `journalctl -u speculaire` for a stalled or restarting agent. On a node, `speculaire verify <name>@<digest>` gives an image's verdict in these words, then each matched policy, authority, attestation and SBOM check with its result and reason; `--json` gives the same as one object. It asks upstream through the runtime's registry config, never a peer, and exits 0 when the image is allowed, 1 when not, 2 when the config cannot be used (D156).
 
 | Reason | Meaning | Action |
 |---|---|---|

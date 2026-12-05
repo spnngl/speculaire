@@ -26,6 +26,6 @@ pub mod api {
 pub use frame::{MAX_PAYLOAD, Oversize};
 pub use mux::{ConnId, Connection, Connections, Mux, MuxError};
 pub use plugin::{
-    Answer, Configuration, End, Handler, INDEX, MAX_IN_FLIGHT, NAME, NriVersion,
+    Answer, Configuration, End, Handler, INDEX, MAX_IN_FLIGHT, NAME, NriVersion, OnFailure,
     REGISTRATION_TIMEOUT, RegistrationError, serve,
 };

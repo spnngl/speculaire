@@ -133,6 +133,9 @@ type PluginReport struct {
 	// SynchronizeRequests counts the `Synchronize` requests that reached a plugin of this name since the runtime
 	// started or last closed its connections.
 	SynchronizeRequests int `json:"synchronize_requests"`
+	// FailRequest is the failure policy the plugin's `Configure` answered: NRI fails a request the plugin does not
+	// answer (D198).
+	FailRequest bool `json:"fail_request"`
 }
 
 // Closed counts the plugin connections a `close` command closed.
@@ -345,7 +348,7 @@ func (s *nriSession) create(c CreateCommand) (any, error) {
 }
 
 // closePlugins closes the connection of every plugin, as a runtime that exits does: pkg/adaptation's `Stop` leaves
-// external plugins connected (`pkg/adaptation/plugin.go:387-403` at v0.12.3).
+// external plugins connected (`pkg/adaptation/plugin.go:387-403` at v0.12.5).
 func (s *nriSession) closePlugins() (any, error) {
 	if s.raw != nil {
 		return Closed{Closed: s.raw.close()}, nil
@@ -382,13 +385,14 @@ func (s *nriSession) report() (Report, error) {
 			Name:                name,
 			Events:              events,
 			SynchronizeRequests: s.syncs.count(name),
+			FailRequest:         unexported(plugin, "policy").Interface().(*api.FailurePolicy).GetFailRequest(),
 		})
 	})
 	return report, err
 }
 
 // eachPlugin calls visit with each external plugin of the runtime, locked, and its connection. pkg/adaptation exports
-// neither (`pkg/adaptation/plugin.go:53-71` at v0.12.3): a release that renames a field makes the oracle panic, which
+// neither (`pkg/adaptation/plugin.go:54-72` at v0.12.5): a release that renames a field makes the oracle panic, which
 // its tests show.
 func (s *nriSession) eachPlugin(visit func(plugin reflect.Value, mux multiplex.Mux)) error {
 	if s.runtime == nil {

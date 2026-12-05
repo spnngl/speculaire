@@ -5,7 +5,7 @@
 #![expect(clippy::panic, reason = "a test file: its helpers report by panicking")]
 
 use std::collections::BTreeSet;
-use std::future::Future;
+use std::future::{self, Future};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -14,7 +14,8 @@ use std::time::Duration;
 use speculaire_nri::api::{Container, PodSandbox};
 use speculaire_nri::version::{self, InferError};
 use speculaire_nri::{
-    Answer, Configuration, End, Handler, MuxError, NriVersion, REGISTRATION_TIMEOUT, create, serve,
+    Answer, Configuration, End, Handler, MuxError, NriVersion, OnFailure, REGISTRATION_TIMEOUT,
+    create, serve,
 };
 use speculaire_oracle_harness::Oracle;
 use speculaire_oracle_harness::nri::{
@@ -40,8 +41,10 @@ fn oracle() -> Option<Oracle> {
 }
 
 /// Records what it is given; rejects the containers named `reject`, holds those named `hold` past any deadline.
+/// Configure answers `Reject` when `rejects_on_failure`.
 #[derive(Debug, Default)]
 struct Recorder {
+    rejects_on_failure: bool,
     configured: Mutex<Vec<Configuration>>,
     synchronized: Mutex<Vec<(Vec<PodSandbox>, Vec<Container>)>>,
     /// Each CreateContainer's deadline, from when the handler was called.
@@ -51,11 +54,16 @@ struct Recorder {
 const REJECTION: &str = "speculaire: no verified signature";
 
 impl Handler for Recorder {
-    fn configure(&self, configuration: &Configuration) {
+    fn configure(&self, configuration: &Configuration) -> OnFailure {
         self.configured
             .lock()
             .expect("no test panics holding it")
             .push(configuration.clone());
+        if self.rejects_on_failure {
+            OnFailure::Reject
+        } else {
+            OnFailure::Allow
+        }
     }
 
     fn synchronize(&self, pods: Vec<PodSandbox>, containers: Vec<Container>) {
@@ -81,6 +89,7 @@ impl Handler for Recorder {
         async move {
             match name.as_str() {
                 "reject" => Answer::Reject(REJECTION.to_owned()),
+                "hold" => future::pending().await,
                 _ => Answer::Allow,
             }
         }
@@ -138,7 +147,7 @@ fn the_plugin_registers_collects_a_split_synchronize_and_answers_with_the_runtim
     let Some(oracle) = oracle() else { return };
     let dir = tempfile::tempdir().unwrap();
     let mut runtime = oracle.nri_runtime().unwrap();
-    let mut start = Start::new(socket(&dir), "containerd", "v2.4.2");
+    let mut start = Start::new(socket(&dir), "containerd", "v2.4.3");
     start.registration_timeout = Duration::from_secs(3);
     start.request_timeout = Duration::from_millis(1500);
     runtime.start(&start).unwrap();
@@ -183,8 +192,8 @@ fn the_plugin_registers_collects_a_split_synchronize_and_answers_with_the_runtim
         configured,
         [Configuration {
             runtime_name: "containerd".to_owned(),
-            runtime_version: "v2.4.2".to_owned(),
-            nri_version: NriVersion::Announced("v0.12.3".to_owned()),
+            runtime_version: "v2.4.3".to_owned(),
+            nri_version: NriVersion::Announced("v0.12.5".to_owned()),
             registration_timeout: Duration::from_secs(3),
             request_timeout: Duration::from_millis(1500),
         }]
@@ -205,6 +214,40 @@ fn the_plugin_registers_collects_a_split_synchronize_and_answers_with_the_runtim
     assert_eq!(runtime.close().unwrap(), 1);
     let end = session.join().unwrap();
     assert!(matches!(end, End::Closed), "{end}");
+}
+
+/// NRI from v0.12.4 fails the request past its timeout only for a plugin whose Configure asked it to, then closes the
+/// plugin (`pkg/adaptation/plugin.go:957-983` at v0.12.5, D198).
+#[test]
+fn past_the_request_timeout_nri_fails_the_creation_only_when_the_plugin_rejects_on_failure() {
+    let Some(oracle) = oracle() else { return };
+    for rejects_on_failure in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut runtime = oracle.nri_runtime().unwrap();
+        let mut start = Start::new(socket(&dir), "containerd", "v2.4.3");
+        start.request_timeout = Duration::from_millis(300);
+        runtime.start(&start).unwrap();
+        let recorder = Arc::new(Recorder {
+            rejects_on_failure,
+            ..Recorder::default()
+        });
+        let session = plugin(&socket(&dir), &recorder, REGISTRATION_TIMEOUT);
+        let report = runtime.wait(1, SETTLE).unwrap();
+        assert_eq!(report.plugins[0].fail_request, rejects_on_failure);
+        match (runtime.create(&create("hold")).unwrap(), rejects_on_failure) {
+            (Verdict::Rejected(e), true) => {
+                assert!(
+                    e.contains("failed to handle CreateContainer request"),
+                    "{e}"
+                );
+            }
+            (Verdict::Allowed, false) => {}
+            (verdict, _) => panic!("rejects_on_failure: {rejects_on_failure}, {verdict:?}"),
+        }
+        runtime.wait(0, SETTLE).unwrap();
+        let end = session.join().unwrap();
+        assert!(matches!(end, End::Closed), "{end}");
+    }
 }
 
 #[test]

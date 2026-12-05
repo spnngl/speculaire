@@ -1243,6 +1243,7 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
         after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(&worker);
         lap("the first container in a running pod after a stop");
     }
+    a_stalled_agent_fails_the_creation_on_containerd(&worker);
 
     cold(&worker, &runnable);
     lap("cold node");
@@ -1417,6 +1418,47 @@ fn after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(worker: &Wo
          the validator counts it (containerd/nri#338, v0.12.5). Revisit D180, mark the gap closed for it in \
          docs/operations.md § Break glass and docs/security.md, and assert the rejection here."
     );
+}
+
+/// Stalls the agent with `SIGSTOP` while a container is created in [`KUBE_PROXY`]'s pod, past the runtime's request
+/// timeout, 2 s. In `enforce` the agent's `Configure` asked NRI to fail such a request, and to close it: containerd
+/// 2.3.8 and 2.4.3, on NRI v0.12.5, reject the creation (`pkg/adaptation/plugin.go:957-983`, D198). The CRI-O releases
+/// pinned here ship an NRI before v0.12.4, which ignores the policy and creates the container.
+fn a_stalled_agent_fails_the_creation_on_containerd(worker: &Worker) {
+    const STALLED: &str = "speculaire-e2e-stalled";
+    let pid = worker
+        .cluster
+        .agent_pid(&worker.node)
+        .unwrap()
+        .expect("the agent runs");
+    // crictl's own timeout, 2 s by default, would end the call before the runtime answers. The agent reads the closed
+    // connection once it runs again, and registers again within its 1 s retry.
+    let created = worker.sh(&format!(
+        r#"pod=$({KUBE_PROXY})
+           image=$(crictl images -o json | grep -o '"registry.k8s.io/pause:[^"]*"' | head -1)
+           printf '{{"metadata":{{"name":"{STALLED}","namespace":"default","uid":"{STALLED}"}}}}' >/tmp/{STALLED}-pod.json
+           printf '{{"metadata":{{"name":"{STALLED}"}},"image":{{"image":%s}},"linux":{{"security_context":{{"namespace_options":{{"pid":1}}}}}}}}' \
+               "$image" >/tmp/{STALLED}.json
+           kill -STOP {pid}
+           crictl --timeout 30s create "$pod" /tmp/{STALLED}.json /tmp/{STALLED}-pod.json 2>&1 | tail -1
+           kill -CONT {pid}
+           sleep 1
+           crictl ps -a -q --name '^{STALLED}$' | xargs -r crictl rm >/dev/null; rm -f /tmp/{STALLED}*.json"#
+    ));
+    worker.cluster.wait_ready(&worker.node).unwrap();
+    let created = created.trim();
+    if worker.cluster.runtime() == Runtime::Containerd {
+        assert!(
+            created.contains("failed to handle CreateContainer request"),
+            "{created}"
+        );
+    } else {
+        assert!(
+            created.len() == 64 && created.bytes().all(|b| b.is_ascii_hexdigit()),
+            "CRI-O now rejects a creation its stalled agent does not answer: its NRI reads the failure policy \
+             (v0.12.4). Revisit D198 and assert the rejection here: {created}"
+        );
+    }
 }
 
 /// Stops the agent, creates two containers and starts it. Asserts the second is rejected for the missing plugin, and

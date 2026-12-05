@@ -236,13 +236,15 @@ mod tests {
 
     use super::*;
     use crate::api::{Container, CreateContainerRequest, PodSandbox};
-    use crate::{Configuration, Handler};
+    use crate::{Configuration, Handler, OnFailure};
 
     /// Allows the container named `allowed`, and rejects every other.
     struct Allowing;
 
     impl Handler for Allowing {
-        fn configure(&self, _: &Configuration) {}
+        fn configure(&self, _: &Configuration) -> OnFailure {
+            OnFailure::Allow
+        }
 
         fn synchronize(&self, _: Vec<PodSandbox>, _: Vec<Container>) {}
 

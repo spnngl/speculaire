@@ -1,8 +1,9 @@
 //! The NRI version a runtime links, inferred as NRI infers it when the runtime does not announce it (D15, D64, D166).
 
-// Ported from containerd/nri v0.12.3 `pkg/api/version.go:34-205` (`InferVersionFromRuntime` and its table) and
-// `pkg/version/version.go:65-119` (`FindClosestMatch`, `stripGitSuffix`), and from golang.org/x/mod v0.32.0
-// `semver/semver.go:113-141,178-320` (`Compare`, `parse`), which they call.
+// Ported from containerd/nri v0.12.5 `pkg/api/version.go:34-205` (`InferVersionFromRuntime` and its table) and
+// `pkg/version/version.go:265-320` (`FindClosestMatch`, `stripGitSuffix`), and from golang.org/x/mod v0.32.0
+// `semver/semver.go:113-141,178-320` (`Compare`, `parse`), which v0.12.3 called and v0.12.5 re-implements as
+// `compareVersion` and `parseVersion` (`:55-238`), with the same answers.
 
 use std::cmp::Ordering;
 
@@ -102,8 +103,8 @@ fn strip_git_suffix(version: &str) -> &str {
         return version;
     };
     let sha1 = sha1.split_once('.').map_or(sha1, |(sha1, _)| sha1);
-    // Go's `strconv.ParseInt(_, _, 64)`, which Rust's matches: an optional sign, then digits within i64.
-    if commits.parse::<i64>().is_err() || i64::from_str_radix(sha1, 16).is_err() {
+    // Go's `strconv.ParseUint(_, _, 64)`, which Rust's matches on a prerelease, where no `+` is.
+    if commits.parse::<u64>().is_err() || u64::from_str_radix(sha1, 16).is_err() {
         return version;
     }
     version
@@ -318,7 +319,7 @@ mod tests {
         for (version, stripped) in [
             ("v2.2.0-225-ge9dc15b7a.m", "v2.2.0"),
             ("v2.2.0-225-gabc", "v2.2.0"),
-            ("v2.2.0-1-g-1", "v2.2.0"),
+            ("v2.2.0-1-g-1", "v2.2.0-1-g-1"),
             ("v2.2.0-225-gxyz", "v2.2.0-225-gxyz"),
             ("v2.2.0-225-abc", "v2.2.0-225-abc"),
             ("v2.2.0-x-gabc", "v2.2.0-x-gabc"),

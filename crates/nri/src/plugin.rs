@@ -16,8 +16,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
 
 use crate::api::{
-    ConfigureRequest, ConfigureResponse, Container, CreateContainerResponse, Empty, PodSandbox,
-    RegisterPluginRequest, SynchronizeRequest, SynchronizeResponse,
+    ConfigureRequest, ConfigureResponse, Container, CreateContainerResponse, Empty, FailurePolicy,
+    PodSandbox, RegisterPluginRequest, SynchronizeRequest, SynchronizeResponse,
 };
 use crate::create;
 use crate::mux::{Connection, Connections, Mux, MuxError};
@@ -41,7 +41,7 @@ pub const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The NRI version whose protocol this crate speaks, which the plugin registers with.
-const NRI_VERSION: &str = "v0.12.3";
+const NRI_VERSION: &str = "v0.12.5";
 
 /// The events the plugin subscribes to: CreateContainer alone, bit `CREATE_CONTAINER - 1` (`api.proto:377`).
 const EVENTS: i32 = 1 << (4 - 1);
@@ -87,10 +87,22 @@ pub enum Answer {
     Reject(String),
 }
 
+/// What the runtime does with a CreateContainer request the plugin fails to answer: one that times out, or meets a
+/// closed connection or a protocol error (`FailurePolicy.fail_request`, containerd/nri v0.12.5 `pkg/api/api.proto:186`,
+/// D198). A runtime on NRI before v0.12.4 ignores it, and allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnFailure {
+    /// The container is created without the plugin's answer.
+    Allow,
+    /// The creation fails, the error naming the plugin.
+    Reject,
+}
+
 /// What the plugin calls on the runtime's requests. It knows no runtime: [`Configuration`] names it.
 pub trait Handler: Sync {
-    /// The runtime configured the plugin; called before any other method, once per session.
-    fn configure(&self, configuration: &Configuration);
+    /// The runtime configured the plugin; called before any other method, once per session. NRI reads the answer only
+    /// here, until the plugin registers again (v0.12.5 `pkg/adaptation/plugin.go:502`).
+    fn configure(&self, configuration: &Configuration) -> OnFailure;
 
     /// Every pod and container the runtime had when the plugin registered, each once, collected from every
     /// Synchronize request. It returns quickly: the plugin reads no other request meanwhile.
@@ -375,12 +387,21 @@ fn unmarshal(err: impl std::fmt::Display) -> Status {
 type Reply = Result<Vec<u8>, Status>;
 
 impl Session {
-    /// Records the configuration, hands it to `handler` and subscribes to CreateContainer alone.
+    /// Records the configuration, hands it to `handler`, and subscribes to CreateContainer alone with the failure
+    /// policy it answers. `Allow` sends none, which NRI reads as before the field: allow, and close the plugin.
     fn configure<H: Handler>(&mut self, request: ConfigureRequest, handler: &H) -> Vec<u8> {
         let configuration = configuration(request);
         self.request_timeout = configuration.request_timeout;
-        handler.configure(&configuration);
-        ConfigureResponse { events: EVENTS }.encode_to_vec()
+        let failure_policy =
+            (handler.configure(&configuration) == OnFailure::Reject).then_some(FailurePolicy {
+                fail_request: true,
+                keep_connected: false,
+            });
+        ConfigureResponse {
+            events: EVENTS,
+            failure_policy,
+        }
+        .encode_to_vec()
     }
 
     /// Collects one part of the runtime's state, and hands the whole to `handler` with the last.
@@ -458,9 +479,11 @@ mod tests {
     const SECOND: Duration = Duration::from_secs(1);
 
     /// Records what it is given, and answers by container name: `now` at once with a rejection, `hold` never, `slow`
-    /// after a second, `reject` with a rejection, any other with Allow.
+    /// after a second, `reject` with a rejection, any other with Allow. Configure answers `Reject` when
+    /// `rejects_on_failure`.
     #[derive(Debug, Default)]
     struct Recorder {
+        rejects_on_failure: bool,
         configured: Mutex<Vec<Configuration>>,
         synchronized: Mutex<Vec<(Vec<PodSandbox>, Vec<Container>)>>,
         /// Each CreateContainer's deadline, from when the handler was called.
@@ -468,8 +491,13 @@ mod tests {
     }
 
     impl Handler for Recorder {
-        fn configure(&self, configuration: &Configuration) {
+        fn configure(&self, configuration: &Configuration) -> OnFailure {
             self.configured.lock().unwrap().push(configuration.clone());
+            if self.rejects_on_failure {
+                OnFailure::Reject
+            } else {
+                OnFailure::Allow
+            }
         }
 
         fn synchronize(&self, pods: Vec<PodSandbox>, containers: Vec<Container>) {
@@ -653,12 +681,11 @@ mod tests {
         };
         let (code, _, payload) = runtime.call("Configure", &configure).await;
         assert_eq!(code, code::OK);
-        assert_eq!(
-            ConfigureResponse::decode(payload.as_slice())
-                .unwrap()
-                .events,
-            8
-        );
+        let allowing = ConfigureResponse {
+            events: 8,
+            failure_policy: None,
+        };
+        assert_eq!(payload, allowing.encode_to_vec());
         let parts = [
             SynchronizeRequest {
                 pods: vec![pod("a")],
@@ -720,6 +747,32 @@ mod tests {
                 .all(|d| *d <= Duration::from_millis(1500) && *d > SECOND),
             "{deadlines:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_handler_that_rejects_on_failure_asks_nri_to_fail_the_request_and_close_the_plugin() {
+        let recorder = Arc::new(Recorder {
+            rejects_on_failure: true,
+            ..Recorder::default()
+        });
+        let mut runtime = Runtime::registered(&recorder).await;
+        let configure = ConfigureRequest {
+            runtime_name: "containerd".to_owned(),
+            runtime_version: "v2.4.3".to_owned(),
+            registration_timeout: 5000,
+            request_timeout: 2000,
+            nri_version: "v0.12.5".to_owned(),
+        };
+        let (code, _, payload) = runtime.call("Configure", &configure).await;
+        assert_eq!(code, code::OK);
+        let policy = ConfigureResponse::decode(payload.as_slice())
+            .unwrap()
+            .failure_policy;
+        let rejecting = FailurePolicy {
+            fail_request: true,
+            keep_connected: false,
+        };
+        assert_eq!(policy, Some(rejecting));
     }
 
     #[test]
@@ -834,7 +887,10 @@ mod tests {
         let recorder = Arc::new(Recorder::default());
         let mut runtime = Runtime::registered(&recorder).await;
         // Field 2 as a number, where ConfigureRequest has a string and CreateContainerRequest a message.
-        let wrong = ConfigureResponse { events: 5 };
+        let wrong = ConfigureResponse {
+            events: 5,
+            failure_policy: None,
+        };
         let (code, _, _) = runtime.call("Configure", &wrong).await;
         assert_eq!(code, code::INVALID_ARGUMENT);
         let (code, _, _) = runtime.call("CreateContainer", &wrong).await;

@@ -747,11 +747,10 @@ fn migrate(file: &mut File) -> Result<(), ParseError> {
         _ => None,
     };
     let mut images = take_plugin(&mut file.plugins, IMAGES_PLUGIN)?.unwrap_or_default();
-    // `migrateConfig` type-asserts these two sections of the image service, and the daemon crashes on others.
-    for key in ["pinned_images", "runtime_platform"] {
-        if images.get(key).is_some_and(|v| !v.is_table())
-            && (key == "pinned_images" || carried.reached)
-        {
+    // `migrateConfig` type-asserts `pinned_images`, and the daemon crashes on another type; the image service's
+    // decode refuses another type of `runtime_platforms` (`internal/cri/config/config.go:312` at v2.4.3).
+    for key in ["pinned_images", "runtime_platforms"] {
+        if images.get(key).is_some_and(|v| !v.is_table()) {
             return Err(ParseError::new(
                 format!("plugins.{IMAGES_PLUGIN:?}.{key}"),
                 "is not a table",
@@ -761,7 +760,7 @@ fn migrate(file: &mut File) -> Result<(), ParseError> {
     if let Some(registry) = registry {
         images.insert("registry".to_owned(), registry);
     }
-    for (key, value) in carried.values {
+    for (key, value) in carried {
         images.insert(key.to_owned(), value);
     }
     file.plugins
@@ -798,25 +797,13 @@ fn migrate_runtime(plugins: &mut Table, carried: Table) {
     plugins.insert(RUNTIME_PLUGIN.to_owned(), Value::Table(runtime));
 }
 
-/// What `migrateConfig` takes from `[containerd]` of the CRI plugin.
-struct Carried {
-    /// The migration got past `containerd.runtimes`, where it copies the keys it carries over.
-    reached: bool,
-    /// `containerd.discard_unpacked_layers` and `containerd.snapshotter`, those set, copied only when `reached`.
-    values: Vec<(&'static str, Value)>,
-}
-
-/// `migrateConfig` (`plugins/cri/images/plugin.go`, v2.4.2): it copies `discard_unpacked_layers` and `snapshotter`
-/// from `[containerd]` only when that table has `runtimes`, and asserts that `containerd`, `runtimes` and each runtime
-/// are tables.
-fn carried(cri: &Table) -> Result<Carried, ParseError> {
-    let none = Carried {
-        reached: false,
-        values: Vec::new(),
-    };
+/// What `migrateConfig` (`plugins/cri/images/plugin.go`, v2.4.3) takes from `[containerd]` of the CRI plugin:
+/// `discard_unpacked_layers` and `snapshotter`, those set, only when that table has `runtimes`. It asserts that
+/// `containerd`, `runtimes` and each runtime are tables.
+fn carried(cri: &Table) -> Result<Vec<(&'static str, Value)>, ParseError> {
     let key = format!("plugins.{CRI_PLUGIN:?}");
     let Some(containerd) = cri.get("containerd") else {
-        return Ok(none);
+        return Ok(Vec::new());
     };
     let Value::Table(containerd) = containerd else {
         return Err(ParseError::new(
@@ -825,7 +812,7 @@ fn carried(cri: &Table) -> Result<Carried, ParseError> {
         ));
     };
     let Some(runtimes) = containerd.get("runtimes") else {
-        return Ok(none);
+        return Ok(Vec::new());
     };
     let Value::Table(runtimes) = runtimes else {
         return Err(ParseError::new(
@@ -839,13 +826,10 @@ fn carried(cri: &Table) -> Result<Carried, ParseError> {
             "is not a table",
         ));
     }
-    Ok(Carried {
-        reached: true,
-        values: ["discard_unpacked_layers", "snapshotter"]
-            .into_iter()
-            .filter_map(|key| Some((key, containerd.get(key)?.clone())))
-            .collect(),
-    })
+    Ok(["discard_unpacked_layers", "snapshotter"]
+        .into_iter()
+        .filter_map(|key| Some((key, containerd.get(key)?.clone())))
+        .collect())
 }
 
 /// `v1MigratePluginName` (`config.go:162`).
@@ -1086,7 +1070,9 @@ mod tests {
         }
     }
 
-    /// `migrateConfig` type-asserts `pinned_images` always, and `runtime_platform` only past `runtimes`.
+    /// `migrateConfig` type-asserts `pinned_images`, and the image service's decode refuses another type of
+    /// `runtime_platforms`, which containerd 2.3.7 and 2.4.2 migrated as `runtime_platform` (`plugins/cri/images/plugin.go:241`
+    /// at v2.4.3).
     #[test]
     fn migration_refuses_what_containerd_cannot_type_assert() {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -1097,10 +1083,10 @@ mod tests {
         for (body, refused) in [
             (format!("{cri}{images}pinned_images = 1\n"), true),
             (format!("{cri}{images}pinned_images = {{}}\n"), false),
-            (format!("{cri}{images}runtime_platform = 1\n"), false),
-            (format!("{runtimes}{images}runtime_platform = 1\n"), true),
+            (format!("{cri}{images}runtime_platforms = 1\n"), true),
+            (format!("{runtimes}{images}runtime_platforms = 1\n"), true),
             (
-                format!("{runtimes}{images}runtime_platform = {{}}\n"),
+                format!("{runtimes}{images}runtime_platforms = {{}}\n"),
                 false,
             ),
         ] {
