@@ -1,6 +1,5 @@
-//! The disk that blobs in flight take under `blob_cache.directory` (D205): the fetcher's staging files and the blob
-//! cache's writes. A staging file claims its bytes before it writes them, within `blob_cache.max_size`; a cache write
-//! counts its bytes as it writes them, never refused, and the cache evicts what it keeps to make room.
+//! The disk that blobs in flight take under `blob_cache.directory` (D205, D244): the blob cache's writes, which count
+//! their bytes as they write them, never refused, while the cache evicts what it keeps to make room.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,7 +30,7 @@ impl Space {
         self.0.max.load(Ordering::Relaxed)
     }
 
-    /// Changes the bound (`blob_cache.max_size` reloads live, D30). Claims made stay; the next ones follow it.
+    /// Changes the bound (`blob_cache.max_size` reloads live, D30).
     pub fn set_max(&self, max: u64) {
         self.0.max.store(max, Ordering::Relaxed);
     }
@@ -40,13 +39,6 @@ impl Space {
     #[must_use]
     pub fn claimed(&self) -> u64 {
         self.0.claimed.load(Ordering::Relaxed)
-    }
-
-    /// A claim of `bytes`, or `None` when it would bring what is claimed past the bound.
-    #[must_use]
-    pub fn claim(&self, bytes: u64) -> Option<Claim> {
-        let mut claim = self.count();
-        claim.grow(bytes).then_some(claim)
     }
 
     /// A claim of nothing, which [`Claim::add`] grows past the bound if it must.
@@ -67,22 +59,6 @@ pub struct Claim {
 }
 
 impl Claim {
-    /// Claims `more` bytes; `false`, claiming nothing, when that would bring what is claimed past the bound.
-    pub fn grow(&mut self, more: u64) -> bool {
-        let inner = &self.space.0;
-        let max = inner.max.load(Ordering::Relaxed);
-        let grown = inner
-            .claimed
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |claimed| {
-                claimed.checked_add(more).filter(|&total| total <= max)
-            })
-            .is_ok();
-        if grown {
-            self.bytes += more;
-        }
-        grown
-    }
-
     /// Claims `more` bytes, past the bound if it must.
     pub fn add(&mut self, more: u64) {
         self.space.0.claimed.fetch_add(more, Ordering::Relaxed);

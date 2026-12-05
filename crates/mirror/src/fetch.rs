@@ -1,4 +1,4 @@
-//! Fetching a digest the node lacks from the peers that announced it (D7, D24, D52, D73, D102).
+//! Fetching a digest the node lacks from the peers that announced it (D7, D24, D52, D73, D102, D244).
 //!
 //! A lookup names the holders, those of the agent's zone first (D196). The fetcher asks them in that order: the first,
 //! and one more at each hedge delay, up to [`WIDTH`] at once; a peer that fails, answers 503 or 404 gives its turn to
@@ -6,23 +6,23 @@
 //! zone not asked yet (D222). A body that breaks off, or is silent for `peer.stall_timeout`, resumes from the next
 //! peer with `Range`. Each link requires the certificate of the node the lookup named (D16), and serves that node's
 //! next requests while idle a few seconds (D238). Content whose digest does not match denies, for `peer.deny_ttl`,
-//! every peer that sent part of it (D52).
+//! every peer that sent part of it (D52). A blob streams as it arrives, its last chunk held back until it matches
+//! (D244); a manifest, at most 4 MiB, is read whole and checked before it is served.
 //!
 //! The hedge after a lookup's answer follows Spegel v0.8.0 (`pkg/registry/registry.go:132`): delays at the 80th, 85th
 //! and 90th percentiles of the time peers took to answer, with 50 ms as the floor.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::io::Write as _;
+use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use bytes::Bytes;
-use futures_util::StreamExt as _;
+use bytes::{Bytes, BytesMut};
 use futures_util::stream::FuturesUnordered;
+use futures_util::{Stream, StreamExt as _};
 use http::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt as _, Empty};
@@ -33,7 +33,6 @@ use speculaire_oci::manifest;
 use speculaire_oci::reference::Digest;
 use speculaire_pki::node::Credentials;
 use speculaire_reflect::Zone;
-use speculaire_runtime::content::Blob;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout};
 use tracing::{Instrument as _, Span, debug, debug_span, field, info, warn};
@@ -41,7 +40,6 @@ use tracing_opentelemetry::OpenTelemetrySpanExt as _;
 
 use crate::metrics::{FetchSeries, Fetched, Proximity};
 use crate::request::{Kind, TRACEPARENT, traceparent_of};
-use crate::space::{Claim, Space};
 
 mod links;
 mod referrers;
@@ -65,8 +63,8 @@ const ROUNDS: usize = 3;
 /// The longest denial, 100 years: a longer `peer.deny_ttl` is cut to it, so its end stays within the clocks' range and
 /// prints as a date. It outlasts any agent.
 const DENY_MAX: Duration = Duration::from_hours(876_000);
-/// The most a connection to a peer reads at once. hyper's own bound, about 400 KiB, is held per body being fetched, and
-/// again by the chunks still being staged (D107).
+/// The most a connection to a peer reads at once. hyper's own bound, about 400 KiB, is held per body being fetched
+/// (D107).
 const READ_MAX: usize = 64 * 1024;
 
 /// An agent that announced a digest: its node name, which its certificate must carry, and its peer address.
@@ -106,10 +104,6 @@ pub struct Settings {
 pub struct Fetcher(Arc<Shared>);
 
 struct Shared {
-    /// Where a blob is written while it is checked, as an unnamed file.
-    staging: PathBuf,
-    /// What the staging files claim their size of (D205).
-    space: Space,
     settings: Mutex<Settings>,
     /// The lookup and the node identity, once P2P starts; until then nothing is fetched.
     link: OnceLock<Link>,
@@ -128,12 +122,10 @@ struct Link {
 }
 
 impl Fetcher {
-    /// A fetcher that stages blobs in `staging`, within `space`, and fetches nothing until [`Fetcher::link`].
+    /// A fetcher that fetches nothing until [`Fetcher::link`].
     #[must_use]
-    pub fn new(staging: PathBuf, space: Space, settings: Settings) -> Self {
+    pub fn new(settings: Settings) -> Self {
         Self(Arc::new(Shared {
-            staging,
-            space,
             settings: Mutex::new(settings),
             link: OnceLock::new(),
             denied: Mutex::default(),
@@ -169,48 +161,45 @@ impl Fetcher {
         });
     }
 
-    /// `digest` whole, from peers, staged in an unnamed file and checked against its digest before anything is served.
-    /// `None` when no peer has it, none sent it right, or the space cannot hold it. Its claim ends as it is returned:
-    /// for what is read at once, as a manifest.
-    pub async fn whole(&self, kind: Kind, digest: &Digest) -> Option<Blob> {
-        self.whole_up_to(kind, digest, u64::MAX).await
+    /// `digest` whole, from peers, in memory and checked against its digest: at most [`manifest::MAX_SIZE`], the most a
+    /// manifest may be (D85). `None` when no peer has it, or none sent it right.
+    pub async fn whole(&self, kind: Kind, digest: &Digest) -> Option<Bytes> {
+        self.whole_up_to(kind, digest, manifest::MAX_SIZE).await
     }
 
-    /// [`Self::whole`], but `None` without staging anything when a peer says it is larger than `max` bytes.
-    pub async fn whole_up_to(&self, kind: Kind, digest: &Digest, max: u64) -> Option<Blob> {
-        let staged = self.stage(kind, digest, max).await?.finish().await?;
-        Some(staged.blob)
-    }
-
-    /// Starts staging `digest` from peers: a peer answered, and the space holds the size it said (D205). `None` when no
-    /// peer answers, a peer says it is larger than `max` bytes, or than [`manifest::MAX_SIZE`] for a manifest, or the
-    /// space cannot hold it.
-    pub async fn stage(&self, kind: Kind, digest: &Digest, max: u64) -> Option<Staging> {
+    /// `digest` whole, from peers, in memory and checked against its digest; `None` when a peer says it is larger than
+    /// `max` bytes, or than [`manifest::MAX_SIZE`] for a manifest. A mismatch denies every peer that sent part of it
+    /// and starts over without them, three times at most; a peer of a later round may say another size, which `max`
+    /// bounds too.
+    pub async fn whole_up_to(&self, kind: Kind, digest: &Digest, max: u64) -> Option<Bytes> {
         let max = match kind {
             Kind::Manifest => max.min(manifest::MAX_SIZE),
             Kind::Blob | Kind::Referrers => max,
         };
-        let download = self.download(kind, digest).await?;
-        let size = download.size;
-        if size > max {
-            debug!(%digest, size, max, "content from peers is larger than wanted: it is not fetched");
-            return None;
+        for _ in 0..ROUNDS {
+            let mut download = self.download(kind, digest).await?;
+            let size = download.size;
+            if size > max {
+                debug!(%digest, size, max, "content from peers is larger than wanted: it is not fetched");
+                return None;
+            }
+            let mut hash = Hash::new(digest);
+            let mut bytes = BytesMut::with_capacity(usize::try_from(size).ok()?);
+            while let Some(chunk) = download.next().await? {
+                hash.update(&chunk);
+                bytes.extend_from_slice(&chunk);
+            }
+            let matched = hash.matches();
+            download.finish(matched);
+            if matched {
+                return Some(bytes.freeze());
+            }
         }
-        let Some(claim) = self.0.space.claim(size) else {
-            info!(%digest, size, claimed = self.0.space.claimed(), max = self.0.space.max(), "blobs in flight claim blob_cache.max_size: this one is pulled from upstream");
-            return None;
-        };
-        Some(Staging {
-            fetcher: self.clone(),
-            digest: digest.clone(),
-            download,
-            max,
-            claim,
-        })
+        None
     }
 
     /// The body of a blob from peers, as it arrives, or `None` when no peer answers. The caller hashes it and ends it
-    /// with [`Download::finish`].
+    /// with [`Download::finish`], or reads it through [`Download::checked`].
     pub async fn download(&self, kind: Kind, digest: &Digest) -> Option<Download> {
         let link = self.0.link.get()?;
         let holders = link.lookup.holders(digest).await;
@@ -244,99 +233,6 @@ impl Fetcher {
             contributors: Vec::new(),
         })
     }
-
-    /// The rest of `download` in an unnamed file of the staging directory, hashed into `hash`. A blocking task writes
-    /// each chunk while the next arrives; the chunk moves into it, where `tokio::fs::File` would copy it (D107).
-    async fn write(&self, download: &mut Download, hash: &mut Hash) -> Option<Blob> {
-        let staging = self.0.staging.clone();
-        let mut written = tokio::task::spawn_blocking(move || {
-            std::fs::create_dir_all(&staging)?;
-            tempfile::tempfile_in(&staging)
-        });
-        while let Some(chunk) = download.next().await? {
-            hash.update(&chunk);
-            let file = self.staged(written.await)?;
-            written = tokio::task::spawn_blocking(move || (&file).write_all(&chunk).map(|()| file));
-        }
-        let file = self.staged(written.await)?;
-        Some(Blob::from_open(file, download.size))
-    }
-
-    /// The staging file once `written` has opened or written it; `None`, warned, when it could not.
-    fn staged(
-        &self,
-        written: Result<std::io::Result<std::fs::File>, tokio::task::JoinError>,
-    ) -> Option<std::fs::File> {
-        written
-            .map_err(std::io::Error::other)
-            .and_then(|file| file)
-            .map_err(|err| warn!(error = %err, directory = %self.0.staging.display(), "cannot stage a blob from peers: it is pulled from upstream"))
-            .ok()
-    }
-}
-
-/// Content from peers on its way to the staging directory: a peer answered with its size, which the space holds; no byte
-/// of it is checked yet.
-pub struct Staging {
-    fetcher: Fetcher,
-    digest: Digest,
-    download: Download,
-    max: u64,
-    claim: Claim,
-}
-
-impl Staging {
-    /// The size the first peer to answer said.
-    #[must_use]
-    pub const fn size(&self) -> u64 {
-        self.download.size
-    }
-
-    /// The whole content, checked against its digest. A mismatch denies every peer that sent part of it and starts
-    /// over without them, three times at most; a peer of a later round may say another size, which the space must
-    /// hold and `max` bound. `None` when no peer is left, or none sent it right.
-    pub async fn finish(self) -> Option<Staged> {
-        let Self {
-            fetcher,
-            digest,
-            download,
-            max,
-            mut claim,
-        } = self;
-        let kind = download.kind;
-        let mut first = Some(download);
-        for _ in 0..ROUNDS {
-            let mut download = match first.take() {
-                Some(download) => download,
-                None => fetcher.download(kind, &digest).await?,
-            };
-            let size = download.size;
-            if size > max {
-                debug!(%digest, size, max, "content from peers is larger than wanted: it is not fetched");
-                return None;
-            }
-            if size > claim.bytes() && !claim.grow(size - claim.bytes()) {
-                info!(%digest, size, claimed = fetcher.0.space.claimed(), max = fetcher.0.space.max(), "blobs in flight claim blob_cache.max_size: this one is pulled from upstream");
-                return None;
-            }
-            let mut hash = Hash::new(&digest);
-            let blob = fetcher.write(&mut download, &mut hash).await?;
-            if hash.matches() {
-                download.finish(true);
-                return Some(Staged { blob, claim });
-            }
-            download.finish(false);
-        }
-        None
-    }
-}
-
-/// Content from peers, whole and checked, in a staging file.
-pub struct Staged {
-    /// The content.
-    pub blob: Blob,
-    /// Its size, claimed of the space while the file is read.
-    pub claim: Claim,
 }
 
 impl Shared {
@@ -522,6 +418,44 @@ impl Download {
                 current.attempt.end(&self.shared.series, failed);
             }
         }
+    }
+
+    /// The body as it arrives, hashed, its last chunk held back until the whole matches the digest (D244). On a
+    /// mismatch, or when no peer is left, the stream fails instead of sending its last chunk, so whoever reads it never
+    /// gets a wrong blob whole; the download ends as [`Self::finish`] ends it. It fails in the error type `E` of
+    /// whatever reads it.
+    pub fn checked<E: From<io::Error>>(
+        self,
+    ) -> impl Stream<Item = Result<Bytes, E>> + Send + 'static {
+        let hash = Hash::new(&self.digest);
+        futures_util::stream::try_unfold(Some((self, hash, None)), |state| async move {
+            let Some((mut download, mut hash, mut held)) = state else {
+                return Ok(None);
+            };
+            loop {
+                match download.next().await {
+                    Some(Some(chunk)) => {
+                        hash.update(&chunk);
+                        if let Some(previous) = held.replace(chunk) {
+                            return Ok(Some((previous, Some((download, hash, held)))));
+                        }
+                    }
+                    Some(None) => {
+                        let matched = hash.matches();
+                        download.finish(matched);
+                        if !matched {
+                            return Err(
+                                io::Error::other("the blob does not match its digest").into()
+                            );
+                        }
+                        return Ok(held.map(|last: Bytes| (last, None)));
+                    }
+                    None => {
+                        return Err(io::Error::other("no peer is left to finish the blob").into());
+                    }
+                }
+            }
+        })
     }
 
     /// Ends the download once its whole body was hashed: a body that `matched` its digest counts `ok`; one that did not

@@ -153,15 +153,11 @@ fn start_found(
     mpsc::UnboundedReceiver<Found>,
     mpsc::UnboundedSender<Fetched>,
 ) {
-    let unlinked = speculaire_mirror::fetch::Fetcher::new(
-        std::path::PathBuf::new(),
-        speculaire_mirror::space::Space::new(u64::MAX),
-        speculaire_mirror::fetch::Settings {
-            stall_timeout: std::time::Duration::from_secs(1),
-            deny_ttl: std::time::Duration::from_secs(1),
-            resolve_tags: false,
-        },
-    );
+    let unlinked = speculaire_mirror::fetch::Fetcher::new(speculaire_mirror::fetch::Settings {
+        stall_timeout: std::time::Duration::from_secs(1),
+        deny_ttl: std::time::Duration::from_secs(1),
+        resolve_tags: false,
+    });
     let discovery = Arc::new(Discovery::new(
         store,
         Arc::clone(asked) as Arc<dyn Local>,

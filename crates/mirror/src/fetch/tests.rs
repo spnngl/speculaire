@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use http::HeaderValue;
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use speculaire_pki::testing::Cluster;
-use speculaire_runtime::content::{Content, Error};
+use speculaire_runtime::content::{Blob, Content, Error};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -173,11 +173,7 @@ impl Nodes {
 
     /// A fetcher of [`CLIENT`] that asks `holders` in that order, and hedges as a fresh one does.
     fn hedging_fetcher(&self, holders: Vec<Holder>, settings: Settings) -> Fetcher {
-        let fetcher = Fetcher::new(
-            self.dir.path().join("staging"),
-            Space::new(u64::MAX),
-            settings,
-        );
+        let fetcher = Fetcher::new(settings);
         // The sender goes at once: the zone never changes.
         let zone = watch::channel(self.zone.clone()).1;
         fetcher.link(Arc::new(Fixed(holders)), self.credentials(CLIENT), zone);
@@ -287,10 +283,6 @@ pub(crate) fn assert_counted(handle: &PrometheusHandle, lines: &[&str]) {
     }
 }
 
-async fn read(blob: Blob) -> Bytes {
-    blob.read_all(u64::MAX).await.unwrap()
-}
-
 #[tokio::test]
 async fn a_blob_and_a_manifest_come_whole_from_a_peer_that_holds_them() {
     let (handle, _guard) = recorder();
@@ -309,13 +301,13 @@ async fn a_blob_and_a_manifest_come_whole_from_a_peer_that_holds_them() {
         .await;
     let fetcher = nodes.fetcher(vec![a], SETTINGS);
     let got = fetcher.whole(Kind::Blob, &blob_digest).await.unwrap();
-    assert_eq!(got.size(), blob.len() as u64);
-    assert_eq!(read(got).await, blob);
+    assert_eq!(got.len(), blob.len());
+    assert_eq!(got, blob);
     let got = fetcher
         .whole(Kind::Manifest, &manifest_digest)
         .await
         .unwrap();
-    assert_eq!(read(got).await, manifest);
+    assert_eq!(got, manifest);
     assert!(fetcher.whole(Kind::Blob, &sha(b"none")).await.is_none());
     assert_counted(
         &handle,
@@ -338,11 +330,7 @@ async fn a_link_serves_its_holders_next_requests_until_the_identity_or_the_ca_is
     let digest = sha(&blob);
     let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
     let (a, accepted) = relay(&a, Fault::Late(Duration::ZERO)).await;
-    let fetcher = Fetcher::new(
-        nodes.dir.path().join("staging"),
-        Space::new(u64::MAX),
-        SETTINGS,
-    );
+    let fetcher = Fetcher::new(SETTINGS);
     let credentials = nodes.credentials(CLIENT);
     let zone = watch::channel(None).1;
     fetcher.link(Arc::new(Fixed(vec![a])), Arc::clone(&credentials), zone);
@@ -396,7 +384,7 @@ async fn content_larger_than_wanted_is_not_fetched() {
     let fetcher = nodes.fetcher(vec![a], SETTINGS);
     assert!(fetcher.whole_up_to(Kind::Blob, &digest, 99).await.is_none());
     let got = fetcher.whole_up_to(Kind::Blob, &digest, 100).await.unwrap();
-    assert_eq!(read(got).await, blob);
+    assert_eq!(got, blob);
 }
 
 /// A peer API that answers every request with `bytes`, as the manifest `digest`, whatever it holds.
@@ -435,7 +423,12 @@ async fn a_manifest_larger_than_any_manifest_is_not_fetched() {
         std::future::pending(),
     ));
     let fetcher = nodes.fetcher(vec![holder], SETTINGS);
-    assert!(fetcher.whole(Kind::Blob, &digest).await.is_some());
+    assert!(
+        fetcher
+            .whole_up_to(Kind::Blob, &digest, u64::MAX)
+            .await
+            .is_some()
+    );
     assert!(fetcher.whole(Kind::Manifest, &digest).await.is_none());
 }
 
@@ -496,20 +489,29 @@ fn get_blob<'a>(reference: &'a crate::request::Reference<'a>) -> crate::pulls::P
     }
 }
 
-/// The body's first frame is an error: containerd keeps no byte of it.
-async fn assert_fails_before_any_byte(response: hyper::Response<crate::pulls::Body>) {
+/// The body fails before its last byte, never ending as a whole blob would: containerd commits none of it, and its next
+/// try goes elsewhere.
+async fn assert_fails_before_its_end(response: hyper::Response<crate::pulls::Body>, size: usize) {
     let mut body = response.into_body();
-    assert!(body.frame().await.unwrap().is_err());
+    let mut received = 0;
+    loop {
+        match body.frame().await {
+            Some(Ok(frame)) => received += frame.into_data().map_or(0, |data| data.len()),
+            Some(Err(_)) => break,
+            None => panic!("the body ended after {received} bytes"),
+        }
+    }
+    assert!(received < size, "{received} bytes of {size} were sent");
 }
 
 #[tokio::test]
-async fn on_containerd_a_blobs_head_goes_out_before_its_body_is_whole_and_checked() {
+async fn on_containerd_a_blob_streams_from_a_peer_and_a_peer_that_stalls_fails_its_body() {
     use crate::pulls::{Answer, Local, Pulls as _};
     let mut nodes = Nodes::new();
     let blob = pattern(SIZE, 0);
     let digest = sha(&blob);
     let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
-    // The only peer stalls a quarter in: the blob cannot be checked, but its head is out already.
+    // The only peer stalls a quarter in: the head and the first bytes are out already.
     let stalled = behind(&a, Fault::Stall(SIZE / 4)).await;
     let settings = Settings {
         stall_timeout: Duration::from_millis(300),
@@ -525,7 +527,15 @@ async fn on_containerd_a_blobs_head_goes_out_before_its_body_is_whole_and_checke
         response.headers()[CONTENT_LENGTH],
         HeaderValue::from(SIZE as u64)
     );
-    assert_fails_before_any_byte(response).await;
+    let mut body = response.into_body();
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(
+        first,
+        blob.slice(..first.len()),
+        "the body streams before it is whole"
+    );
+    let response = hyper::Response::new(body);
+    assert_fails_before_its_end(response, SIZE - first.len()).await;
     // containerd's next try of it goes upstream.
     assert!(matches!(
         local.pull(get_blob(&reference)).await,
@@ -534,7 +544,7 @@ async fn on_containerd_a_blobs_head_goes_out_before_its_body_is_whole_and_checke
 }
 
 #[tokio::test]
-async fn on_containerd_a_wrong_blob_is_never_sent_and_its_peer_is_denied() {
+async fn on_containerd_a_wrong_blob_never_ends_and_its_peer_is_denied() {
     use crate::pulls::{Answer, Local, Pulls as _};
     let (handle, _guard) = recorder();
     let mut nodes = Nodes::new();
@@ -547,7 +557,7 @@ async fn on_containerd_a_wrong_blob_is_never_sent_and_its_peer_is_denied() {
     let Answer::Served(_, response) = local.pull(get_blob(&reference)).await else {
         panic!("a blob a peer answers for has its head served");
     };
-    assert_fails_before_any_byte(response).await;
+    assert_fails_before_its_end(response, SIZE).await;
     assert_counted(
         &handle,
         &[r#"speculaire_peer_fetches_total{result="digest_mismatch",zone="none"} 1"#],
@@ -560,7 +570,7 @@ async fn on_containerd_a_wrong_blob_is_never_sent_and_its_peer_is_denied() {
 }
 
 #[tokio::test]
-async fn a_later_round_may_bring_another_size_which_a_head_already_sent_refuses() {
+async fn a_whole_blob_comes_from_a_later_round_whatever_size_the_first_said() {
     use crate::pulls::{Answer, Local, Pulls as _};
     let mut nodes = Nodes::new();
     let blob = pattern(SIZE, 0);
@@ -571,84 +581,22 @@ async fn a_later_round_may_bring_another_size_which_a_head_already_sent_refuses(
         .await;
     let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
     let fetcher = nodes.fetcher(vec![a.clone(), b.clone()], SETTINGS);
-    // The space holds the larger size exactly: the claim grows to it, and no further.
-    let size = u64::try_from(SIZE).unwrap();
-    fetcher.0.space.set_max(size);
-    let staged = fetcher
-        .stage(Kind::Blob, &digest, u64::MAX)
-        .await
-        .unwrap()
-        .finish()
-        .await
-        .unwrap();
-    assert_eq!(staged.claim.bytes(), size);
-    assert_eq!(fetcher.0.space.claimed(), size);
-    assert_eq!(read(staged.blob).await, blob);
-
+    let got = fetcher.whole_up_to(Kind::Blob, &digest, u64::MAX).await;
+    assert_eq!(got, Some(blob));
+    // A stream has no later round: its head went out with A's size.
     let local = Local::new(Held(HashMap::new()), nodes.fetcher(vec![a, b], SETTINGS));
     let reference = crate::request::Reference::Digest(digest.clone());
     let Answer::Served(_, response) = local.pull(get_blob(&reference)).await else {
         panic!("a blob a peer answers for has its head served");
     };
     assert_eq!(response.headers()[CONTENT_LENGTH], (SIZE / 2).to_string());
-    assert_fails_before_any_byte(response).await;
-}
-
-#[tokio::test]
-async fn a_later_round_of_the_same_size_needs_no_more_of_a_lowered_bound() {
-    let mut nodes = Nodes::new();
-    let blob = pattern(SIZE, 0);
-    let digest = sha(&blob);
-    let (a, _) = nodes
-        .peer("node-a", &[(&digest, &pattern(SIZE, 1))], 4)
-        .await;
-    let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
-    let fetcher = nodes.fetcher(vec![a, b], SETTINGS);
-    let staging = fetcher.stage(Kind::Blob, &digest, u64::MAX).await.unwrap();
-    // A reload lowers the bound below what A claimed: B, in the second round, claims nothing more, so it goes on.
-    fetcher.0.space.set_max(0);
-    let staged = staging.finish().await.unwrap();
-    assert_eq!(read(staged.blob).await, blob);
-}
-
-#[tokio::test]
-async fn a_blob_staged_claims_its_size_of_the_space_until_it_is_dropped() {
-    let mut nodes = Nodes::new();
-    let blob = pattern(100, 7);
-    let digest = sha(&blob);
-    let (a, _) = nodes.peer("node-a", &[(&digest, &blob)], 4).await;
-    let space = Space::new(150);
-    let fetcher = Fetcher::new(nodes.dir.path().join("staging"), space.clone(), SETTINGS);
-    fetcher.link(
-        Arc::new(Fixed(vec![a])),
-        nodes.credentials(CLIENT),
-        watch::channel(None).1,
-    );
-    let staged = fetcher
-        .stage(Kind::Blob, &digest, u64::MAX)
-        .await
-        .unwrap()
-        .finish()
-        .await
-        .unwrap();
-    assert_eq!(space.claimed(), 100);
-    // The space cannot hold a second copy: it is not fetched.
-    assert!(fetcher.stage(Kind::Blob, &digest, u64::MAX).await.is_none());
-    assert_eq!(read(staged.blob).await, blob);
-    drop(staged.claim);
-    assert_eq!(space.claimed(), 0);
-    assert!(fetcher.whole(Kind::Blob, &digest).await.is_some());
-    assert_eq!(space.claimed(), 0);
+    assert_fails_before_its_end(response, SIZE / 2).await;
 }
 
 #[tokio::test]
 async fn nothing_is_fetched_before_the_fetcher_is_linked_or_from_no_holder() {
     let nodes = Nodes::new();
-    let unlinked = Fetcher::new(
-        nodes.dir.path().join("staging"),
-        Space::new(u64::MAX),
-        SETTINGS,
-    );
+    let unlinked = Fetcher::new(SETTINGS);
     assert!(unlinked.whole(Kind::Blob, &sha(b"x")).await.is_none());
     let alone = nodes.fetcher(Vec::new(), SETTINGS);
     assert!(alone.download(Kind::Blob, &sha(b"x")).await.is_none());
@@ -738,10 +686,7 @@ async fn a_peer_whose_certificate_names_another_node_than_the_lookup_is_refused(
     let refused = nodes.fetcher(vec![impostor.clone()], SETTINGS);
     assert!(refused.whole(Kind::Blob, &digest).await.is_none());
     let fetcher = nodes.fetcher(vec![impostor, b], SETTINGS);
-    assert_eq!(
-        read(fetcher.whole(Kind::Blob, &digest).await.unwrap()).await,
-        blob
-    );
+    assert_eq!(fetcher.whole(Kind::Blob, &digest).await.unwrap(), blob);
     assert_counted(
         &handle,
         &[
@@ -778,7 +723,7 @@ async fn a_busy_peer_gives_its_turn_to_the_next_at_once() {
     );
     // A manifest takes no upload (D100): it is asked for as one.
     let got = busy.whole(Kind::Manifest, &manifest_digest).await.unwrap();
-    assert_eq!(read(got).await, manifest);
+    assert_eq!(got, manifest);
     drop((held, download));
     // node-b was asked when node-a answered 503: the fetcher does not hedge.
     assert_counted(
@@ -790,14 +735,10 @@ async fn a_busy_peer_gives_its_turn_to_the_next_at_once() {
 #[tokio::test(start_paused = true)]
 async fn a_denied_peer_is_allowed_again_once_deny_ttl_has_passed() {
     let deny_ttl = Duration::from_secs(600);
-    let fetcher = Fetcher::new(
-        PathBuf::new(),
-        Space::new(u64::MAX),
-        Settings {
-            deny_ttl,
-            ..SETTINGS
-        },
-    );
+    let fetcher = Fetcher::new(Settings {
+        deny_ttl,
+        ..SETTINGS
+    });
     let holder = Holder {
         node: "node-a".to_owned(),
         address: SocketAddr::new(IP, 1),
@@ -813,14 +754,10 @@ async fn a_denied_peer_is_allowed_again_once_deny_ttl_has_passed() {
 #[test]
 fn a_deny_ttl_past_the_clocks_range_denies() {
     // A duration reads up to `i64::MAX` seconds (D138); `Instant` and `SystemTime` hold fewer.
-    let fetcher = Fetcher::new(
-        PathBuf::new(),
-        Space::new(u64::MAX),
-        Settings {
-            deny_ttl: Duration::MAX,
-            ..SETTINGS
-        },
-    );
+    let fetcher = Fetcher::new(Settings {
+        deny_ttl: Duration::MAX,
+        ..SETTINGS
+    });
     let holder = Holder {
         node: "node-a".to_owned(),
         address: SocketAddr::new(IP, 1),
@@ -855,10 +792,7 @@ async fn a_body_cut_short_resumes_from_the_next_peer_where_it_stopped() {
     let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
     let cut = behind(&a, Fault::Cut(SIZE / 4)).await;
     let fetcher = nodes.fetcher(vec![cut, b], SETTINGS);
-    assert_eq!(
-        read(fetcher.whole(Kind::Blob, &digest).await.unwrap()).await,
-        blob
-    );
+    assert_eq!(fetcher.whole(Kind::Blob, &digest).await.unwrap(), blob);
     assert_counted(
         &handle,
         &[
@@ -886,10 +820,7 @@ async fn a_body_that_stalls_resumes_from_the_next_peer_after_the_stall_timeout()
         },
     );
     let start = Instant::now();
-    assert_eq!(
-        read(fetcher.whole(Kind::Blob, &digest).await.unwrap()).await,
-        blob
-    );
+    assert_eq!(fetcher.whole(Kind::Blob, &digest).await.unwrap(), blob);
     assert!(start.elapsed() >= stall_timeout);
     assert_counted(
         &handle,
@@ -1068,10 +999,7 @@ async fn a_peer_that_sends_another_blob_is_denied_and_the_next_round_skips_it() 
         .await;
     let (b, _) = nodes.peer("node-b", &[(&digest, &blob)], 4).await;
     let fetcher = nodes.fetcher(vec![a, b], SETTINGS);
-    assert_eq!(
-        read(fetcher.whole(Kind::Blob, &digest).await.unwrap()).await,
-        blob
-    );
+    assert_eq!(fetcher.whole(Kind::Blob, &digest).await.unwrap(), blob);
     assert!(!fetcher.0.allowed("node-a"));
     assert!(fetcher.0.allowed("node-b"));
     assert_counted(
@@ -1124,7 +1052,7 @@ async fn a_live_stall_timeout_applies_to_the_next_fetch() {
 
 #[test]
 fn hedges_wait_for_the_80th_85th_and_90th_percentiles_of_answer_times_at_least_50_ms() {
-    let fetcher = Fetcher::new(PathBuf::new(), Space::new(u64::MAX), SETTINGS);
+    let fetcher = Fetcher::new(SETTINGS);
     assert_eq!(fetcher.0.hedge_delays(), [HEDGE_FLOOR; 3]);
     for millis in (1..=100).rev() {
         fetcher.0.answered(Duration::from_millis(millis));

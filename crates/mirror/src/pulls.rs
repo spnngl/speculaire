@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::{Stream, StreamExt as _, TryStreamExt as _};
+use futures_util::{Stream, StreamExt as _};
 use http::header::RETRY_AFTER;
 use http::{HeaderValue, StatusCode};
 use http_body_util::combinators::UnsyncBoxBody;
@@ -18,7 +18,7 @@ use speculaire_runtime::content::{Blob, Content, Error};
 use tokio::time::Instant;
 use tracing::warn;
 
-use crate::fetch::{Fetcher, Staging};
+use crate::fetch::Fetcher;
 use crate::metrics::Source;
 use crate::request::{Kind, Reference};
 use crate::serve::status;
@@ -124,7 +124,7 @@ impl<C: Content> Local<C> {
 /// How long a blob whose body failed falls through, so that containerd's next try of it goes upstream.
 const BROKEN_FOR: Duration = Duration::from_secs(60);
 
-/// The blobs whose body failed after their head went out, until when each falls through (D205).
+/// The blobs whose body failed after their head went out, until when each falls through (D205, D244).
 #[derive(Clone, Default)]
 struct Broken(Arc<Mutex<HashMap<Digest, Instant>>>);
 
@@ -145,7 +145,7 @@ impl Broken {
     }
 }
 
-/// A blob whose head is out and whose body is not: dropped so, it marks its digest broken.
+/// A blob whose head is out and whose body has not ended: dropped so, it marks its digest broken.
 struct Unsent {
     digest: Digest,
     broken: Broken,
@@ -166,35 +166,34 @@ impl Drop for Unsent {
     }
 }
 
-/// The body of a blob from peers whose head said `size` bytes: nothing until it is whole and checked, then its bytes.
-/// When no peer sends it right, or the blob is another size, the body fails before its first byte, so containerd keeps
-/// none of it. That, or containerd giving up first, marks `digest` broken.
-fn held(
-    staging: Staging,
-    digest: Digest,
+/// The body of a blob from peers of `size` bytes, as it arrives and is checked (D244). When no peer sends it right, the
+/// body fails before its last chunk, so containerd commits none of it. That, or containerd giving up first, marks the
+/// digest broken. The body is sent once its last byte is: hyper may drop it then, without asking for its end.
+fn streamed(
+    body: impl Stream<Item = io::Result<Bytes>> + Send + 'static,
     size: u64,
-    broken: Broken,
+    unsent: Unsent,
 ) -> impl Stream<Item = io::Result<Bytes>> + Send {
-    let mut unsent = Unsent {
-        digest,
-        broken,
-        sent: false,
-    };
-    futures_util::stream::once(async move {
-        let Some(staged) = staging.finish().await.filter(|staged| staged.blob.size() == size) else {
-            warn!(digest = %unsent.digest, "no peer sent the blob right after its head was sent: the pull goes upstream");
-            return Err(io::Error::other("no peer sent the blob right"));
-        };
-        unsent.sent();
-        let chunks = staged.blob.stream(0, size).await.map_err(io::Error::other)?;
-        let claim = staged.claim;
-        // The staging file stays claimed of the space until its last byte is sent.
-        Ok(chunks.map(move |chunk| {
-            let _ = &claim;
-            chunk.map_err(io::Error::other)
-        }))
+    futures_util::stream::unfold(Some((Box::pin(body), size, unsent)), |state| async move {
+        let (mut body, left, mut unsent) = state?;
+        match body.next().await {
+            Some(Ok(chunk)) => {
+                let left = left.saturating_sub(chunk.len() as u64);
+                if left == 0 {
+                    unsent.sent();
+                }
+                Some((Ok(chunk), Some((body, left, unsent))))
+            }
+            Some(Err(err)) => {
+                warn!(digest = %unsent.digest, error = %err, "no peer sent the blob right after its head was sent: the pull goes upstream");
+                Some((Err(err), None))
+            }
+            None => {
+                unsent.sent();
+                None
+            }
+        }
     })
-    .try_flatten()
 }
 
 impl<C: Content> Pulls for Local<C> {
@@ -213,29 +212,38 @@ impl<C: Content> Pulls for Local<C> {
             _ => return Answer::Missing,
         };
         let answer = from_content(&self.content, pull.kind, digest, pull.head, pull.range).await;
-        // A peer's content is served once it is whole and checked, which a head or a range would not wait for: those
-        // fall through (D102).
+        // A head or a range of what the node lacks falls through (D102).
         if !matches!(answer, Answer::Missing) || pull.head || pull.range.is_some() {
             return answer;
         }
-        // containerd waits 30 s for the head of an answer, and five minutes for the next byte of its body: a blob's
-        // head goes out as soon as a peer answers, and its body once it is whole and checked (D205).
+        // A blob streams as a peer sends it, checked as it goes; containerd checks it again as it commits (D244).
         if pull.kind == Kind::Blob {
             if self.broken.holds(digest) {
                 return Answer::Missing;
             }
-            let Some(staging) = self.fetcher.stage(pull.kind, digest, u64::MAX).await else {
+            let Some(download) = self.fetcher.download(pull.kind, digest).await else {
                 return Answer::Missing;
             };
-            let size = staging.size();
-            let body = held(staging, digest.clone(), size, self.broken.clone());
+            let size = download.size();
+            let unsent = Unsent {
+                digest: digest.clone(),
+                broken: self.broken.clone(),
+                sent: false,
+            };
+            let body = streamed(download.checked(), size, unsent);
             return Answer::Served(
                 Source::Peer,
-                crate::serve::held_response(digest, size, body),
+                crate::serve::streamed_response(digest, size, body),
             );
         }
-        match self.fetcher.whole(pull.kind, digest).await {
-            Some(blob) => from_blob(blob, Source::Peer, pull.kind, digest, false, None).await,
+        let Some(bytes) = self.fetcher.whole(pull.kind, digest).await else {
+            return Answer::Missing;
+        };
+        match crate::serve::media_type(&bytes) {
+            Some(media_type) => Answer::Served(
+                Source::Peer,
+                crate::serve::manifest_response(&bytes, digest, media_type, false),
+            ),
             None => Answer::Missing,
         }
     }

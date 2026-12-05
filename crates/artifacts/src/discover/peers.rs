@@ -173,21 +173,12 @@ impl Discovery {
         if let Some(bytes) = self.store.read(digest).await? {
             return Ok(Some(bytes.into()));
         }
-        let Some(blob) = self.peers.whole_up_to(wanted, digest, max).await else {
+        let Some(bytes) = self.peers.whole_up_to(wanted, digest, max).await else {
             metrics::fetched_from_peers(Outcome::NotFound);
             return Ok(None);
         };
-        match blob.read_all(max).await {
-            Ok(bytes) => {
-                metrics::fetched_from_peers(Outcome::Ok);
-                Ok(Some(bytes))
-            }
-            Err(e) => {
-                warn!(%digest, error = %e, "content from peers cannot be read");
-                metrics::fetched_from_peers(Outcome::Error);
-                Ok(None)
-            }
-        }
+        metrics::fetched_from_peers(Outcome::Ok);
+        Ok(Some(bytes))
     }
 }
 

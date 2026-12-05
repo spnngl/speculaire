@@ -202,7 +202,6 @@ async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_
     use metrics_exporter_prometheus::PrometheusBuilder;
     use speculaire_fake_runtime::{Answers, Fake};
     use speculaire_mirror::fetch::Settings;
-    use speculaire_mirror::space::Space;
     use speculaire_runtime::paths::Paths;
 
     use crate::prewarm::tests::{Fixed, Registry};
@@ -231,15 +230,11 @@ async fn on_containerd_a_layer_held_without_a_blob_is_fetched_upstream_into_the_
     std::fs::write(blobs.join(digest(1).encoded()), b"held").unwrap();
     let registry = Registry::default();
     registry.blob(&digest(2), "the layer");
-    let fetcher = Fetcher::new(
-        node.path().join("staging"),
-        Space::new(1 << 20),
-        Settings {
-            stall_timeout: std::time::Duration::from_secs(1),
-            deny_ttl: std::time::Duration::from_secs(1),
-            resolve_tags: false,
-        },
-    );
+    let fetcher = Fetcher::new(Settings {
+        stall_timeout: std::time::Duration::from_secs(1),
+        deny_ttl: std::time::Duration::from_secs(1),
+        resolve_tags: false,
+    });
     let refetch = Refetch::store(
         Containerd::new(Paths::under(node.path()), &socket, None),
         fetcher,

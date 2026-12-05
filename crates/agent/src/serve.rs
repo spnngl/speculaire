@@ -442,8 +442,6 @@ struct Mirror {
     uploads: Arc<Uploads>,
     /// What fetches from peers, linked to the reflectors once the agent shares.
     fetcher: Fetcher,
-    /// `blob_cache.max_size`, which the blobs kept and in flight share (D205).
-    space: Space,
     /// The images the runtime lists, whose tags the agent announces and the peer API resolves (D123).
     listed: Listed,
     /// What fetches the layers a prewarm pull left without a blob, where the node announces from (D195).
@@ -454,7 +452,12 @@ impl Mirror {
     /// Gives the mirror the live keys of `config`: a lowered `blob_cache.max_size` evicts at the next blob kept (D91),
     /// `peer.max_uploads` caps the next upload (D24), and `peer.stall_timeout` and `peer.deny_ttl` reach the next fetch.
     fn apply(&self, config: &Config) {
-        self.space.set_max(config.blob_cache.max_size.get());
+        if let Some(relay) = &self.relay {
+            relay
+                .cache()
+                .space()
+                .set_max(config.blob_cache.max_size.get());
+        }
         self.uploads.set_limit(config.peer.max_uploads.get());
         self.fetcher.set(fetch_settings(config));
     }
@@ -541,9 +544,7 @@ async fn start_mirror(
     let tls = Arc::new(tls);
     let uploads = Arc::new(Uploads::new(config.peer.max_uploads.get()));
     let blobs = config.blob_cache.directory.get().get();
-    let space = Space::new(config.blob_cache.max_size.get());
-    // On containerd, a blob from peers waits there until it is whole and checked (D102).
-    let fetcher = Fetcher::new(blobs.join("staging"), space.clone(), fetch_settings(config));
+    let fetcher = Fetcher::new(fetch_settings(config));
     speculaire_mirror::metrics::describe_fetch();
     let (tell, asked) = tokio::sync::mpsc::unbounded_channel();
     let (serve, serving) = watch::channel(Serving::default());
@@ -573,7 +574,8 @@ async fn start_mirror(
             )
         }
         Fallback::Relay => {
-            let cache = Cache::open(blobs, space.clone())
+            let space = Space::new(config.blob_cache.max_size.get());
+            let cache = Cache::open(blobs, space)
                 .with_context(|| format!("opening the blob cache {}", blobs.display()))?;
             let relay = Arc::new(Relay::new(
                 cache,
@@ -607,7 +609,6 @@ async fn start_mirror(
             relay,
             uploads,
             fetcher,
-            space,
             listed,
             refetch: Arc::new(refetch),
         },
@@ -1114,18 +1115,13 @@ mod tests {
     fn the_live_keys_of_a_config_reach_the_relays_cache_and_the_fetcher() {
         let dir = tempfile::tempdir().unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let space = Space::new(1 << 30);
-            let fetcher = Fetcher::new(
-                dir.path().join("staging"),
-                space.clone(),
-                fetch::Settings {
-                    stall_timeout: Duration::from_secs(1),
-                    deny_ttl: Duration::from_secs(1),
-                    resolve_tags: false,
-                },
-            );
+            let fetcher = Fetcher::new(fetch::Settings {
+                stall_timeout: Duration::from_secs(1),
+                deny_ttl: Duration::from_secs(1),
+                resolve_tags: false,
+            });
             let relay = Arc::new(Relay::new(
-                Cache::open(dir.path(), space.clone()).unwrap(),
+                Cache::open(dir.path(), Space::new(1 << 30)).unwrap(),
                 fetcher.clone(),
                 Arc::new(ContainerdRegistries::new(dir.path().join("config.toml"))),
                 Arc::new(speculaire_runtime::crio::CriO::new(
@@ -1141,7 +1137,6 @@ mod tests {
                 relay: Some(Arc::clone(&relay)),
                 uploads: Arc::new(Uploads::new(NonZeroUsize::MIN)),
                 fetcher,
-                space,
                 listed: relay.listed().clone(),
                 refetch: Arc::new(Refetch::relay(
                     dir.path().join("crio.sock"),

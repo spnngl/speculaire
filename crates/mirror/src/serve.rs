@@ -482,8 +482,8 @@ pub(crate) async fn blob_response(
     Ok(response)
 }
 
-/// The whole of a blob of `size` bytes, whose `body` may wait for it while the head goes out at once (D205).
-pub(crate) fn held_response(
+/// The whole of a blob of `size` bytes, whose head goes out at once and whose `body` streams as it comes (D244).
+pub(crate) fn streamed_response(
     digest: &Digest,
     size: u64,
     body: impl futures_util::Stream<Item = io::Result<Bytes>> + Send + 'static,
