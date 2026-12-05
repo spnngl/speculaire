@@ -513,7 +513,10 @@ mod tests {
         let mut wire = Vec::new();
         let mut buf = Vec::new();
         // Field 2 as a number, where ConfigureRequest has a string.
-        let wrong = crate::api::ConfigureResponse { events: 5 };
+        let wrong = crate::api::ConfigureResponse {
+            events: 5,
+            failure_policy: None,
+        };
         write_request(
             &mut wire,
             &mut buf,

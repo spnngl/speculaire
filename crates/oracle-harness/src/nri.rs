@@ -42,7 +42,7 @@ pub struct Start {
     pub runtime_name: String,
     /// As `v2.4.2`.
     pub runtime_version: String,
-    /// The NRI version `Configure` announces: `None` keeps the oracle's, NRI v0.12.3; CRI-O 1.35 and 1.36 announce
+    /// The NRI version `Configure` announces: `None` keeps the oracle's, NRI v0.12.5; CRI-O 1.35 and 1.36 announce
     /// `Some("")` (D64).
     pub nri_version: Option<String>,
     /// How long a plugin has to register.
@@ -207,6 +207,8 @@ pub struct Plugin {
     /// The `Synchronize` requests that reached a plugin of this name since the runtime started or last closed its
     /// connections.
     pub synchronize_requests: usize,
+    /// Whether its `Configure` asked NRI to fail a request it does not answer (D198).
+    pub fail_request: bool,
 }
 
 /// The frames the raw mode read off `ConnID` 2, where the plugin calls the runtime, and never delivered.

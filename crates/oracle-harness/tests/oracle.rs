@@ -109,7 +109,7 @@ fn the_runtime_drives_a_stub_through_configure_split_synchronize_and_create() {
     let configured = runtime.stub(&speculaire(Some(rejection))).unwrap();
     assert_eq!(configured.registration_timeout, Duration::from_secs(3));
     assert_eq!(configured.request_timeout, Duration::from_millis(1500));
-    assert_eq!(configured.runtime_nri_version, "v0.12.3");
+    assert_eq!(configured.runtime_nri_version, "v0.12.5");
 
     let report = runtime.wait(1, SETTLE).unwrap();
     let [plugin] = &report.plugins[..] else {

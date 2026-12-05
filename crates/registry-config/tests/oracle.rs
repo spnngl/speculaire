@@ -1447,12 +1447,12 @@ fn config_cases(root: &Path) -> Vec<(String, ConfigCase)> {
             format!("version = 2\n[plugins.{cri}]\nsandbox_image = \"x\"\n[plugins.\"io.containerd.cri.v1.images\"]\npinned_images = 1\n"),
         ),
         (
-            "runtime_platform is not a table with runtimes",
-            format!("version = 2\n[plugins.{cri}.containerd.runtimes.runc]\nx = 1\n[plugins.\"io.containerd.cri.v1.images\"]\nruntime_platform = 1\n"),
+            "runtime_platforms is not a table with runtimes",
+            format!("version = 2\n[plugins.{cri}.containerd.runtimes.runc]\nx = 1\n[plugins.\"io.containerd.cri.v1.images\"]\nruntime_platforms = 1\n"),
         ),
         (
-            "runtime_platform is not a table without runtimes",
-            format!("version = 2\n[plugins.{cri}]\nsandbox_image = \"x\"\n[plugins.\"io.containerd.cri.v1.images\"]\nruntime_platform = 1\n"),
+            "runtime_platforms is not a table without runtimes",
+            format!("version = 2\n[plugins.{cri}]\nsandbox_image = \"x\"\n[plugins.\"io.containerd.cri.v1.images\"]\nruntime_platforms = 1\n"),
         ),
         ("nri default", "version = 3\n".to_owned()),
         (

@@ -235,6 +235,24 @@ impl Drop for Agent {
     }
 }
 
+/// Waits until the one plugin `nri` reports registered with `fail_request`; returns its `Synchronize` count.
+fn until_fail_request(nri: &mut nri::Runtime, fail_request: bool) -> usize {
+    let start = Instant::now();
+    loop {
+        let report = nri.report().expect("the oracle reports");
+        if let [plugin] = &report.plugins[..]
+            && plugin.fail_request == fail_request
+        {
+            return plugin.synchronize_requests;
+        }
+        assert!(
+            start.elapsed() < SETTLE,
+            "fail_request is not {fail_request}: {report:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn socket(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join("nri.sock")
 }
@@ -269,7 +287,7 @@ fn the_gate_registers_again_at_once_and_within_2_s_of_a_runtime_that_comes_back(
     // The recorder is the process's: the series of the tests before are there too.
     let series = agent.build_info();
     let want = format!(
-        r#"version="{version}",runtime="containerd",runtime_version="v2.4.2",nri_version="v0.12.3"}} 1"#
+        r#"version="{version}",runtime="containerd",runtime_version="v2.4.2",nri_version="v0.12.5"}} 1"#
     );
     assert!(series.contains(&want), "{want} not in {series:?}");
     assert!(
@@ -397,6 +415,39 @@ fn containerd_upgraded_to_2_4_moves_the_gate_off_the_annotation() {
         !paths.contains(&r#"path="annotation""#.to_owned()),
         "{paths:?}"
     );
+}
+
+/// NRI reads the failure policy only at `Configure`: a reload that changes `gate.mode` registers the gate again, one
+/// that keeps it does not (D198).
+#[test]
+fn a_reload_that_changes_the_mode_registers_the_gate_again_with_its_failure_policy() {
+    let Some(oracle) = oracle() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let mut nri = oracle.nri_runtime().unwrap();
+    nri.start(&Start::new(socket(&dir), "containerd", "v2.4.3"))
+        .unwrap();
+    let agent = Agent::start(&socket(&dir), Runtime::Containerd);
+    agent.until_registered(true, SETTLE);
+    let gate = agent.gate.as_ref().unwrap();
+    let audit = until_fail_request(&mut nri, false);
+
+    let enforce = config::parse("[gate]\nmode = \"enforce\"\n")
+        .unwrap()
+        .0
+        .gate;
+    gate.set(&enforce);
+    let enforced = until_fail_request(&mut nri, true);
+    assert_eq!(enforced, audit + 1);
+    gate.set(
+        &config::parse("[gate]\nmode = \"enforce\"\nwait = 0.5\n")
+            .unwrap()
+            .0
+            .gate,
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(until_fail_request(&mut nri, true), enforced);
+    gate.set(&config::Gate::default());
+    assert_eq!(until_fail_request(&mut nri, false), enforced + 1);
 }
 
 #[test]
@@ -598,6 +649,7 @@ fn a_container_created_while_the_agent_stops_gets_its_verdict_and_the_gate_leave
             .0
             .gate,
     );
+    until_fail_request(&mut nri, true);
 
     // SIGTERM: the agent stops, the gate last; the steps before it, the drain and the last save, are held here.
     let (release, released) = tokio::sync::oneshot::channel::<()>();
