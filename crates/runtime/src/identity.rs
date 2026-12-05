@@ -17,7 +17,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arc_swap::ArcSwap;
-use speculaire_nri::NriVersion;
 use speculaire_nri::create::{Container, Pod};
 use speculaire_oci::reference::{Digest, Repository};
 use speculaire_oci::tagged::Tagged;
@@ -39,8 +38,9 @@ pub const NOT_CONFIG: &str = "image ID is not a config digest";
 /// Why a container is rejected whose snapshot is not its image's: a `Rejected` reason (D15).
 pub const MISMATCH: &str = "image identity mismatch";
 
-/// The NRI version from which `Container.image` names the image (D15).
-const IMAGE_FIELD: Release = Release::new(0, 12, 2);
+/// The containerd release from which NRI's `Container.image` names the image (v2.4.0 `internal/nri/container.go:91`,
+/// D242).
+const IMAGE_FIELD: Release = Release::new(2, 4, 0);
 
 /// What a request says about the image of the container it creates.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,8 +159,8 @@ impl ById {
     }
 }
 
-/// containerd 2.4's path, `nri`: `Container.image`, which NRI v0.12.2 added (D15), and the name the pod asked for,
-/// which containerd annotates; the image's listed names confirm the pod's (D179).
+/// containerd 2.4's path, `nri`: `Container.image`, which containerd fills from 2.4 (D15, D242), and the name the pod
+/// asked for, which containerd annotates; the image's listed names confirm the pod's (D179).
 ///
 /// `Container.image.name` is the first of the image's names in containerd's order, whichever the pod asked for
 /// (v2.4.2 `internal/cri/server/container_create.go:331`), so no policy is chosen by it alone.
@@ -267,11 +267,11 @@ impl Identity for ImageId {
 /// no `dyn` form.
 ///
 /// The runtime's name chooses between containerd's paths and CRI-O's (D169): CRI-O announces NRI v0.12.2 from 1.37 yet
-/// fills no `Container.image`, and 1.35 and 1.36 announce none NRI reads. containerd's NRI version, announced or
-/// inferred, chooses between its two at each `Configure` (D170).
+/// fills no `Container.image`, and 1.35 and 1.36 announce none NRI reads. containerd's version chooses between its two
+/// at each `Configure` (D170, D242).
 #[derive(Debug)]
 pub enum NodeIdentity {
-    /// containerd's: `nri` until a `Configure` names an NRI version below v0.12.2, `annotation` from then on.
+    /// containerd's: `nri` until a `Configure` names a containerd below 2.4, `annotation` from then on.
     Containerd {
         /// The `annotation` path, boxed as it is the larger by far.
         annotation: Box<Annotation>,
@@ -301,21 +301,18 @@ impl NodeIdentity {
         Self::ImageId(ImageId::default())
     }
 
-    /// Chooses containerd's path by the NRI version `Configure` names: `nri` from v0.12.2, `annotation` below it or when
-    /// the version is unknown, since containerd annotates every version's containers (D170). Returns the path.
-    pub fn configure(&self, nri_version: &NriVersion) -> &'static str {
+    /// Chooses containerd's path by the runtime version `Configure` names: `nri` from v2.4.0, `annotation` below it or
+    /// when the version does not parse, since containerd annotates every version's containers (D170, D242). Returns the
+    /// path.
+    pub fn configure(&self, runtime_version: &str) -> &'static str {
         if let Self::Containerd {
             annotation,
             annotated,
             ..
         } = self
         {
-            let version = match nri_version {
-                NriVersion::Announced(version) => Release::parse(version),
-                NriVersion::Inferred(version) => Release::parse(version),
-                NriVersion::Unknown { .. } => None,
-            };
-            let annotate = version.is_none_or(|version| version < IMAGE_FIELD);
+            let annotate =
+                Release::parse(runtime_version).is_none_or(|version| version < IMAGE_FIELD);
             if annotate {
                 annotation.configure();
             }

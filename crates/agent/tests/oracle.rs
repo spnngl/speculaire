@@ -316,8 +316,8 @@ fn the_gate_registers_again_at_once_and_within_2_s_of_a_runtime_that_comes_back(
 #[test]
 fn the_gate_reads_containerd_s_image_identity_from_nri_and_cri_o_s_from_its_image_id() {
     let Some(oracle) = oracle() else { return };
-    // containerd 2.4 announces NRI v0.12.3, and 2.3 v0.12.0, whose `Container` names no image; CRI-O 1.35 and 1.36
-    // announce no NRI version (D169, D170).
+    // containerd 2.4 names the image in `Container`, and 2.3 does not, whatever NRI it links; CRI-O 1.35 and 1.36
+    // announce no NRI version (D169, D170, D242).
     for (runtime, name, version, nri_version, path) in [
         (Runtime::Containerd, "containerd", "v2.4.2", None, "nri"),
         (
@@ -325,6 +325,13 @@ fn the_gate_reads_containerd_s_image_identity_from_nri_and_cri_o_s_from_its_imag
             "containerd",
             "v2.3.7",
             Some("v0.12.0".to_owned()),
+            "annotation",
+        ),
+        (
+            Runtime::Containerd,
+            "containerd",
+            "v2.3.8",
+            Some("v0.12.5".to_owned()),
             "annotation",
         ),
         (
@@ -361,7 +368,7 @@ fn the_gate_reads_containerd_s_image_identity_from_nri_and_cri_o_s_from_its_imag
 }
 
 #[test]
-fn containerd_upgraded_to_nri_v0_12_2_moves_the_gate_off_the_annotation() {
+fn containerd_upgraded_to_2_4_moves_the_gate_off_the_annotation() {
     let Some(oracle) = oracle() else { return };
     let dir = tempfile::tempdir().unwrap();
     let mut start = Start::new(socket(&dir), "containerd", "v2.3.7");

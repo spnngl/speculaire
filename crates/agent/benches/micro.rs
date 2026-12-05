@@ -9,7 +9,7 @@ use divan::Bencher;
 use speculaire_agent::gate::decision::{Decider, Decision, Settings};
 use speculaire_fake_runtime::Fake;
 use speculaire_nri::api::{self, Container, CreateContainerRequest, PodSandbox};
-use speculaire_nri::{Answer, NriVersion, create};
+use speculaire_nri::{Answer, create};
 use speculaire_runtime::detect::Runtime;
 use speculaire_runtime::identity::annotation::IMAGE_NAME;
 use speculaire_verify::{Lookup, Verdict};
@@ -39,11 +39,11 @@ struct Node {
 }
 
 impl Node {
-    fn start(nri_version: &str) -> Self {
+    fn start(runtime_version: &str) -> Self {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let pulled = image(dir.path());
         let (fake, identity) = containerd(dir.path(), &pulled);
-        identity.configure(&NriVersion::Announced(nri_version.to_owned()));
+        identity.configure(runtime_version);
         let settings = Arc::new(Settings::new(&gate_settings()));
         let decider = Arc::new(Decider::new(
             Arc::new(identity),
@@ -107,7 +107,7 @@ fn allowed() -> Decision {
 /// slowest of the samples.
 #[divan::bench(sample_count = 2000, sample_size = 1)]
 fn decide_nri(bencher: Bencher<'_, '_>) {
-    let node = Node::start("v0.12.3");
+    let node = Node::start("v2.4.3");
     assert_eq!(node.decider.identity().path(), "nri");
     bencher.bench_local(|| assert_eq!(node.decide(), allowed()));
 }
@@ -115,7 +115,7 @@ fn decide_nri(bencher: Bencher<'_, '_>) {
 /// The decision on containerd 2.3's path: the image store lookup, the chain ID kept, one snapshot `Stat` (D170).
 #[divan::bench(sample_count = 2000, sample_size = 1)]
 fn decide_annotation(bencher: Bencher<'_, '_>) {
-    let node = Node::start("v0.12.0");
+    let node = Node::start("v2.3.8");
     assert_eq!(node.decider.identity().path(), "annotation");
     bencher.bench_local(|| assert_eq!(node.decide(), allowed()));
 }

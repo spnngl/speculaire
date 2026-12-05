@@ -3,7 +3,6 @@
 use futures_util::FutureExt as _;
 use speculaire_nri::api::{self, Container};
 use speculaire_nri::create;
-use speculaire_nri::version::InferError;
 use speculaire_oci::platform::Host;
 
 use super::*;
@@ -258,7 +257,7 @@ fn each_runtime_has_its_path() {
     image_id.keep(&list);
     assert_eq!(image_id.path(), "image_id");
     assert_eq!(
-        image_id.configure(&NriVersion::Announced("v0.12.0".to_owned())),
+        image_id.configure("v2.3.7"),
         "image_id",
         "CRI-O's path is by name"
     );
@@ -308,24 +307,21 @@ fn the_image_name_is_the_names_policies_match_and_else_containerd_s_annotation()
 }
 
 #[test]
-fn containerd_reads_the_annotation_below_nri_v0_12_2_or_an_unknown_version() {
+fn containerd_reads_the_annotation_below_2_4_or_an_unknown_version() {
     let (identity, _dir) = containerd();
-    let unknown = NriVersion::Unknown {
-        announced: String::new(),
-        error: InferError::NoMatch("v1.7.0".to_owned()),
-    };
+    // 2.3.8 links NRI v0.12.5, and still fills no `Container.image` (D242).
     for (version, path) in [
-        (NriVersion::Announced("v0.12.0".to_owned()), "annotation"),
-        (NriVersion::Announced("v0.12.2".to_owned()), "nri"),
-        (NriVersion::Inferred("v0.11.0"), "annotation"),
-        (NriVersion::Announced("v0.12.3".to_owned()), "nri"),
-        (unknown, "annotation"),
-        (NriVersion::Inferred("v0.12.2"), "nri"),
-        (NriVersion::Announced("v0.12.1".to_owned()), "annotation"),
-        (NriVersion::Announced("v1.0.0".to_owned()), "nri"),
-        (NriVersion::Announced("devel".to_owned()), "annotation"),
+        ("v2.3.7", "annotation"),
+        ("v2.4.0", "nri"),
+        ("v2.3.8", "annotation"),
+        ("v2.4.3", "nri"),
+        ("", "annotation"),
+        ("2.4.0-rc.0", "nri"),
+        ("v2.3.99", "annotation"),
+        ("v3.0.0", "nri"),
+        ("devel", "annotation"),
     ] {
-        assert_eq!(identity.configure(&version), path, "{version:?}");
+        assert_eq!(identity.configure(version), path, "{version:?}");
         assert_eq!(identity.path(), path, "{version:?}");
     }
     let container = Container {
@@ -347,7 +343,7 @@ fn containerd_reads_the_annotation_below_nri_v0_12_2_or_an_unknown_version() {
         Some(Identified::Unknown(MISSING)),
         "nor does the annotation path at once"
     );
-    identity.configure(&NriVersion::Announced("v0.12.3".to_owned()));
+    identity.configure("v2.4.3");
     assert_eq!(
         identify(&identity, &container),
         unconfirmed(&["docker.io/library/busybox"]),

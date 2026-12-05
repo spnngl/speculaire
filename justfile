@@ -17,9 +17,9 @@ container := env("SPECULAIRE_CONTAINER", "docker")
 # The e2e pins (D27, D59, D63): one release per supported runtime minor (D40), one node image per Kubernetes minor
 # kind ships, kind, and the kubectl of the newest node image. Renovate moves each pin within its minor.
 # renovate: datasource=github-releases depName=containerd/containerd
-containerd_2_3 := "2.3.7"
+containerd_2_3 := "2.3.8"
 # renovate: datasource=github-releases depName=containerd/containerd
-containerd_2_4 := "2.4.2"
+containerd_2_4 := "2.4.3"
 # renovate: datasource=github-releases depName=cri-o/cri-o
 crio_1_35 := "1.35.10"
 # renovate: datasource=github-releases depName=cri-o/cri-o

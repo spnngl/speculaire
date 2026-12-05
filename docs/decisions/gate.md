@@ -36,7 +36,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Because:** CRI silently bypasses it through the local-pull fallback, through imports, and through `IfNotPresent` when the image is cached. The gate covers all of these cases.
 - **Revisit when:** users want unsigned images rejected before download.
 
-## D15: containerd 2.3 minimum, 2.4+ main target (amended by D65, D81, D86, D167, D169, D170)
+## D15: containerd 2.3 minimum, 2.4+ main target (amended by D65, D81, D86, D167, D169, D170, D242)
 
 - **Decision:**
   - containerd 2.3 is the minimum. 2.4+ is the main target, and new features land there first.
@@ -261,7 +261,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Revisit when:** CRI-O fills `Container.image`, or containerd names the platform manifest in `Container.image.digest`.
 
 
-## D170: On containerd below NRI v0.12.2, the gate resolves the image name annotation in its image store and rejects a container whose snapshot is not on that image's layers (amends D15, D167, D169; amended by D171, D189)
+## D170: On containerd below NRI v0.12.2, the gate resolves the image name annotation in its image store and rejects a container whose snapshot is not on that image's layers (amends D15, D167, D169; amended by D171, D189, D242)
 
 - **Decision:**
   - **Choice:** on containerd, each `Configure` picks the path by NRI version, announced or inferred (D166): `nri` from v0.12.2, `annotation` below and when the version does not parse. CRI-O stays `image_id`. `NodeIdentity::configure(&NriVersion)` gives the path; the gate sets its `speculaire_identity_path` series to 1 and the one it replaces to 0. On `annotation` it logs a warning naming the identity gap at each registration. `Node::identity()` builds the `NodeIdentity`, which keeps the image store (D167) from the gate's start on containerd, whatever the path.
@@ -357,7 +357,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Revisit when:** CRI-O passes the requested name.
 
 
-## D180: NRI's required-plugin gap stays open until the runtimes ship NRI v0.12.5; the agent registers no stand-in plugin (amends D9, D54; amended by D198)
+## D180: NRI's required-plugin gap stays open until the runtimes ship NRI v0.12.5; the agent registers no stand-in plugin (amends D9, D54; amended by D198, D243)
 
 - **Decision:**
   - After the agent leaves NRI, by a stop or a kill, the first container created in a pod that already runs passes the runtime's required-plugin check. speculaire accepts that window and documents it (`docs/operations.md` § Break glass, `docs/security.md`). It does not register a throwaway plugin after leaving NRI or from `ExecStopPost`.
@@ -426,3 +426,19 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Measured (arm64, Docker, kind 0.33.0, chart 52396e5):** from `docker restart`: containerd 2.4, agent pod ready in 3.5 s and 7.9 s, the other pods at +12 to +14 s, each rejected once; CRI-O 1.37, agent pod ready in 5.8 s, the others at +15 to +19 s, rejected 2 or 3 times each. Red, with the chart's key set to another: on both runtimes the agent pod was not ready after 180 s, its events naming `required plugin "speculaire" not present` (16 on containerd, 15 on CRI-O), and the node's other pods were rejected too; the restored config let every pod run again.
 - **Cost:** a rebooted worker runs its other pods about 10 s later, the kubelet's first back-off; the suite adds about 25 s to each DaemonSet leg.
 - **Revisit when:** NRI exempts a plugin's own pod from validation, or the kubelet keeps a node's pods across a reboot.
+
+## D242: containerd's identity path follows its release: `nri` from 2.4, `annotation` below (amends D15, D170)
+
+- **Decision:** each `Configure` on containerd picks the path by the runtime version it names: `nri` from v2.4.0, `annotation` below and when the version does not parse. `NodeIdentity::configure(&str)` takes that version; the NRI version no longer enters the choice.
+- **Because:**
+  - containerd 2.3.8 links NRI v0.12.5, yet its `internal/nri/container.go` has no `GetImage`, so `Container.image` stays empty; v2.4.0 adds it (`internal/nri/container.go:52, :91`) with NRI v0.12.3. Under D170's check, 2.3.8 took `nri` and every container was `Unknown("no image identity in the request")`, rejected in `enforce`.
+  - Whether `Container.image` is filled depends on the runtime's code, not on the NRI it links. containerd's own version is the fact that tracks it.
+- **Cost:** a 2.3 build patched to fill `Container.image` stays on `annotation`, with the gap of D15.
+- **Revisit when:** containerd backports `Container.image` to a 2.3 release.
+
+## D243: containerd 2.3.8 and 2.4.3 close the required-plugin gap; it stays open on CRI-O (amends D180)
+
+- **Decision:** the e2e matrix pins containerd 2.3.8 and 2.4.3, which ship NRI v0.12.5. The gate test, now `after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o`, asserts on containerd that the first container created in a running pod after the agent stops is rejected for the missing plugin, and on CRI-O that it passes, as D180 describes. `docs/security.md` and `docs/operations.md` § Break glass name the gap for CRI-O only.
+- **Because:** NRI v0.12.5 `CreateContainer` skips a plugin whose connection closed before adding it to the validation request (containerd/nri#338, v0.12.5 `pkg/adaptation/adaptation.go:357`). containerd v2.3.8 and v2.4.3 `go.mod` require `github.com/containerd/nri v0.12.5`. The CRI-O releases pinned ship v0.11.0 (1.35.10, 1.36.7) or v0.12.2 (1.37.2), as D180 measured.
+- **Revisit when:** a pinned CRI-O ships NRI v0.12.5: the CRI-O half of the test then fails.
+
