@@ -354,8 +354,9 @@ mod tests {
             task: tokio::spawn(async {}),
         };
         assert_eq!(read.borrow().mode, config::Mode::Audit);
-        let reloaded =
-            config::parse("[gate]\nmode = \"enforce\"\nwait = 0.1\n").expect("the settings parse");
+        let reloaded = config::parse("[gate]\nmode = \"enforce\"\nwait = 0.1\n")
+            .expect("the settings parse")
+            .0;
         gate.set(&reloaded.gate);
         assert_eq!(read.borrow().mode, config::Mode::Enforce);
         assert_eq!(read.borrow().wait, Duration::from_millis(100));

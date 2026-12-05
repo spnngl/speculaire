@@ -1,7 +1,8 @@
 # Spéculaire agent config: /etc/speculaire/config.toml, or the file given by --config (D30).
 #
 # Every key is listed here, commented, at its default (D47); uncomment a key to change it.
-# `speculaire check-config [path]` checks a file without starting the agent.
+# `speculaire check-config [path]` checks a file without starting the agent. The agent ignores a key it does not know,
+# with a warning; check-config refuses it (D241).
 # The agent reloads this file on SIGHUP and when it changes, except the keys marked "Restart" (D47). It reads the
 # node's registry config again the same way (D91).
 # Durations are numbers of seconds, to the millisecond: 10 or 0.3 (D138).

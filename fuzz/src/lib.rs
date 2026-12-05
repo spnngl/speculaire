@@ -206,13 +206,13 @@ pub fn hosts_toml(data: &[u8]) {
 
 /// Parses `text`, and a config that parses must print to text that parses back to it.
 fn round_trip(text: &str) {
-    let Ok(parsed) = config::parse(text) else {
+    let Ok((parsed, _)) = config::parse(text) else {
         return;
     };
     let printed = toml::to_string(&parsed)
         .unwrap_or_else(|err| panic!("a parsed config serializes: {err}\n{text}"));
     match config::parse(&printed) {
-        Ok(again) => assert_eq!(again, parsed, "round trip through\n{printed}"),
+        Ok(again) => assert_eq!(again, (parsed, Vec::new()), "round trip through\n{printed}"),
         Err(err) => panic!("a serialized config parses: {err}\n{printed}"),
     }
 }

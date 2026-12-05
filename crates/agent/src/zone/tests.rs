@@ -217,7 +217,7 @@ fn kubeadm_s_kubelet_conf_names_the_api_server_and_a_pod_s_environment_wins() {
     let path = dir.path().join("kubelet.conf");
     // kubeadm v1.37.3 `cmd/kubeadm/app/util/kubeconfig/kubeconfig.go:34-62`, then `kubeletfinalize.go:86-110`.
     std::fs::write(&path, include_bytes!("kubelet.conf")).unwrap();
-    let identity = config::parse("").unwrap().identity;
+    let identity = config::parse("").unwrap().0.identity;
     let host = Api::new(|_| None, path.clone(), &identity);
     assert_eq!(
         host.server().unwrap(),

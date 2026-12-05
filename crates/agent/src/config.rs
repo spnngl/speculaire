@@ -24,7 +24,7 @@ pub const DEFAULT_PATH: &str = "/etc/speculaire/config.toml";
 ///
 /// Each field is a TOML table named like it, except `role`. Every key is optional, and missing keys take their default.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Config {
     /// What this agent runs as (D2).
     pub role: Restart<Role>,
@@ -315,7 +315,7 @@ pub enum Role {
 
 /// `[config]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Files {
     /// How often the agent checks its files for changes (D30).
     pub poll_interval: Interval,
@@ -331,7 +331,7 @@ impl Default for Files {
 
 /// `[identity]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Identity {
     /// The kubelet client certificate and its key, in one PEM file (D16).
     pub certificate: Restart<Absolute>,
@@ -352,7 +352,7 @@ impl Default for Identity {
 
 /// `[gate]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Gate {
     /// Whether a failed check only logs or also rejects (ARCHITECTURE.md § Gate, D54).
     pub mode: Mode,
@@ -410,7 +410,7 @@ pub enum Unmatched {
 
 /// `[gate.exempt]` (D18).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Exempt {
     /// Namespaces, by exact name.
     pub namespaces: Vec<String>,
@@ -420,7 +420,7 @@ pub struct Exempt {
 
 /// `[runtime]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Runtime {
     /// containerd's socket (D64).
     pub containerd_socket: Restart<Absolute>,
@@ -442,7 +442,7 @@ impl Default for Runtime {
 
 /// `[nri]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Nri {
     /// The runtime's NRI socket (D9, D64).
     pub socket: Restart<Absolute>,
@@ -458,7 +458,7 @@ impl Default for Nri {
 
 /// `[verify]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Verify {
     /// The policy file (D26).
     pub policy: Absolute,
@@ -492,7 +492,7 @@ impl Default for Verify {
 
 /// `[sbom]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Sbom {
     /// The largest SBOM the agent reads (D12).
     pub max_size: ByteSize,
@@ -508,7 +508,7 @@ impl Default for Sbom {
 
 /// `[artifacts]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Artifacts {
     /// Where the *artifact store* keeps what discovery fetched (D121).
     pub directory: Restart<Absolute>,
@@ -527,7 +527,7 @@ impl Default for Artifacts {
 
 /// `[blob_cache]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct BlobCache {
     /// The bound of the blobs kept and in flight, above which the least recently served are evicted (D67, D205).
     pub max_size: ByteSize,
@@ -546,7 +546,7 @@ impl Default for BlobCache {
 
 /// `[mirror]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Mirror {
     /// Where the mirror listens, on loopback only (D56).
     pub address: Restart<Loopback>,
@@ -576,7 +576,7 @@ impl Default for Mirror {
 
 /// `[peer]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Peer {
     /// The address other nodes fetch from (D36, D56).
     pub address: Restart<PeerAddress>,
@@ -627,7 +627,7 @@ impl From<Zones> for speculaire_reflect::Zones {
 
 /// `[metrics]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Metrics {
     /// Where `/metrics`, `/readyz` and `/livez` listen (D42, D45).
     pub address: Restart<SocketAddr>,
@@ -643,7 +643,7 @@ impl Default for Metrics {
 
 /// `[reflector]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Reflector {
     /// The reflectors' load balancer; none turns peers off (D2).
     pub url: Restart<ReflectorUrl>,
@@ -665,7 +665,6 @@ impl Default for Reflector {
 
 /// One entry of `reflector.members`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Member {
     /// The member's node name, as its kubelet certificate names it (D16).
     pub node: NodeName,
@@ -675,7 +674,7 @@ pub struct Member {
 
 /// `[prewarm]`: every key but `max_disk_percent` is read only with `role = "reflector"`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Prewarm {
     /// Image references every node pulls ahead of use, checked when the agent pulls them (D26, D187).
     pub images: PrewarmImages,
@@ -716,7 +715,7 @@ impl Default for Prewarm {
 
 /// `[log]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Log {
     /// Which diagnostic events reach the log (D37).
     pub filter: LogFilter,
@@ -735,7 +734,7 @@ impl Default for Log {
 
 /// `[audit]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Audit {
     /// Whether audit events are written (D37).
     pub enabled: bool,
@@ -743,7 +742,7 @@ pub struct Audit {
 
 /// `[debug]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Debugging {
     /// Whether `/debug/pprof/profile` serves a CPU profile (D237).
     pub pprof: bool,
@@ -751,7 +750,7 @@ pub struct Debugging {
 
 /// `[trace]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Trace {
     /// The collector that spans are sent to over OTLP/gRPC; none sends no span (D233).
     pub endpoint: Restart<CollectorUrl>,
@@ -770,7 +769,7 @@ impl Default for Trace {
 
 /// `[shutdown]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Shutdown {
     /// How long in-flight transfers may finish after SIGTERM (D39).
     pub drain_timeout: Span,
@@ -836,12 +835,12 @@ impl ParseError {
     }
 }
 
-/// Parses config text.
+/// Parses config text, and returns the dotted keys it holds that this version does not know (D241).
 ///
 /// # Errors
 ///
-/// When the text is not TOML, holds an unknown key, or a value that its key refuses.
-pub fn parse(text: &str) -> Result<Config, ParseError> {
+/// When the text is not TOML, or holds a value that its key refuses.
+pub fn parse(text: &str) -> Result<(Config, Vec<String>), ParseError> {
     let position = |span: Option<std::ops::Range<usize>>| {
         span.map(|span| {
             let before = text.get(..span.start).unwrap_or(text);
@@ -855,8 +854,11 @@ pub fn parse(text: &str) -> Result<Config, ParseError> {
         position: position(e.span()),
         message: e.message().to_owned(),
     })?;
-    let deserializer = toml::de::Deserializer::from(document);
-    serde_path_to_error::deserialize(deserializer).map_err(|e| {
+    let mut unknown = Vec::new();
+    let mut ignored = |path: serde_ignored::Path<'_>| unknown.push(path.to_string());
+    let deserializer =
+        serde_ignored::Deserializer::new(toml::de::Deserializer::from(document), &mut ignored);
+    let config = serde_path_to_error::deserialize(deserializer).map_err(|e| {
         let key = e.path().to_string();
         let e = e.into_inner();
         ParseError {
@@ -864,15 +866,16 @@ pub fn parse(text: &str) -> Result<Config, ParseError> {
             position: position(e.span()),
             message: e.message().to_owned(),
         }
-    })
+    })?;
+    Ok((config, unknown))
 }
 
-/// Reads and parses a config file.
+/// Reads and parses a config file, as [`parse`] does.
 ///
 /// # Errors
 ///
 /// When the file cannot be read, or [`parse`] refuses it.
-pub fn load(path: &Path) -> Result<Config, LoadError> {
+pub fn load(path: &Path) -> Result<(Config, Vec<String>), LoadError> {
     let text = std::fs::read_to_string(path).map_err(|source| LoadError::Read {
         path: path.to_owned(),
         source,
@@ -901,7 +904,10 @@ mod tests {
 
     #[test]
     fn the_reference_file_parses_to_the_defaults() {
-        assert_eq!(parse(&uncommented()).unwrap(), Config::default());
+        assert_eq!(
+            parse(&uncommented()).unwrap(),
+            (Config::default(), Vec::new())
+        );
     }
 
     #[test]
@@ -982,7 +988,8 @@ mod tests {
         let running = Config::default();
         let mut new =
             parse("[metrics]\naddress = \"127.0.0.1:9000\"\n[log]\nfilter = \"debug\"\n[debug]\npprof = true\n")
-                .unwrap();
+                .unwrap()
+                .0;
         assert_eq!(new.keep_restart_keys(&running), ["metrics.address"]);
         assert_eq!(new.metrics, running.metrics);
         assert_eq!(new.log.filter.as_str(), "debug");
@@ -992,7 +999,7 @@ mod tests {
     #[test]
     fn peer_zone_is_auto_none_or_a_zone_and_says_only_a_zone() {
         let zone =
-            |value: &str| parse(&format!("[peer]\nzone = \"{value}\"\n")).map(|c| c.peer.zone);
+            |value: &str| parse(&format!("[peer]\nzone = \"{value}\"\n")).map(|(c, _)| c.peer.zone);
         assert_eq!(zone("auto").unwrap(), PeerZone::Auto);
         assert_eq!(zone("").unwrap(), PeerZone::None);
         let named = zone("eu-west-1a").unwrap();
@@ -1012,9 +1019,10 @@ mod tests {
 
     #[test]
     fn peer_zones_is_prefer_or_only() {
-        let zones =
-            |value: &str| parse(&format!("[peer]\nzones = \"{value}\"\n")).map(|c| c.peer.zones);
-        assert_eq!(parse("").unwrap().peer.zones, Zones::Prefer);
+        let zones = |value: &str| {
+            parse(&format!("[peer]\nzones = \"{value}\"\n")).map(|(c, _)| c.peer.zones)
+        };
+        assert_eq!(parse("").unwrap().0.peer.zones, Zones::Prefer);
         assert_eq!(
             [zones("prefer").unwrap(), zones("only").unwrap()].map(speculaire_reflect::Zones::from),
             [
@@ -1026,13 +1034,21 @@ mod tests {
     }
 
     #[test]
+    fn unknown_keys_are_named_and_the_rest_still_applies() {
+        let text = "rol = \"agent\"\n[gate]\nmode = \"enforce\"\nunmached = \"deny\"\n[later]\nkey = 1\n\
+                    [[reflector.members]]\nnode = \"cp-1\"\naddress = \"10.0.0.1:7483\"\nzone = \"a\"\n";
+        let (config, unknown) = parse(text).unwrap();
+        assert_eq!(config.gate.mode, Mode::Enforce);
+        assert_eq!(config.reflector.members.get().len(), 1);
+        assert_eq!(
+            unknown,
+            ["gate.unmached", "later", "reflector.members.0.zone", "rol"]
+        );
+    }
+
+    #[test]
     fn errors_name_the_key_and_its_position() {
         let cases = [
-            (
-                "[gate]\nunmached = \"deny\"\n",
-                "gate.unmached",
-                "unknown field",
-            ),
             (
                 "[gate]\nmode = \"strict\"\n",
                 "gate.mode",
@@ -1069,7 +1085,6 @@ mod tests {
                 "reflector.members[0].address",
                 "",
             ),
-            ("rol = \"agent\"\n", "rol", "unknown field"),
         ];
         for (text, key, message) in cases {
             let err = parse(text).unwrap_err();

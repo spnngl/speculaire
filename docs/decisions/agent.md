@@ -2,7 +2,7 @@
 
 The agent process on a node: its settings, and how it installs into and leaves containerd's config. Index: `docs/decisions/README.md`.
 
-## D30: One strict config file, reloaded on SIGHUP and when a file changes (amended by D37, D47, D93, D154, D210)
+## D30: One strict config file, reloaded on SIGHUP and when a file changes (amended by D37, D47, D93, D154, D210, D241)
 
 - **Decision:**
   - Settings live in `/etc/speculaire/config.toml`, or the file given by `--config`. They parse into typed structs that reject unknown fields. An unknown key or a bad value stops startup, and the error names the key.
@@ -142,7 +142,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Without the certificates the mirror cannot listen (D14). Without the entry, containerd never calls the mirror, so verification starts only at the gate (D22), and every first start waits.
 - **Revisit when:** a packaging runs `configure` for the admin, as the DaemonSet's init container would.
 
-## D60: Config values parse into types, and the remaining keys get names (amends D16, D47; amended by D87, D135, D137, D138, D187)
+## D60: Config values parse into types, and the remaining keys get names (amends D16, D47; amended by D87, D135, D137, D138, D187, D241)
 
 - **Decision:**
   - Keys the decisions left unnamed, with their defaults:
@@ -488,3 +488,18 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Decision:** `speculaire-configure` keeps `unconfigure`, `preflight` and `check_all`. `configure` calls `Wiring::configure` directly, and no `check` stands beside `check_all`.
 - **Because:** `configure` only forwarded to the `Wiring`, and `check` had no caller outside its tests.
 - **Revisit when:** a command needs a node's problems without the preflight's.
+
+## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60)
+
+- **Decision:**
+  - Every command that reads the config, the agent at startup and at each reload included, drops a key or table this version does not know and runs on the rest. The agent logs one warning per key, `config key unknown to this version, ignored`, with the dotted key in `key` (`reflector.members.0.zone` inside a member). A bad value of a known key still stops startup or fails the reload (D30).
+  - `speculaire check-config` exits 1 on an unknown key, naming each: `invalid config <file>: unknown keys: gate.unmached`, with no line and column, which D60 gives every other error.
+  - `serde_ignored` collects the keys; the config's structs have no `deny_unknown_fields`.
+  - It helps from the release after the one that ships it: until every node runs a release with D241, add a setting only once every node runs a release that knows it. Once D239's previous release has D241, `Cluster::previous` gives its agent the node's config whole.
+- **Because:**
+  - A rolling upgrade mixes versions (D40), and the chart feeds one ConfigMap to every node (D210). A strict agent refused a newer release's table, v0.1.1 `[debug]` (D237), so a new setting waited for the last node.
+  - containerd does the same: it decodes strictly, warns `Ignoring unknown key in TOML` with each key's row and column, then decodes again (v2.4.2 `cmd/containerd/server/config/config.go:528-537`).
+  - A misspelt key now takes its default: `mod = "enforce"` under `[gate]` leaves the gate in `audit`. `check-config` before a deploy, and the warning on the node, catch it (`docs/security.md`).
+  - The chart runs no `check-config`. Its init container runs `configure` and its uninstall hook `unconfigure` (spnngl/charts 235b8e50 `charts/speculaire/templates/_daemonset.tpl:127-131`), which take a newer key like the agent.
+  - `serde_ignored` gives the path, not the span; finding the key again in the document costs code for a name the dotted key already locates.
+- **Revisit when:** a release adds a value to a known key that older agents must skip, or a key's typo must stop the agent.
