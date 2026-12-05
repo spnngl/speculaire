@@ -163,14 +163,14 @@ async fn blobs_in_flight_claim_the_bound_with_what_is_kept() {
     assert_eq!(cache.space().claimed(), 0);
     keep(&cache, &digest(1), &[1; 6]).await;
     assert_eq!(cache.space().claimed(), 0);
-    // A blob staged elsewhere in the space fills it, then pushes the cache over: what is kept goes.
-    let mut staged = cache.space().claim(4).unwrap();
+    // A blob in flight pushes the cache over: what is kept goes.
+    let mut writer = cache.writer().await.unwrap();
+    writer.write(&[2; 4]).await.unwrap();
     assert!(!cache.over());
-    assert!(staged.grow(1));
+    writer.write(&[2; 1]).await.unwrap();
     assert!(cache.over());
     assert_eq!(cache.evict(&HashSet::new()), [digest(1)]);
     assert!(!cache.over());
-    drop(staged);
 }
 
 #[tokio::test]

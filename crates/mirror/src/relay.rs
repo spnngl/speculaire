@@ -206,8 +206,7 @@ impl Relay {
                     manifest_response(&bytes, digest, media_type, pull.head),
                 );
             }
-            if let Some(blob) = self.fetcher.whole(Kind::Manifest, digest).await
-                && let Ok(bytes) = blob.read_all(manifest::MAX_SIZE).await
+            if let Some(bytes) = self.fetcher.whole(Kind::Manifest, digest).await
                 && let Some(media_type) = media_type(&bytes)
                 && let Some(answer) = self.peer_manifest(pull, digest, &bytes, media_type).await
             {

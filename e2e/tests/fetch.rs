@@ -211,8 +211,9 @@ fn when_a_stalls_mid_blob_b_completes_from_c_after_the_stall_timeout_and_a_serve
 #[test]
 #[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
 fn a_blob_a_sends_slower_than_containerd_waits_for_a_head_still_comes_to_b_from_a() {
-    // containerd gives up on a response's head after 30 s (`core/remotes/docker/registry.go:267` at v2.4.2); CRI-O
-    // streams. Its 45 s run on the IPv4 pass only keeps the PR legs short (D190).
+    // containerd gives up on a response's head after 30 s (`core/remotes/docker/registry.go:267` at v2.4.2); the head
+    // goes out as a peer answers, and the body streams (D244). Its 45 s run on the IPv4 pass only keeps the PR legs
+    // short (D190).
     let nodes = Nodes::new();
     if nodes.cluster.runtime() != Runtime::Containerd || nodes.cluster.ip_family() == IpFamily::Dual
     {
@@ -264,20 +265,17 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     {
         // C answers 300 ms late, past any hedge delay on kind's network, so A wins the race (D159).
         let _late = nodes.cluster.netem(&nodes.c, "delay 300ms").unwrap();
+        // The runtime gets all but the last chunk and refuses the blob: the pull fails, and the retry goes to C (D244).
         let pull = nodes.pull(&nodes.b, &image);
-        match nodes.cluster.runtime() {
-            // containerd gets nothing before the whole blob matched: the pull goes on from C.
-            Runtime::Containerd => assert!(pull.success, "{pull:?}"),
-            // CRI-O gets all but the last chunk: the pull fails, and kubelet's retry goes to C.
-            Runtime::Crio => {
-                if !pull.success {
-                    println!("CRI-O's first pull failed: {}", pull.stderr.trim());
-                    nodes.pulled(&nodes.b, &image);
-                }
-            }
+        if !pull.success {
+            println!("the first pull failed: {}", pull.stderr.trim());
+            nodes.pulled(&nodes.b, &image);
         }
     }
     nodes.sh(&nodes.a, &format!("mv {path}.e2e {path}"));
+    // What B keeps is the blob: containerd's content store, or the blob cache on CRI-O.
+    let kept = nodes.sh(&nodes.b, &format!("sha256sum < {path} | cut -d' ' -f1"));
+    assert_eq!(kept.trim(), layer.hex());
     assert!(
         nodes.metric(
             &nodes.b,

@@ -153,10 +153,9 @@ A pull by tag asks the peers whose runtime lists that tag before upstream, so it
 
 ## Blobs from peers on containerd
 
-The mirror answers a blob from peers as soon as one answers, and sends its bytes once the whole blob is in `blob_cache.directory`'s `staging/` and matches its digest (D102, D205). containerd waits up to its `image_pull_progress_timeout`, 5 min by default, for them; a blob peers take longer to send fails the pull, and kubelet's retry goes upstream.
+The mirror answers a blob from peers as soon as one answers, and streams its bytes as they come, holding back the last chunk until the whole matches its digest (D244). containerd checks the digest again as it commits the blob.
 
-- `no peer sent the blob right after its head was sent: the pull goes upstream` (warning) names a blob whose peers failed or sent wrong bytes: containerd kept nothing of it and pulls it from upstream, and the mirror sends that blob upstream for 60 s.
-- `blobs in flight claim blob_cache.max_size: this one is pulled from upstream` (info) means the blobs being fetched fill `blob_cache.max_size`, which bounds `staging/` too: raise it if peers should serve larger or more blobs at once.
+- `no peer sent the blob right after its head was sent: the pull goes upstream` (warning) names a blob whose peers failed or sent wrong bytes, and the mirror sends that blob upstream for 60 s. containerd reads the rest of a blob cut short from upstream; a wrong blob, which containerd refuses, fails the pull, and kubelet's retry goes upstream or to other peers.
 
 ## Logs and audit
 
@@ -235,7 +234,7 @@ Histograms are native and served only over protobuf, so Prometheus must have nat
 | Metric | Alert when |
 |---|---|
 | `speculaire_gate_total{mode="enforce",result=~"rejected\|unverifiable\|pending\|unmatched"}` | The rate rises above its usual level |
-| `speculaire_peer_fetches_total{result="digest_mismatch"}` | It increases: a peer sent bytes that do not match their digest, and is skipped until `peer.deny_ttl` passes; the warning log `a peer sent content that is not its digest`, and the `peer` audit event if on, name its node. On containerd nothing of it was sent: the pull went on from another peer or upstream; on CRI-O it failed once and kubelet retried (D52, D102, D205) |
+| `speculaire_peer_fetches_total{result="digest_mismatch"}` | It increases: a peer sent bytes that do not match their digest, and is skipped until `peer.deny_ttl` passes; the warning log `a peer sent content that is not its digest`, and the `peer` audit event if on, name its node. The pull it was for failed once, as the runtime refused the blob, and kubelet retried (D52, D244) |
 | `histogram_count(speculaire_lookup_seconds{result="error"})` | It rises: lookups fail at every reflector asked, and pulls fall through to upstream (D102) |
 | `histogram_count(speculaire_lookup_seconds{result="no_reflector"})` | It rises: the agent streams to no reflector, asks nobody, and pulls fall through to upstream (D103) |
 | `histogram_count(speculaire_lookup_seconds{result="miss"})` | Its share of lookups rises while every `speculaire_reflector_connected` is 1: the reflectors answer, but lack what the nodes hold; look for refused streams (`speculaire_reflector_announce_rejected_total`) and for nodes whose `speculaire_p2p_enabled` is 0 (D103) |

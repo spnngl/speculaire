@@ -157,12 +157,10 @@ impl Refetch {
     async fn fetch(&self, name: &str, layer: &Digest) -> Result<(), Unfetched> {
         match &self.destination {
             Destination::Store(store) => {
-                if let Some(blob) = store.fetcher.whole(Kind::Blob, layer).await {
-                    let size = blob.size();
-                    return Ok(store
-                        .containerd
-                        .write(layer, blob.stream(0, size).await?)
-                        .await?);
+                // containerd commits the blob only once its digest matches; a peer's wrong bytes fail the write (D244).
+                if let Some(download) = store.fetcher.download(Kind::Blob, layer).await {
+                    let chunks = Box::pin(download.checked::<content::Error>());
+                    return Ok(store.containerd.write(layer, chunks).await?);
                 }
                 let response = store.upstream.blob(name, layer).await?;
                 let body = response.ok_or(Unfetched::Nowhere)?.body;

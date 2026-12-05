@@ -48,11 +48,7 @@ pub fn verify(config: &Config, node: &Node, image: &str) -> anyhow::Result<Repor
         Arc::clone(&store),
         local,
         // Never linked to a peer: it fetches nothing.
-        Fetcher::new(
-            directory.path().join("staging"),
-            speculaire_mirror::space::Space::new(0),
-            crate::serve::fetch_settings(config),
-        ),
+        Fetcher::new(crate::serve::fetch_settings(config)),
         registries,
         config.mirror.address.get().get().to_string(),
         Host::current(),

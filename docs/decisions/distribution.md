@@ -119,7 +119,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - Peers check each other by the node name in the certificate (D16), never by IP, so a wrong guess fails as an unreachable peer, which falls through, never as a trust problem.
 - **Revisit when:** users report an interface the guess gets wrong on a common platform; then add that platform's rule.
 
-## D52: A peer that sends a wrong digest is denied locally (amends D7, D37; amended by D102)
+## D52: A peer that sends a wrong digest is denied locally (amends D7, D37; amended by D102, D244)
 
 - **Decision:** on a digest mismatch (D7), the agent:
   1. aborts the fetch, counts `speculaire_peer_fetches_total{result="digest_mismatch"}`, and resumes from the next peer;
@@ -300,7 +300,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Measured (M3 step 04):** `just e2e containerd 2.4` and `just e2e crio 1.37` pass `e2e/tests/peer.rs` in 1.1 s and 0.8 s: the second worker's peer API serves a pulled 1 MiB layer whole (SHA-256 checked) and its first 100 bytes as a `206` to the first worker's kubelet certificate, and refuses no certificate and kube-apiserver's `apiserver-kubelet-client` one, of the cluster CA but not a node's. In `crates/mirror/src/peer/tests.rs`, with `peer.max_uploads = 1`, a second `GET` of a body while a 64 MiB one is in flight answers `503` at once, and once stopping a new request answers `503` while the 64 MiB body in flight completes. The agent's own drain is D110's test.
 - **Revisit when:** peers need a request the mirror's parser does not route, or a node must serve on several addresses.
 
-## D102: The fetcher races and hedges the holders, resumes with `Range`, and on containerd serves nothing it has not checked (amends D7, D24, D52, D66, D67, D73, D85, D98; amended by D103, D123, D126, D196, D205, D222)
+## D102: The fetcher races and hedges the holders, resumes with `Range`, and on containerd serves nothing it has not checked (amends D7, D24, D52, D66, D67, D73, D85, D98; amended by D103, D123, D126, D196, D205, D222, D244)
 
 - **Decision:**
   - **Where:** `speculaire_mirror::fetch::Fetcher`, linked once P2P starts to a `Lookup` (the agent's adapter over the reflector client) and the node identity. Before that, or when the lookup fails, names no holder or only denied ones, the pull falls through (D66).
@@ -465,7 +465,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `unconfigure` deletes the certificates before CRI-O's 200 ms debounce ends. A pull in that window fails its handshake with the mirror, and CRI-O takes its next source, as with a stopped mirror (D66).
 - **Revisit when:** CRI-O turns `auto_reload_registries` on by default, or drops the watcher.
 
-## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102)
+## D205: On containerd, a peer blob's head goes out at once and its body once checked; blobs in flight count against `blob_cache.max_size` (amends D67, D102; amended by D244)
 
 - **Decision:**
   - **Head first (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers and the space below holds that size. The body waits until the blob is whole in `staging/` and matches its digest, as in D102, then streams from the staging file. When no peer sends it right, D102's 3 rounds over, the body fails before its first byte: hyper resets the connection.
@@ -506,3 +506,22 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Decision:** `crio::Context` holds the root, the uid, `$HOME`, `registries_conf` and `global_auth_file`. `$XDG_CONFIG_HOME`, `$XDG_RUNTIME_DIR`, `$DOCKER_CONFIG`, `$CONTAINERS_REGISTRIES_CONF[_OVERRIDE]` and `registries_conf_dir` are not ported: the user's files are under `$HOME/.config`, the runtime file is `/run/containers/<uid>/auth.json`, and the drop-ins are the default directories. The oracle unsets the variables in every case.
 - **Because:** the agent cannot see CRI-O's environment or command line (D80), so `Context::root()` never set them; their code and differential cases checked paths no node takes.
 - **Revisit when:** a setting names CRI-O's `registries_conf_dir` or one of the variables.
+
+## D244: On containerd too, a peer's blob streams to the runtime as it arrives, and the runtime refuses a wrong one (amends D52, D102, D205)
+
+- **Decision:**
+  - **Stream (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers, as in D205. Its body is the peer's, chunk by chunk as the fetcher reads it, resumed with `Range` from the next holder as in D102, and hashed as it goes. The last chunk waits until the whole matches its digest; a mismatch, or a body no holder is left to finish, fails before it, so hyper resets the connection and the body never ends whole. A mismatch denies every peer that sent part of it (D52), and D205's memo sends the blob upstream for 60 s.
+  - **No staging:** `<blob_cache.directory>/staging` and its claims of `blob_cache.max_size` are gone: `[blob_cache]` is CRI-O's blob cache alone, whose writes still count against its bound (D205). A prewarm's refetch on containerd streams the same way into the content service, which refuses a wrong blob: that layer is not refetched that round (D195).
+  - **Unchanged:** a manifest, at most 4 MiB (D85), and an artifact blob under `sbom.max_size` are read whole, now in memory, and checked before use, 3 rounds at most (D102); `HEAD` and `Range` of a digest the node lacks fall through; CRI-O streams as in D67 and keeps a blob in its cache only by rename once it matches.
+- **Because:**
+  - The user's decision of 2026-12-05: the runtimes check every blob's digest, so the mirror need not check before it sends. Staging cost the pull a peer serves its whole fetch before the first byte, a write and a read of the blob, and its pages: D35's real-cluster run 3 read a peer-served 100 MB update at p50 0.88 s against Spegel's 0.63 s, peak page cache 105.8 MiB against 31.7, CPU on the 100 MB sets 0.87 / 0.71 s against 0.35 / 0.46 s (D35).
+  - containerd keeps no blob that does not match: `content.Copy` ends with `Commit` of the expected size and digest (`core/content/helpers.go:240-247` at v2.4.3), which compares them (`plugins/content/local/writer.go:111-113`, `:134-136`, same lines at v2.3.7) and renames the ingest into `blobs/` only after (`:156`). CRI-O's copy reads every blob through a reader that fails at its end on a mismatch (`image/copy/blob.go:37`, `image/copy/digesting_reader.go:53-58` at go.podman.io/image v5.40.0).
+  - The wrong bytes stay in containerd's ingest, which the same pull resumes (`core/remotes/handlers.go:162-184` at v2.4.3, D205), so that pull fails, as on CRI-O (D67). Its lease ends with the transfer (`core/transfer/local/transfer.go:138-168` at v2.4.3), and the garbage collector aborts an ingest no lease holds (`core/metadata/content.go:929-959`), so kubelet's retry starts over, from another holder or upstream.
+  - D205's 30 s head timeout needs no workaround once bytes flow, and a peer stalled mid-body is replaced by the fetcher's stall timeout, well within containerd's 5 min without progress.
+- **Cost:** a peer's wrong blob fails one pull on containerd too, where D102 and D205 went on from another peer within the same pull.
+- **Measured:**
+  - `e2e/tests/fetch.rs` on kind, arm64, containerd 2.4.2: A's copy of a layer corrupted, B's first pull failed with `failed commit on ref "layer-sha256:22199b5b…": unexpected commit digest sha256:3a472e03…, expected sha256:22199b5b…: failed precondition`, the retry came from C, and the blob in B's content store matches its digest. D205's 40 MiB at 8 Mbit/s took 42.3 s, all from A, where D205 measured 43.6 s. On CRI-O 1.37 the first pull failed with c/image's `Digest did not match, expected sha256:4c9e9b16…, got sha256:dc45e524…`, the retry came from C, and the blob cache holds the right blob.
+  - `just bench`, 4 rounds on the e2e kind cluster (3 nodes, arm64, containerd 2.4.2, Spegel v0.8.1), `bc76f828` before → `4ec1a30f` after: the update p50 of 100MB-1 4.69 → 0.89 s, Spegel 0.78; of 100MB-4 3.65 → 2.32 s, Spegel 2.27 then 1.58; of 10MB-4 1.74 → 0.11 s. CPU per set 0.07 / 0.49 / 0.57 / 0.69 → 0.10 / 0.05 / 0.18 / 0.30 s, Spegel's 0.12–0.27; peak `anon` 25.3 → 22.6 MiB; peak `file` 104.9 → 103.0 MiB, Spegel's 97.6–99.4, since containerd's own writes dominate it on kind.
+  - `just profile peer`, 30 pulls of 64 MiB through a peer on loopback (arm64, Docker), p50 before → after: first byte 0.8 → 0.8 ms, last byte 71.6 → 60.7 ms, p90 77.5 → 61.7 ms; the puller's perf samples fell 27%, the holder's stayed.
+  - Expected on D35's real-cluster tier, not run: a peer-served 100 MB update near Spegel's p50, the blob's fetch overlapping containerd's write; page cache near Spegel's, with no staging file; CPU per 100 MB set lower by the staging write and read, leaving TLS both ways and one SHA-256 more than Spegel.
+- **Revisit when:** a runtime the agent supports keeps a blob without checking its digest.

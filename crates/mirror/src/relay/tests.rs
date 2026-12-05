@@ -290,11 +290,7 @@ impl Node {
 
     fn relay_with(&self, max_size: u64, images: Listed) -> Relay {
         // Unlinked, the fetcher asks no peer.
-        let fetcher = Fetcher::new(
-            self.dir.path().join("staging"),
-            crate::space::Space::new(u64::MAX),
-            crate::fetch::tests::SETTINGS,
-        );
+        let fetcher = Fetcher::new(crate::fetch::tests::SETTINGS);
         self.relay_from(max_size, images, fetcher)
     }
 

@@ -39,3 +39,34 @@ fn a_body_dropped_before_it_is_sent_marks_its_blob_broken() {
     });
     assert!(broken.0.lock().unwrap().contains_key(&digest(2)));
 }
+
+#[tokio::test]
+async fn a_body_whose_last_byte_went_out_is_sent_though_dropped_before_its_end() {
+    let broken = Broken::default();
+    let unsent = |n| Unsent {
+        digest: digest(n),
+        broken: broken.clone(),
+        sent: false,
+    };
+    let chunks = || {
+        futures_util::stream::iter([Ok(Bytes::from_static(b"ab")), Ok(Bytes::from_static(b"c"))])
+    };
+    let mut whole = Box::pin(streamed(chunks(), 3, unsent(1)));
+    assert_eq!(whole.next().await.unwrap().unwrap(), "ab");
+    assert_eq!(whole.next().await.unwrap().unwrap(), "c");
+    drop(whole);
+    let mut short = Box::pin(streamed(chunks(), 4, unsent(2)));
+    assert_eq!(short.next().await.unwrap().unwrap(), "ab");
+    assert_eq!(short.next().await.unwrap().unwrap(), "c");
+    drop(short);
+    let failed = streamed(
+        futures_util::stream::iter([Err(io::Error::other("wrong"))]),
+        1,
+        unsent(3),
+    );
+    assert!(failed.collect::<Vec<_>>().await[0].is_err());
+    let broken = broken.0.lock().unwrap();
+    assert!(!broken.contains_key(&digest(1)));
+    assert!(broken.contains_key(&digest(2)));
+    assert!(broken.contains_key(&digest(3)));
+}
