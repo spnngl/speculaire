@@ -205,7 +205,7 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
             json,
             image,
         } => {
-            let config = config::load(&config)?;
+            let (config, _) = config::load(&config)?;
             let node = Node::new(&config);
             let runtime = runtime.resolve(&node.sockets)?;
             let report = speculaire_agent::verify::verify(&config, &node.on(runtime), &image)?;
@@ -226,7 +226,7 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
 
 /// The node the agent's config file names.
 fn node(path: &std::path::Path) -> anyhow::Result<Node> {
-    Ok(Node::new(&config::load(path)?))
+    Ok(Node::new(&config::load(path)?.0))
 }
 
 /// What a run changed on `out`, one file or image per line, and what it left alone on `err`.
@@ -261,11 +261,17 @@ fn verdict(err: &mut impl Write, problems: &[Problem]) -> anyhow::Result<()> {
     }
 }
 
-/// Exits non-zero, naming each file or socket, when the config, the policy or a pinned trust root is invalid, the agent
-/// would refuse to start on this node (D86), or the runtime's config is not as `configure` leaves it. Prints how the
-/// runtime reads its registry config again (D201).
+/// Exits non-zero, naming each file or socket, when the config, the policy or a pinned trust root is invalid, the config
+/// holds a key the agent would ignore (D241), the agent would refuse to start on this node (D86), or the runtime's config
+/// is not as `configure` leaves it. Prints how the runtime reads its registry config again (D201).
 fn check_config(path: &std::path::Path, runtime: &RuntimeArg) -> anyhow::Result<()> {
-    let config = config::load(path)?;
+    let (config, unknown) = config::load(path)?;
+    anyhow::ensure!(
+        unknown.is_empty(),
+        "invalid config {}: unknown keys: {}",
+        path.display(),
+        unknown.join(", ")
+    );
     Policies::load(config.verify.policy.get())?;
     trust::Source::read(&config.verify)?;
     let node = Node::new(&config);

@@ -78,7 +78,7 @@ mod tests {
     use crate::config;
 
     fn node_of(text: &str) -> Node {
-        Node::new(&config::parse(text).expect("a valid config"))
+        Node::new(&config::parse(text).expect("a valid config").0)
     }
 
     #[test]

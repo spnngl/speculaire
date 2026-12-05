@@ -63,11 +63,12 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     };
     // Stamped before the first read, so that a write during it is a change the first poll finds (D93).
     let watch = Watch::new(vec![path.to_owned()]);
-    let config = config::load(path)?;
+    let (config, unknown) = config::load(path)?;
     let logs = {
         let _entered = runtime.enter();
         log::install(&config)?
     };
+    warn_unknown(&unknown);
     open_files::raise();
     let policy = Followed::read("the policy file", config.verify.policy.get(), read_policy)?;
     let trust = trust::Source::read(&config.verify)?;
@@ -371,6 +372,13 @@ async fn shut_down(
     }
 }
 
+/// Warns once for each key of the config this version does not know, and goes on without it (D241).
+fn warn_unknown(keys: &[String]) {
+    for key in keys {
+        warn!(key, "config key unknown to this version, ignored");
+    }
+}
+
 /// Swaps in the config at `path`, or keeps `running` and counts the failure (D30).
 fn reload(path: &Path, running: &mut Config, logs: &Logs) {
     match config::load(path) {
@@ -382,7 +390,8 @@ fn reload(path: &Path, running: &mut Config, logs: &Logs) {
                 "config reload failed; the previous config stays in use"
             );
         }
-        Ok(mut new) => {
+        Ok((mut new, unknown)) => {
+            warn_unknown(&unknown);
             for key in new.keep_restart_keys(running) {
                 warn!(
                     key,
@@ -1073,7 +1082,9 @@ mod tests {
     #[test]
     fn a_poll_interval_past_the_clocks_range_starts_the_polls() {
         // A duration reads up to `i64::MAX` seconds (D138); `Instant` holds fewer.
-        let config = config::parse("[config]\npoll_interval = 9223372036854775807\n").unwrap();
+        let config = config::parse("[config]\npoll_interval = 9223372036854775807\n")
+            .unwrap()
+            .0;
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             polls(config.config.poll_interval.get());
         });
@@ -1082,7 +1093,7 @@ mod tests {
     #[test]
     fn the_client_reads_the_host_and_port_of_the_url_and_the_peer_address() {
         let client =
-            |text: &str| client_config(&config::parse(text).unwrap(), watch::channel(None).1);
+            |text: &str| client_config(&config::parse(text).unwrap().0, watch::channel(None).1);
         assert!(client("").is_none());
         let found = client("[reflector]\nurl = \"https://reflector.example\"\n").unwrap();
         assert_eq!(

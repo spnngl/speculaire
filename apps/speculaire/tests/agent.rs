@@ -539,11 +539,11 @@ fn an_invalid_config_stops_startup_before_the_listener_opens() {
         &Node::healthy(),
         "agent",
         held.local_addr().unwrap(),
-        "[gate]\nunmached = \"deny\"\n",
+        "[gate]\nmode = \"strict\"\n",
     );
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
-        stderr.starts_with("error: invalid config") && stderr.contains("gate.unmached"),
+        stderr.starts_with("error: invalid config") && stderr.contains("gate.mode"),
         "{stderr}"
     );
     assert!(!stderr.contains("metrics.address"), "{stderr}");
@@ -552,10 +552,10 @@ fn an_invalid_config_stops_startup_before_the_listener_opens() {
 #[test]
 fn an_invalid_reload_keeps_the_previous_config() {
     let mut agent = Agent::start("");
-    agent.rewrite("[gate]\nunmached = \"deny\"\n");
+    agent.rewrite("[gate]\nmode = \"strict\"\n");
     agent.signal("HUP");
-    let line = agent.line(&[r#""level":"ERROR""#, "gate.unmached"]);
-    assert!(line.contains("line 2, column 1"), "{line}");
+    let line = agent.line(&[r#""level":"ERROR""#, "gate.mode"]);
+    assert!(line.contains("line 2, column 8"), "{line}");
     assert_eq!(
         reload_failures(&agent),
         "speculaire_config_reload_failures_total 1"
@@ -579,6 +579,21 @@ fn a_poll_reloads_a_file_changed_after_startup_read_it() {
         agent.rewrite("[config]\npoll_interval = 1\n[log]\nfilter = \"debug\"\n");
     });
     agent.line(&[RELOADED]);
+}
+
+#[test]
+fn unknown_keys_warn_at_start_and_reload_and_the_rest_applies() {
+    const UNKNOWN: &str = "config key unknown to this version, ignored";
+    let mut agent = Agent::start("[later]\nkey = 1\n");
+    agent.line(&[UNKNOWN, r#""key":"later""#]);
+    agent.rewrite("[log]\nfilter = \"debug\"\n[gate]\nunmached = \"deny\"\n");
+    agent.signal("HUP");
+    agent.line(&[UNKNOWN, r#""key":"gate.unmached""#]);
+    agent.line(&[RELOADED]);
+    assert_eq!(
+        reload_failures(&agent),
+        "speculaire_config_reload_failures_total 0"
+    );
 }
 
 #[test]
@@ -1014,6 +1029,12 @@ fn check_config_exits_1_with_the_same_messages_and_0_on_a_node_that_is_right() {
     assert_eq!(code, Some(0), "{stderr}");
     let (code, stderr) = run_on(&node, "check-config", ANY_PORT, &mirror);
     assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    // A key the agent would ignore: check-config refuses it, `configure` (the chart's init container) goes on.
+    let later = format!("{mirror}[later]\nkey = 1\n");
+    let (code, stderr) = run_on(&node, "check-config", ANY_PORT, &later);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("unknown keys: later"), "{stderr}");
+    assert_eq!(run_on(&node, "configure", ANY_PORT, &later).0, Some(0));
     // The problems the agent refuses to start on, each once.
     let mut answers = Answers::containerd("v2.4.2");
     answers.image_exports = Some((true, String::new()));

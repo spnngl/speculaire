@@ -40,7 +40,7 @@ fn reasons() -> Vec<&'static str> {
 }
 
 fn settings(text: &str) -> Settings {
-    let config = config::parse(&format!("[gate]\n{text}")).expect("the test settings parse");
+    let (config, _) = config::parse(&format!("[gate]\n{text}")).expect("the test settings parse");
     Settings::new(&config.gate)
 }
 

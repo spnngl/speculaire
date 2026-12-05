@@ -281,7 +281,7 @@ fn the_gate_registers_again_at_once_and_within_2_s_of_a_runtime_that_comes_back(
     // the oracle's 2 s request timeout: the new `Configure` logs both, and the gate stays registered (Q5).
     let too_long = "gate.wait is not below half of the request timeout";
     assert!(!agent.logs.text().contains(too_long));
-    let config = config::parse("[gate]\nwait = 1\n").unwrap();
+    let (config, _) = config::parse("[gate]\nwait = 1\n").unwrap();
     agent.gate.as_ref().unwrap().set(&config.gate);
     assert_eq!(runtime.close().unwrap(), 1);
     runtime.wait(1, AGAIN).unwrap();
@@ -585,7 +585,12 @@ fn a_container_created_while_the_agent_stops_gets_its_verdict_and_the_gate_leave
     agent.until_registered(true, SETTLE);
     nri.wait(1, SETTLE).unwrap();
     let gate = agent.gate.take().unwrap();
-    gate.set(&config::parse("[gate]\nmode = \"enforce\"\n").unwrap().gate);
+    gate.set(
+        &config::parse("[gate]\nmode = \"enforce\"\n")
+            .unwrap()
+            .0
+            .gate,
+    );
 
     // SIGTERM: the agent stops, the gate last; the steps before it, the drain and the last save, are held here.
     let (release, released) = tokio::sync::oneshot::channel::<()>();

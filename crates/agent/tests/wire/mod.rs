@@ -190,7 +190,7 @@ pub(crate) fn verifier(pulled: &Pulled) -> Verifier {
 }
 
 pub(crate) fn gate_settings() -> config::Gate {
-    config::parse(GATE).expect("the settings parse").gate
+    config::parse(GATE).expect("the settings parse").0.gate
 }
 
 /// An identity path, as the runtime and the NRI version it announces choose it (D169, D170).
