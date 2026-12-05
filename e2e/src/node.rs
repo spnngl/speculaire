@@ -29,7 +29,7 @@ pub const POLICY: &str = "/etc/speculaire/policy.yaml";
 pub const TRUSTED_ROOT: &str = "/etc/speculaire/trusted_root.json";
 /// The image of the previous release, whose agent [`Cluster::previous`] runs; Renovate moves it to each release (D197,
 /// D239).
-pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.1.1@sha256:8d8c35b3a0b42c35e9aa610b3e2305189859ded339a1d6d8b36b9e3e7bc37abf";
+pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.1.2@sha256:620f77f067018bb65bfbb8b7f4360d791cdecddbc0f6fb3ff7fd1cf28fc4f4b5";
 /// Where [`Cluster::previous`] puts [`PREVIOUS`]'s binary, its config and the drop-in that runs it.
 const PREVIOUS_BINARY: &str = "/opt/speculaire-previous";
 const PREVIOUS_CONFIG: &str = "/etc/speculaire/previous.toml";
