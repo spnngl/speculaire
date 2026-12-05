@@ -308,17 +308,17 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     // A is skipped: C serves the next image although it answers late.
     let next = nodes.image(1 << 20);
     both(&next);
-    // A's blob bytes, not its served uploads: C discovers `next`'s artifacts and asks A for referrers lists (D124),
-    // which count as served, whenever its image list shows `next`.
+    // A's blob bytes, below `next`'s layer: C's discovery asks A for referrers lists (D124), which count as served, and
+    // fetches small artifact blobs from A whenever a root of its backlog is due, a retry included (D121, D240).
     let sent = nodes.metric(&nodes.a, UPLOAD_BYTES);
     {
         let _late = nodes.cluster.netem(&nodes.c, "delay 300ms").unwrap();
         nodes.pulled(&nodes.b, &next);
     }
-    assert_eq!(
-        nodes.metric(&nodes.a, UPLOAD_BYTES),
-        sent,
-        "A served a denied fetch"
+    let from_a = nodes.metric(&nodes.a, UPLOAD_BYTES) - sent;
+    assert!(
+        from_a < f64::from(1 << 20),
+        "A served a denied fetch: {from_a} bytes"
     );
     nodes.rmi(&[&nodes.a, &nodes.b, &nodes.c], &image);
     nodes.rmi(&[&nodes.a, &nodes.b, &nodes.c], &next);
