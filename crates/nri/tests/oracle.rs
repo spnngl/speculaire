@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::future::{self, Future};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -245,8 +246,15 @@ fn past_the_request_timeout_nri_fails_the_creation_only_when_the_plugin_rejects_
             (verdict, _) => panic!("rejects_on_failure: {rejects_on_failure}, {verdict:?}"),
         }
         runtime.wait(0, SETTLE).unwrap();
+        // The plugin's deadline is the request's, NRI's too: its `DEADLINE_EXCEEDED` answer races NRI's close, which
+        // resets the connection when that answer arrived unread.
         let end = session.join().unwrap();
-        assert!(matches!(end, End::Closed), "{end}");
+        assert!(
+            matches!(end, End::Closed)
+                || matches!(&end, End::Lost(MuxError::Io(e))
+                    if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::BrokenPipe)),
+            "{end}"
+        );
     }
 }
 
