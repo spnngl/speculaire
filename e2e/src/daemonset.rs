@@ -26,8 +26,10 @@ const OPT_OUT: &str = "speculaire.spnngl.github.io/disabled";
 const DIR: &str = "/var/log/speculaire-e2e";
 /// The lines of the node's ended agent containers, oldest first, as `crictl logs --timestamps` printed them.
 const KEPT: &str = "/var/log/speculaire-e2e/agent.log";
-/// The exit code of the node's last ended agent container, which [`Cluster::wait_stopped`] reads.
+/// The exit code of the node's last stopped agent, which [`Cluster::wait_stopped`] reads.
 const EXIT: &str = "/var/log/speculaire-e2e/exit";
+/// The `kubectl get --watch` output of an agent pod's phase and its agent's exit code, one line per change.
+const STATUS: &str = r#"jsonpath={.status.phase} {.status.containerStatuses[?(@.name=="agent")].state.terminated.exitCode}{"\n"}"#;
 /// The shell command that sets `pod` to the ID of the node's ready agent pod other than `$old`, if any.
 const POD: &str =
     "pod=$(crictl pods --quiet --state ready --namespace speculaire | grep -vx \"$old\" | head -1)";
@@ -70,14 +72,38 @@ impl Cluster {
     }
 
     /// Labels the node out of the chart's `DaemonSet`s, waits until its agent has ended and its pod's sandbox has
-    /// stopped, and returns when the agent began stopping: the time it logged `stopping`, else the node's clock before
-    /// the label.
+    /// stopped, writes the agent's exit code to [`EXIT`], and returns when the agent began stopping: the time it logged
+    /// `stopping`, else the node's clock before the label.
     ///
     /// The kubelet stops the sandbox right after the containers, and removes the pod up to a second later, which the
     /// helper does not wait for: the `DaemonSet` starts the next pod once this one has gone, and then the node's only
     /// ready sandbox is the next pod's, which [`Cluster::pod_live`] waits for.
     pub(crate) fn pod_stop(&self, node: &str) -> Result<SystemTime, Failure> {
         let began = self.clock(node)?;
+        // The exit code comes from the pod's status: the kubelet writes it there before it deletes the pod, while it
+        // may remove the ended container within 150 ms of its exit, before `crictl` reads it
+        // (`pkg/kubelet/kubelet.go:2448-2453` at Kubernetes v1.37.2).
+        let field = format!("spec.nodeName={node}");
+        let mut watch = Command::new("kubectl");
+        watch.args([
+            "--context",
+            &self.context,
+            "get",
+            "pods",
+            "--namespace",
+            NAMESPACE,
+            "--selector",
+            "app.kubernetes.io/component=agent",
+            "--field-selector",
+            &field,
+            "--watch",
+            "--output",
+            STATUS,
+        ]);
+        let status = Lines::spawn(watch)?;
+        // Once it lists the pod, the watch sees every later change to it.
+        let listed = status.next(Instant::now() + Duration::from_secs(10));
+        self.sh(node, &format!("rm -f {EXIT}"))?;
         let lines = self.end(node, || self.label(node, true))?;
         self.sh(
             node,
@@ -88,6 +114,18 @@ impl Cluster {
              echo 'the pod sandbox is still ready after 30 s' >&2
              exit 1",
         )?;
+        if listed.is_some() {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let code = listed
+                .into_iter()
+                .chain(std::iter::from_fn(|| status.next(deadline)))
+                .find_map(|line| match line.split_once(' ') {
+                    Some(("Succeeded" | "Failed", code)) => Some(code.to_owned()),
+                    _ => None,
+                })
+                .ok_or_else(|| fail(node, &"the agent's pod has not ended after 30 s"))?;
+            self.sh(node, &format!("mkdir -p {DIR} && echo '{code}' >{EXIT}"))?;
+        }
         Ok(lines
             .iter()
             .filter_map(|line| Entry::from_pod(line).ok())
@@ -273,28 +311,26 @@ impl Cluster {
     }
 
     /// Follows the log of the node's running agent container while `act` ends it, appends the log's lines to
-    /// [`KEPT`], writes the container's exit code to [`EXIT`], and returns the lines.
+    /// [`KEPT`], and returns the lines.
     pub(crate) fn end(
         &self,
         node: &str,
         act: impl FnOnce() -> Result<(), Failure>,
     ) -> Result<Vec<String>, Failure> {
-        let id = self.sh(node, &format!("rm -f {EXIT}\n{RUNNING}\necho \"$id\""))?;
+        let id = self.sh(node, &format!("{RUNNING}\necho \"$id\""))?;
         let id = id.trim();
         if id.is_empty() {
             return act().map(|()| Vec::new());
         }
-        // The exit code is read as soon as the runtime records it: the kubelet removes the ended container of a deleted
-        // pod a second or so later. `crictl logs --follow` ends once it finds the container ended, which it checks on
-        // a change in the log's directory or else every second: touching the log then tells it at once.
+        // `crictl logs --follow` ends once it finds the container ended or removed, which it checks on a change in the
+        // log's directory or else every second: touching the log once the container has ended tells it at once.
         let mut follow = Command::new("docker");
         follow.args(["exec", node, "sh", "-c"]).arg(format!(
             "log=$(crictl inspect --output go-template --template '{{{{.status.logPath}}}}' {id})
              crictl logs --follow --timestamps {id} 2>&1 | {LINES} &
-             while state=$(crictl inspect --output go-template --template '{{{{.status.state}}}} {{{{.status.exitCode}}}}' {id}); do
-               [ \"${{state%% *}}\" = CONTAINER_EXITED ] && mkdir -p {DIR} && echo \"${{state#* }}\" >{EXIT} && break
+             while [ \"$(crictl inspect --output go-template --template '{{{{.status.state}}}}' {id} 2>/dev/null)\" = CONTAINER_RUNNING ]; do
                sleep 0.05
-             done 2>/dev/null
+             done
              while kill -0 $! 2>/dev/null; do touch -c \"$log\"; sleep 0.05; done"
         ));
         let follow = Lines::spawn(follow)?;
