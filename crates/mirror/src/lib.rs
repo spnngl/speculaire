@@ -23,4 +23,4 @@ pub mod space;
 pub mod tls;
 
 pub use pulls::{Answer, Body, Local, Pull, Pulls, Refusal};
-pub use serve::{Fetched, Serving, serve};
+pub use serve::{Fetched, Serving, media_type, serve};
