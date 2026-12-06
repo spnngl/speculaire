@@ -1002,7 +1002,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 
 - **Decision:**
   - **Release:** a release is an annotated `v<version>` tag on a commit of `main` plus a GitHub release with notes: what the version does, the runtimes it supports and its known limits. Nothing is built or published here (D194). v0.1.0, on the merge commit of this decision, is the first.
-  - **Image:** spnngl/images follows this repository's `v` tags instead of `main`'s commits and tags `ghcr.io/spnngl/images/speculaire` with the version, `0.1.0` (its `containers/speculaire/AGENTS.md`).
+  - **Image:** spnngl/images follows this repository's `v` tags instead of `main`'s commits and tags `ghcr.io/spnngl/images/speculaire` with the version, `0.1.0` (its `containers/speculaire/AGENTS.md`). Once it has pushed the image, a pull request here moves `e2e::node::PREVIOUS` to that version and index digest (D239).
   - **Chart:** the chart's `appVersion` is that version, its image pinned by digest as D213 says; spnngl/charts's Renovate follows the image's SemVer tags.
   - **Mixed versions:** v0.1.0 speaks the reflector protocol, so D197's suite runs before the next minor release, v0.1.0's agents against the reflectors under test.
   - **Release bar:** v0.1.0 ships with D35's bar missed on the kind tier and the real-cluster tier not run; its notes name the gap.
@@ -1104,12 +1104,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 ## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228)
 
 - **Decision:**
-  - `e2e/tests/previous.rs` runs the agent of `e2e::node::PREVIOUS`, the image of spnngl/images for the previous release pinned by digest, on the second worker, beside the agents and reflectors under test. It checks that each of the two versions fetches from the other an image the other announced, nothing from upstream, and that a prewarm the reflectors push reaches the previous agent.
-  - It runs on the IPv4 pass of the unit install, on every push to `main`, not on pull requests. The binary comes out of the image, by `docker create` and `docker cp`, when the suite starts. Its config is the node's less each table that sets no key, since a release refuses a table newer than itself: v0.1.1 refuses `[debug]` (D237).
-  - Renovate moves the pin to each release, so the suite tracks the latest release, the previous one of the next minor.
+  - `e2e/tests/previous.rs` runs the agent of `e2e::node::PREVIOUS`, the image of spnngl/images for the latest release pinned by digest, on the second worker, beside the agents and reflectors under test. It checks that each of the two versions fetches from the other an image the other announced, nothing from upstream, that a prewarm the reflectors push reaches the previous agent, and that it runs with a table it does not know and warns about it (D241).
+  - It runs on the IPv4 pass of the unit install, on every push to `main`, not on pull requests. The binary comes out of the image, by `docker create` and `docker cp`, when the suite starts, and keeps its name, which its journal entries carry. Its config is the node's whole, plus a table no release knows, `e2e_newer`.
+  - Each release moves the pin, by hand, once spnngl/images has pushed its image (D228), so the suite tracks the latest release, the previous one of the next minor.
 - **Because:**
   - A rolling upgrade mixes versions among the agents, not only between agents and reflectors: one previous agent on a cluster under test checks the reflector protocol, the peer API and the pushes in one run.
   - On `main`, a break shows within a commit rather than at the release. The image is spnngl/images's, since a release here builds nothing (D228).
   - Nothing scrapes the previous agent: D182's catalog checks are of the agent under test, and an old agent's metric could hide one the new agent lost.
+  - From v0.1.3 the previous release has D241, so a setting `main` adds no longer breaks the suite; until then it stripped each table that set no key, since v0.1.1 refused `[debug]` (D237).
+  - The pin moves by hand: no Renovate runs on this repository, and the image exists only after the tag.
 - **Measured:** the suite takes 6 to 47 s on a local kind cluster, on containerd 2.4 and CRI-O 1.37, and `unit.rs` and `fetch.rs` pass after it.
+- **Measured:** with v0.1.3's agent, its three tests take 8 s on containerd 2.4 and 13 s on CRI-O 1.37 on a local kind cluster, and `unit.rs` and `fetch.rs` pass after it.
 - **Revisit when:** a release changes the agent's on-disk state, which the suite then crosses both ways, or the chart's pods need the same check.

@@ -495,7 +495,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Every command that reads the config, the agent at startup and at each reload included, drops a key or table this version does not know and runs on the rest. The agent logs one warning per key, `config key unknown to this version, ignored`, with the dotted key in `key` (`reflector.members.0.zone` inside a member). A bad value of a known key still stops startup or fails the reload (D30).
   - `speculaire check-config` exits 1 on an unknown key, naming each: `invalid config <file>: unknown keys: gate.unmached`, with no line and column, which D60 gives every other error.
   - `serde_ignored` collects the keys; the config's structs have no `deny_unknown_fields`.
-  - It helps from the release after the one that ships it: until every node runs a release with D241, add a setting only once every node runs a release that knows it. Once D239's previous release has D241, `Cluster::previous` gives its agent the node's config whole.
+  - It helps from the release after the one that ships it: until every node runs a release with D241, add a setting only once every node runs a release that knows it. From v0.1.3, D239's previous release, `Cluster::previous` gives its agent the node's config whole, plus a table no release knows.
 - **Because:**
   - A rolling upgrade mixes versions (D40), and the chart feeds one ConfigMap to every node (D210). A strict agent refused a newer release's table, v0.1.1 `[debug]` (D237), so a new setting waited for the last node.
   - containerd does the same: it decodes strictly, warns `Ignoring unknown key in TOML` with each key's row and column, then decodes again (v2.4.2 `cmd/containerd/server/config/config.go:528-537`).
