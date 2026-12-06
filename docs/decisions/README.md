@@ -47,7 +47,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D37 [agent](agent.md): logs through `tracing` to journald or JSON, default `warn`; an audit log of gate decisions and verdict changes, off by default; secrets never logged (amends D30; amended by D52, D116, D173, D211, D233)
 - D38 [verification](verification.md): upstream `429` pauses discovery to that host until `Retry-After`; fallback and `.sig` tags are probed with `HEAD` (amends D20; amended by D43, D128)
 - D39 [agent](agent.md): shutdown withdraws from reflectors, drains for 10 s, saves the cache, and leaves NRI last (amended by D69, D103, D177, D188)
-- D40 [build](build.md): SemVer, `0.x` until `enforce` ships; fixes for the latest minor only; containerd minors from 2.3 while upstream supports them (amended by D63, D197, D212)
+- D40 [build](build.md): SemVer, `0.x` until `enforce` ships; fixes for the latest minor only; containerd minors from 2.3 while upstream supports them (amended by D63, D197, D212, D247)
 - D41 [gate](gate.md): `gate.wait` stays under half of containerd's `plugin_request_timeout`; a closed NRI connection re-registers at once (amended by D64, D168, D198)
 - D42 [agent](agent.md): `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, port 7482, plain HTTP (amended by D45, D237)
 - D43 [verification](verification.md): attestations count only as Sigstore bundles found as OCI referrers; `.att` tags and private GitHub attestations are not supported; `.sig` stays (amends D8, D38; amended by D49, D145, D149)
@@ -256,3 +256,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D244 [distribution](distribution.md): on containerd too, a peer's blob streams to the runtime as it arrives, hashed, its last chunk held until it matches; no staging, `[blob_cache]` is CRI-O's alone; a wrong blob fails one pull, which the runtime refuses and kubelet retries elsewhere (amends D52, D102, D205)
 - D245 [build](build.md): the agent's tokio runtime runs one worker per CPU, at most 4: each worker's allocator heap adds `anon`, and no pull gets faster past 4 (amends D13)
 - D246 [build](build.md): pins.yml checks every pin weekly, `# renovate:` comments, images by digest and actions, against its upstream, and keeps one `pins` issue listing what is behind; a person bumps it, since no Renovate runs (amends D27, D29, D35, D57, D58, D59, D63, D70, D120)
+- D247 [build](build.md): security reports acknowledged within 7 days, fixed or planned within 30, disclosed as a GitHub advisory with a CVE; `docs/security.md` opens with a threat model a test holds to its boundaries (amends D40)
