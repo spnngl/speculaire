@@ -228,6 +228,24 @@ mutants-stale:
     done <<< "$globs"
     exit "$stale"
 
+# The last 7 scheduled runs on `main` of each workflow with a schedule, failing unless all 7 of each passed (D250). Run
+# by hand before a minor release; needs `gh`, logged in.
+ci-streak:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    short=0
+    for file in .github/workflows/*.yml; do
+        grep -q '^  schedule:' "$file" || continue
+        workflow="$(basename "$file")"
+        runs="$(gh run list --workflow "$workflow" --event schedule --branch main --limit 7 --json createdAt,status,conclusion,url \
+            --jq '.[] | "  \(.createdAt) \(if .conclusion == "" then .status else .conclusion end) \(.url)"')"
+        green="$(grep -c ' success ' <<< "$runs" || true)"
+        echo "$workflow: $green of 7 green"
+        [[ -z "$runs" ]] || echo "$runs"
+        [[ "$green" == 7 ]] || short=1
+    done
+    exit "$short"
+
 # Ported from dedens `justfile` at v0.1.0-131-gfd00747 (D144 there; D76 here).
 # The workspace's tests on a standard library built with its debug assertions and UB checks (cargo-careful, pinned
 # nightly, D76), under a sanitizer when given: just careful address; one package's alone when named: just careful

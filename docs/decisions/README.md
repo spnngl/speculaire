@@ -34,7 +34,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D24 [distribution](distribution.md): the peer API caps concurrent uploads and answers `503` beyond the cap (amended by D100, D102)
 - D25 [build](build.md): the license is Apache-2.0; ported code names its upstream file, and `NOTICE` keeps upstream copyrights
 - D26 [verification](verification.md): the policy and trust root are local files; the reflector pushes only the prewarm list (amended by D210)
-- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246)
+- D27 [build](build.md): CI and release copy dedens' conventions, plus a kind e2e matrix (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250)
 - D28 [build](build.md): release images carry provenance and an SBOM, and e2e checks them with the gate (amended by D157, D194, D199)
 - D29 [build](build.md): Go is a test oracle, never shipped: a fake NRI runtime, and upstream's own code to check our hosts, config, reference, platform and NRI-version ports (amended by D48, D70, D79, D162, D246)
 - D30 [agent](agent.md): one strict config file, reloaded on SIGHUP and when a poll finds a watched file changed; a bad reload keeps the old config (amended by D37, D47, D93, D154, D210, D241, D248)
@@ -259,3 +259,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D247 [build](build.md): security reports acknowledged within 7 days, fixed or planned within 30, disclosed as a GitHub advisory with a CVE; `docs/security.md` opens with a threat model a test holds to its boundaries (amends D40)
 - D248 [agent](agent.md): `docs/configuration.md` explains every key by task, writing no default but the reference's, and `docs/policy.md` the policy file, each example checked by a test; `check-config --no-node` checks the files without the node, for CI and the chart (amends D30, D47, D142, D241)
 - D249 [build](build.md): `next-runtimes.yml` runs the unit install's suites weekly on containerd's and CRI-O's main, on the newest Kubernetes, x86_64, outside `required`; `just e2e <runtime> main` with `SPECULAIRE_E2E_COMMIT` (amends D63, D113)
+- D250 [build](build.md): `just ci-streak`, run by hand before a minor, fails unless the last 7 scheduled runs of each scheduled workflow passed; CodeQL is GitHub's default setup, `codeql.yml` is gone; `PREVIOUS` moves by hand until Renovate's app covers the repository (amends D27)
