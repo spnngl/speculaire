@@ -173,7 +173,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** its fourth run, on 2026-12-05, from v0.1.3 (`34ea0590`) and its released binary: the same nodes, sets and rounds. Speculaire over Spegel, geometric mean of the pooled p50 1.05, of p95 1.00. Create p50 within 3% of Spegel's, 100MB-4's 2.54 s against 2.92; update p50 0.14–0.73 s against 0.13–0.69 s, 100MB-4's 0.69 s against 0.50. CPU per set 0.25 / 0.15 / 0.68 / 0.54 s against Spegel's 0.23 / 0.29 / 0.42 / 0.47: the 100 MB sets cost 22–24% less than in the third run, a peer's blob now streamed to containerd as it arrives (D244), and still 1.15–1.6 times Spegel's. Peak `anon` 21.9 MiB against 14.9, `file` 5.9 against 31.6, down from 105.8 since nothing is staged; gate p99 324 ms. The bar is missed on p50 (updates of 10MB-1 1.09×, 10MB-4 1.08×, 100MB-4 1.36×), p95 (100MB-1 create 1.14×, 10MB-1 update 1.051×), CPU (10MB-1 by 0.02 s, the 100 MB sets) and memory.
 - **Revisit when:** `spegel-org/benchmark` stops being maintained; then fork it into `bench/`.
 
-## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212)
+## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247)
 
 - **Decision:**
   - **Versions:** SemVer. Releases stay `0.x` until the gate ships `enforce`; in `0.x`, a breaking change bumps the minor. A breaking change is one that removes or renames a setting, a CLI command or flag, or a metric, or drops a protocol version or a containerd minor.
@@ -1145,3 +1145,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a pin stays behind until a person acts on the issue. On Docker Hub the script reads the 100 tags of the pin's prefix pushed last, since `envoyproxy/envoy` alone has thousands. A new minor of a `<name>_<major>_<minor>` pin goes unreported. The Go modules of `oracle/` (D29, D70) and the crates of `Cargo.lock` are outside the check.
 - **Measured:** on 2026-12-06 the script ran in 53 s on a laptop and listed 27 pins behind.
 - **Revisit when:** Renovate runs on this repository, or the issue lists the same pins for a month.
+
+## D247: Security reports get answers in fixed times, against a tested threat model (amends D40)
+
+- **Decision:**
+  - **Response times** (`SECURITY.md`): a report through GitHub private vulnerability reporting is acknowledged on its advisory within 7 days; a fix, or a plan with its date, follows within 30 days of the acknowledgement; disclosure is a GitHub security advisory, with a CVE that GitHub assigns, once the fix is released.
+  - **Threat model:** `docs/security.md` opens with the assets, the entry points and the actors, and links each to the boundary that stops or accepts it. Every boundary cites a decision. `crates/agent/tests/security.rs` holds the doc to it: every boundary cites a decision, every link of the threat model names a boundary that exists, and the entry points name the default listeners.
+  - **Review:** each minor release's security review is ours; no external audit.
+- **Because:**
+  - A reporter decides whether to wait for us or to disclose by the times we promise; times a single maintainer keeps beat shorter ones we miss.
+  - A boundary that names no actor, or an actor no boundary stops, is a hole nobody reviews. The 0.2 review found two bullets that no decision held and one that D198 and D243 had made false (a gate timeout lets one container through, on containerd under `enforce` no longer); a test keeps the next ones from drifting silently.
+  - An external audit costs more than the project's size bears; the user chose a self review.
+- **Revisit when:** a report misses one of the times, or a second maintainer joins.
