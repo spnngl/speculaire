@@ -15,6 +15,8 @@ exclude_re = [
   # The peer API stops with the process: without `stop`, the runtime drops its task a moment later, and no peer
   # outlives the agent in a test.
   'serve\.rs:\d+:\d+: replace Peers::stop with \(\)$',
+  # One worker thread runs the agent's tests as well as 4: the count shows in D245's measures, not in behaviour.
+  'serve\.rs:\d+:\d+: replace worker_threads -> usize with 1$',
   # `Default::default()` of a body is an empty body: the same bytes and headers.
   'serve\.rs:\d+:\d+: replace empty -> Body with Default::default\(\)$',
   # A leaked empty `Vec` is the same empty list of hints.
