@@ -254,7 +254,7 @@ Histograms are native and served only over protobuf, so Prometheus must have nat
 | `speculaire_reflector_prewarm_rounds_total{release="timeout"}` | It increases: an agent sent a prewarmed image did not announce it within `prewarm.seed_timeout` (§ Prewarm) |
 | `speculaire_reflector_prewarm_resolve_failures_total` | It increases: a reflector cannot resolve a `prewarm.images` entry, and its wave does not start (§ Prewarm) |
 | `speculaire_nri_connected` | 0 for more than 1 min: with `required_plugins`, container creation is rejected (D41) |
-| `speculaire_gate_seconds` | p99 above half of `plugin_request_timeout`: a timeout lets a container start ungated (D41) |
+| `speculaire_gate_seconds` | p99 above half of `plugin_request_timeout`: a timeout fails the container under `enforce` on containerd from 2.3.8 and 2.4.3, and starts it ungated otherwise (D41, D198) |
 
 ## Upgrade and removal
 
