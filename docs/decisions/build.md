@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250)
 
 - **Decision:**
   - **Workflow:**
@@ -1174,3 +1174,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - containerd's main at `90767ebaf`, `v2.4.0-388-g90767ebaf`: every suite passes, in 24 min with the musl build.
   - CRI-O's main at `2eb61527`, version 1.38.0 on NRI v0.12.5: every suite but `gate` passes. `gate` fails on D180's tripwire, `gate.rs:1415`: its NRI drops a closed plugin before the validator counts it (containerd/nri#338), and the first container created after the agent stops is rejected. The upstream fix closes D180's gap on CRI-O; the steps after the tripwire, D198's among them, did not run.
 - **Revisit when:** containerd publishes builds of main, or a break on one architecture alone gets past this run to a release.
+
+## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27)
+
+- **Decision:**
+  - `just ci-streak` lists the last 7 scheduled runs on `main` of each workflow with a schedule, and fails unless all 7 of each passed. It runs by hand before a minor release; no workflow runs it.
+  - CodeQL runs as the repository's default setup, on Rust, Go and the workflows, on each push to `main`, each pull request and weekly. `codeql.yml` is gone.
+  - `e2e::node::PREVIOUS` moves by hand, as D228 and D239 say, until Renovate's app covers this repository.
+- **Because:**
+  - The user asked, on 2026-12-06, for 7 consecutive green scheduled runs of every workflow before 0.2.0.
+  - Code scanning refuses an advanced setup's results while the default setup is on: each scheduled run of `codeql.yml` failed with "CodeQL analyses from advanced configurations cannot be processed when the default setup is enabled" (runs 43909269525, 45242793349, 46499257711), while each default-setup run passed. The default setup also covers the oracle's Go (D29) and the workflows.
+  - `renovate.json5` already tracks `PREVIOUS` (Measured); what is missing is Renovate itself. It has opened no pull request and no dependency dashboard here, while spnngl/charts, spnngl/images, spnngl/.github and spnngl/dedens each have both.
+- **Measured:** on 2026-12-06, Renovate 45.16.2 run locally on `01ab1c39` (`--platform=local --dry-run=lookup`) extracts `ghcr.io/spnngl/images/speculaire` at 0.1.3 from `e2e/src/node.rs` through the regex manager of the e2e images, and proposes a digest update: spnngl/images has pushed the tag `0.1.3` again, as index `sha256:c4ad3b3b…` in place of the pinned `sha256:b4b3aed4…`. `just ci-streak` on that day: advisories, fuzz, load and scale 7 of 7; bench and e2e-nightly 6 of 7 (a tool download's HTTP 500, and #369, closed by #378); rapx 3 of 7, weekly since 2026-11-16; codeql 0 of 3.
+- **Cost:** a weekly workflow reaches 7 runs in 7 weeks, and a new scheduled workflow, as `pins.yml` (D246) or `next-runtimes.yml` (D249), holds the streak until it has run 7 times.
+- **Revisit when:** Renovate's app covers this repository: Renovate then opens the pull request that moves `PREVIOUS`, and the step by hand of D228 and D239 goes.
