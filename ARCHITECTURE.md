@@ -149,6 +149,8 @@ A row marked (planned) has no path yet; drop the mark when it lands.
 - [`docs/proposals/`](docs/proposals/): designs for unscheduled work, settled with the user but not yet decisions: [federation of swarms](docs/proposals/federation.md).
 - [`docs/security.md`](docs/security.md): trust boundaries and accepted risks.
 - [`docs/metrics.md`](docs/metrics.md): every exported metric, with its labels (D34).
+- [`docs/configuration.md`](docs/configuration.md): the settings by task, with three complete configs; `packaging/config.toml` stays the reference (D248).
+- [`docs/policy.md`](docs/policy.md): the policy file's format, an example per kind of authority, and `check-config`'s errors.
 - [`docs/operations.md`](docs/operations.md): turning on `enforce`, break glass, rejection reasons, alerts, upgrade and removal.
 - [`REFERENCES.md`](REFERENCES.md): specs, upstream source and the research notes in `docs/research/`.
 - [`README.md`](README.md) and [`SECURITY.md`](SECURITY.md): for humans; vulnerability reporting and supported versions (D40).

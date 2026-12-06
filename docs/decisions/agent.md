@@ -2,7 +2,7 @@
 
 The agent process on a node: its settings, and how it installs into and leaves containerd's config. Index: `docs/decisions/README.md`.
 
-## D30: One strict config file, reloaded on SIGHUP and when a file changes (amended by D37, D47, D93, D154, D210, D241)
+## D30: One strict config file, reloaded on SIGHUP and when a file changes (amended by D37, D47, D93, D154, D210, D241, D248)
 
 - **Decision:**
   - Settings live in `/etc/speculaire/config.toml`, or the file given by `--config`. They parse into typed structs that reject unknown fields. An unknown key or a bad value stops startup, and the error names the key.
@@ -92,7 +92,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - node-exporter listens on every address the same way.
 - **Revisit when:** an admin needs the endpoints on one interface only; `metrics.address` already allows it.
 
-## D47: Every setting has a key, a literal default and a reload class (amends D30; amended by D56, D60, D91, D187, D188, D210)
+## D47: Every setting has a key, a literal default and a reload class (amends D30; amended by D56, D60, D91, D187, D188, D210, D248)
 
 - **Decision:**
   - Each key in `packaging/config.toml` shows a literal default. A default computed at startup is written `"auto"`: `peer.max_uploads` (4 × CPUs, D24) and `peer.address` (D36).
@@ -489,7 +489,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Because:** `configure` only forwarded to the `Wiring`, and `check` had no caller outside its tests.
 - **Revisit when:** a command needs a node's problems without the preflight's.
 
-## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60)
+## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60; amended by D248)
 
 - **Decision:**
   - Every command that reads the config, the agent at startup and at each reload included, drops a key or table this version does not know and runs on the rest. The agent logs one warning per key, `config key unknown to this version, ignored`, with the dotted key in `key` (`reflector.members.0.zone` inside a member). A bad value of a known key still stops startup or fails the reload (D30).
@@ -503,3 +503,17 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The chart runs no `check-config`. Its init container runs `configure` and its uninstall hook `unconfigure` (spnngl/charts 235b8e50 `charts/speculaire/templates/_daemonset.tpl:127-131`), which take a newer key like the agent.
   - `serde_ignored` gives the path, not the span; finding the key again in the document costs code for a name the dotted key already locates.
 - **Revisit when:** a release adds a value to a known key that older agents must skip, or a key's typo must stop the agent.
+
+
+## D248: The guides explain the reference without repeating it; `check-config --no-node` checks the files alone (amends D30, D47, D142, D241)
+
+- **Decision:**
+  - `packaging/config.toml` stays the only list of keys with their defaults and reload classes (D30, D47). `docs/configuration.md` explains them by task and names every key; a default it writes in prose, as `key = value` in backticks, must be the reference's. Values to set go in fenced blocks, three of which are complete configs: a containerd agent, a CRI-O agent, a reflector. A test of `crates/agent/src/config.rs` holds both rules.
+  - `docs/policy.md` holds the policy format D142 describes, its globs, one example per kind of authority (keyless, key, attestation, SBOM) and what `check-config` says of each mistake, each a `yaml` block followed by a `text` block of the message. `packaging/policy.yaml` keeps its example and points there.
+  - `speculaire check-config --no-node [path]` checks the config file, its unknown keys, its policy file and its pinned trust root, then exits; it skips the runtime, its config and the mirror's certificates. `--runtime` conflicts with it. `apps/speculaire/tests/docs.rs` runs it on every config of `docs/configuration.md` and every policy of `docs/policy.md`.
+  - The chart (spnngl/charts) runs `check-config --no-node`, from the image its `appVersion` pins, on the config and the policy each of its render tests gives.
+- **Because:**
+  - Two lists of defaults drift; a guide that names the keys and leaves their defaults to the reference cannot, and the test catches a key the guide forgets.
+  - Without `--no-node`, `check-config` stops on a host with no runtime: no socket, no `hosts.toml`, no certificates. CI, a chart's tests and a GitOps repository have none, and CRI-O's drop-in path is fixed, so no test can fake its node.
+  - A message the docs quote is checked by running it, so a parser change that rewords it fails the docs test.
+- **Revisit when:** the config grows a second file, or the chart needs the node checks before it installs.

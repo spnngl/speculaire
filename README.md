@@ -24,6 +24,8 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 ## Documentation
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): how it works, and the words it uses.
+- [`docs/configuration.md`](docs/configuration.md): the settings each task needs, with examples.
+- [`docs/policy.md`](docs/policy.md): the policy file, with an example of each kind of signer.
 - [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, alerts, upgrades.
 - [`docs/security.md`](docs/security.md): what it trusts, and the risks it accepts.
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason.

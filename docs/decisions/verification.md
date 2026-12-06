@@ -258,7 +258,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Revisit when:** a fixture's expired certificate or TUF metadata breaks a test that cannot pin the verification time, or sigstore-go's testing CA embeds SCTs.
 
 
-## D142: The policy file holds `ClusterImagePolicy` documents of a subset, matched on the repository name (amends D11)
+## D142: The policy file holds `ClusterImagePolicy` documents of a subset, matched on the repository name (amends D11; amended by D248)
 
 - **Decision:**
   - The policy file is one or more YAML documents, each a `ClusterImagePolicy` of `apiVersion: policy.sigstore.dev/v1beta1` holding only the fields below. Any other field, kind or version refuses the file, naming its document and field path (`document 1, spec.authorities[0].keyless.url`). An empty document is skipped; two policies with one `metadata.name` refuse the file. `serde-saphyr` 2.2 reads the YAML, duplicate keys refused.
