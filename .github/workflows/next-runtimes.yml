@@ -1,0 +1,99 @@
+# The unit install's suites on the newest commit of containerd's main and of CRI-O's main, on Kubernetes' newest
+# minor, on x86_64, weekly (D249). Outside `required`. A failed run opens one issue labelled `next-runtimes`, or
+# comments on the open one.
+name: next-runtimes
+
+on:
+  schedule:
+    - cron: "43 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: e2e (${{ matrix.runtime }} main)
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [containerd, crio]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=github-releases depName=protocolbuffers/protobuf
+      PROTOC_VERSION: "36.2"
+      RUNTIME: ${{ matrix.runtime }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          # renovate: datasource=crate depName=just
+          just-version: "1.59.0"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: protoc@3.${{ env.PROTOC_VERSION }}
+      - run: just musl x86_64-unknown-linux-musl
+      # The commit under test: containerd's main builds from source, CRI-O's last bundle of main is downloaded.
+      - id: main
+        run: |
+          case "$RUNTIME" in
+            containerd)
+              repository=containerd/containerd
+              commit=$(git ls-remote https://github.com/containerd/containerd refs/heads/main | cut -f1) ;;
+            crio)
+              repository=cri-o/cri-o
+              commit=$(curl -fsSL --retry 5 https://storage.googleapis.com/cri-o/latest-bundle-main.txt) ;;
+          esac
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+          echo "$RUNTIME main at https://github.com/$repository/commit/$commit" >>"$GITHUB_STEP_SUMMARY"
+      - env:
+          SPECULAIRE_E2E_COMMIT: ${{ steps.main.outputs.commit }}
+        run: just e2e "$RUNTIME" main
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-journals-${{ matrix.runtime }}-main
+          path: |
+            target/e2e/journals
+            target/e2e/scrapes
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # e2e-nightly.yml's, on the default branch only: a run dispatched from another branch tests that branch.
+  report:
+    needs: e2e
+    if: failure() && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RUN_ID: ${{ github.run_id }}
+    steps:
+      - name: Open or comment on the next-runtimes issue
+        run: |
+          failed=$(gh run view "$RUN_ID" --json jobs --jq '.jobs[] | select(.conclusion == "failure") | "- \(.name)"')
+          body=$(printf 'The next-runtimes run %s failed:\n\n%s\n' "$RUN" "$failed")
+          gh label create next-runtimes --color B60205 --description "A failed next-runtimes.yml run" --force
+          issue=$(gh issue list --label next-runtimes --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$body"
+          else
+            gh issue create --title "next-runtimes fails" --label next-runtimes --body "$body"
+          fi

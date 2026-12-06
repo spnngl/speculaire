@@ -273,7 +273,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `e2e/` and `oracle/` stay at the top level.
 - **Because:** the user asked for libraries and binaries apart. A library holds code a fuzz target, a test or another binary can reuse; a binary-only crate cannot be linked by them.
 
-## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246)
+## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249)
 
 - **Decision:**
   - **Runtimes:** containerd and CRI-O. cri-dockerd has no NRI, so the gate cannot run there.
@@ -553,7 +553,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** two more images from ghcr.io, and 10 to 20 s for the test images, in each `just e2e-up`.
 - **Revisit when:** registry:3 gains the referrers API, or cosign drops the legacy `.sig` and `.att` formats.
 
-## D113: Pull requests run the newest containerd and CRI-O legs; main runs all 14 (amends D63, D94; amended by D160, D190, D208)
+## D113: Pull requests run the newest containerd and CRI-O legs; main runs all 14 (amends D63, D94; amended by D160, D190, D208, D249)
 
 - **Decision:**
   - On a pull request, `ci.yml`'s `e2e` runs 4 of D63's 14 legs: containerd 2.4 and CRI-O 1.37, both on Kubernetes 1.37, on both architectures, each with both of D94's passes. A push to `main` runs all 14.
@@ -1157,3 +1157,20 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - A boundary that names no actor, or an actor no boundary stops, is a hole nobody reviews. The 0.2 review found two bullets that no decision held and one that D198 and D243 had made false (a gate timeout lets one container through, on containerd under `enforce` no longer); a test keeps the next ones from drifting silently.
   - An external audit costs more than the project's size bears; the user chose a self review.
 - **Revisit when:** a report misses one of the times, or a second maintainer joins.
+
+## D249: The unit install's suites run weekly on containerd's and CRI-O's main (amends D63, D113)
+
+- **Decision:**
+  - `next-runtimes.yml` runs every Monday and by `workflow_dispatch`, outside `required`: two legs, containerd's main and CRI-O's main, each on Kubernetes' newest minor, on `ubuntu-26.04` (x86_64), the unit install's IPv4 pass with the catalog check (D182). A failed run on the default branch opens one issue labelled `next-runtimes`, or comments on the open one, as `e2e-nightly.yml` does.
+  - Each leg tests one commit: containerd's from `git ls-remote` of `refs/heads/main`, CRI-O's from the marker its main publishes for its last bundle, `latest-bundle-main.txt` in the `cri-o` bucket. The job summary links the commit.
+  - `just e2e <runtime> main` takes the commit from `SPECULAIRE_E2E_COMMIT`. containerd's node image builds it from source, static and without cgo (`make STATIC=1`), in the justfile's `golang`, with the whole history so that `git describe` names its version, such as `v2.4.0-388-g90767ebaf`. CRI-O's installs that commit's bundle, `cri-o.<arch>.<commit>.tar.gz`, checked against its `.sha256sum`. Version `main` runs on any Kubernetes minor, the newest by default.
+  - The suites check the runtime's version as a release's (D63) against the one the runtime names, which `e2e-test` reads with `crictl version`: a commit names no version.
+- **Because:**
+  - A change upstream that breaks the gate, the mirror or the runtime config surfaces weeks before the release that ships it, while it can still be reported or fixed upstream.
+  - containerd publishes no build of main outside its nightly run's artifacts, which need a token, expire, and name no version from a shallow checkout, so the agent would take the `annotation` path (D242). Built from source a commit is reproducible locally, and takes about 40 s.
+  - CRI-O publishes a static bundle for every commit of main, the format the release legs already install.
+  - One architecture finds what upstream main breaks; the release legs keep both (D63).
+- **Measured:** the first run, 2026-12-06, from the branch.
+  - containerd's main at `90767ebaf`, `v2.4.0-388-g90767ebaf`: every suite passes, in 24 min with the musl build.
+  - CRI-O's main at `2eb61527`, version 1.38.0 on NRI v0.12.5: every suite but `gate` passes. `gate` fails on D180's tripwire, `gate.rs:1415`: its NRI drops a closed plugin before the validator counts it (containerd/nri#338), and the first container created after the agent stops is rejected. The upstream fix closes D180's gap on CRI-O; the steps after the tripwire, D198's among them, did not run.
+- **Revisit when:** containerd publishes builds of main, or a break on one architecture alone gets past this run to a release.

@@ -1,5 +1,6 @@
 # The CRI-O node image of the e2e suites (D63): a kindest/node running a CRI-O release instead of containerd.
-# `just e2e-up crio <minor>` passes NODE (the digest-pinned kindest/node of the same Kubernetes minor) and RELEASE.
+# `just e2e-up crio <minor>` passes NODE (the digest-pinned kindest/node of the same Kubernetes minor) and RELEASE;
+# `just e2e-up crio main` passes a commit of CRI-O's main as RELEASE, whose bundle has no `v` (D249).
 # Ported from the CRI-O spike harness (D63, Measured).
 ARG NODE
 
@@ -8,7 +9,8 @@ ARG RELEASE
 ARG TARGETARCH
 RUN apk add --no-cache curl
 WORKDIR /download
-RUN f="cri-o.${TARGETARCH}.v${RELEASE}.tar.gz" \
+RUN case "$RELEASE" in *.*) v="v$RELEASE" ;; *) v="$RELEASE" ;; esac \
+    && f="cri-o.${TARGETARCH}.$v.tar.gz" \
     && u="https://storage.googleapis.com/cri-o/artifacts" \
     && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 10 \
         --remote-name-all "$u/$f" "$u/$f.sha256sum" \
