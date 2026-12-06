@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
       - name: Install Z3
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libz3-dev
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
       # Caches ~/.cargo/bin, so `rapx-install` skips the build until the pin changes.

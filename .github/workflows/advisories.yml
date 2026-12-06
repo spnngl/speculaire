@@ -23,7 +23,7 @@ jobs:
       contents: read
     env:
       # renovate: datasource=crate depName=cargo-deny
-      CARGO_DENY_VERSION: "0.20.2"
+      CARGO_DENY_VERSION: "0.22.3"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -34,7 +34,7 @@ jobs:
           just-version: "1.59.0"
       # The stable of rust-toolchain.toml: cargo-deny reads `cargo metadata`.
       - run: rustup toolchain install
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
       - run: just deny advisories

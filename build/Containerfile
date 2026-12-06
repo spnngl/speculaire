@@ -18,7 +18,7 @@ RUN apk add --no-cache bash build-base file git lld protobuf-dev
 RUN rustup component add clippy llvm-tools rustfmt
 
 # renovate: datasource=crate depName=cargo-auditable
-ARG CARGO_AUDITABLE_VERSION=0.7.7
+ARG CARGO_AUDITABLE_VERSION=0.7.8
 # renovate: datasource=crate depName=rust-audit-info
 ARG RUST_AUDIT_INFO_VERSION=0.5.4
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -36,19 +36,19 @@ ARG JUST_VERSION=1.59.0
 # renovate: datasource=crate depName=taplo-cli
 ARG TAPLO_VERSION=0.10.0
 # renovate: datasource=crate depName=typos-cli
-ARG TYPOS_VERSION=1.51.1
+ARG TYPOS_VERSION=1.53.0
 # renovate: datasource=crate depName=cargo-shear
-ARG CARGO_SHEAR_VERSION=1.14.0
+ARG CARGO_SHEAR_VERSION=1.14.1
 # renovate: datasource=crate depName=cargo-hack
-ARG CARGO_HACK_VERSION=0.6.45
+ARG CARGO_HACK_VERSION=0.6.47
 # renovate: datasource=crate depName=cargo-deny
-ARG CARGO_DENY_VERSION=0.20.2
+ARG CARGO_DENY_VERSION=0.22.3
 # renovate: datasource=crate depName=cargo-vet
 ARG CARGO_VET_VERSION=0.10.3
 # renovate: datasource=crate depName=cargo-nextest
-ARG CARGO_NEXTEST_VERSION=0.9.151
+ARG CARGO_NEXTEST_VERSION=0.9.152
 # renovate: datasource=crate depName=cargo-llvm-cov
-ARG CARGO_LLVM_COV_VERSION=0.9.1
+ARG CARGO_LLVM_COV_VERSION=0.9.4
 # renovate: datasource=crate depName=cargo-mutants
 ARG CARGO_MUTANTS_VERSION=27.1.0
 # cargo-vet links zlib statically through libz-sys.
