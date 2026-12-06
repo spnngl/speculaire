@@ -552,7 +552,8 @@ pub(crate) fn never(never: Infallible) -> io::Error {
 }
 
 /// The media type a manifest names, or the one its shape implies; `None` when the bytes are no manifest at all.
-pub(crate) fn media_type(bytes: &[u8]) -> Option<HeaderValue> {
+#[must_use]
+pub fn media_type(bytes: &[u8]) -> Option<HeaderValue> {
     #[derive(Deserialize)]
     struct Document {
         #[serde(rename = "mediaType")]

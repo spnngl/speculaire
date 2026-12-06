@@ -281,17 +281,21 @@ pub fn platform(data: &[u8]) {
 
 /// What CRI-O's inspect API answers to `GET /config`, as the agent reads it (D64).
 ///
-/// Reading the body, then the NRI settings, the credential file and `auto_reload_registries` from it, never panics.
+/// Reading the body, then the NRI settings, the credential file, `auto_reload_registries` and the images' directory
+/// from it, never panics.
 ///
 /// # Panics
 ///
 /// When reading panics.
 pub fn crio_inspect(data: &[u8]) {
-    use speculaire_runtime::crio::{Nri, auto_reload_registries, body, global_auth_file};
+    use speculaire_runtime::crio::{
+        Nri, auto_reload_registries, body, global_auth_file, images_directory,
+    };
     if let Ok(body) = body(data) {
         let _ = Nri::parse(body);
         let _ = global_auth_file(body);
         let _ = auto_reload_registries(body);
+        let _ = images_directory(body);
     }
 }
 
@@ -535,7 +539,8 @@ pub fn token_answer(data: &[u8]) {
     }
 }
 
-/// A manifest as the relay reads it, to know which digests lie below it (D67, D88).
+/// A manifest as the relay reads it, to know which digests lie below it (D67, D88), and as the mirror reads the media
+/// type it serves it as.
 ///
 /// Reading never panics. Every digest it finds prints as it parses, and an index points to manifests only.
 ///
@@ -545,6 +550,7 @@ pub fn token_answer(data: &[u8]) {
 pub fn manifest(data: &[u8]) {
     use speculaire_oci::manifest::{Children, children};
     use speculaire_oci::reference::Digest;
+    let _ = speculaire_mirror::media_type(data);
     let Ok(found) = children(data) else {
         return;
     };
@@ -917,21 +923,36 @@ fn identify(
     }
 }
 
-/// An event of containerd's `Subscribe`, as the inventory (D99) and the image store (D15) read it.
+/// An event of containerd's `Subscribe`, as the inventory (D99), the image store (D15) and the snapshots prepared
+/// (D189) read it.
 ///
 /// Decoding never panics, an event is a change only for content of `k8s.io` created or deleted, and an image event
-/// only for an image of `k8s.io` created, updated or deleted.
+/// only for an image of `k8s.io` created, updated or deleted. A snapshot prepared in `k8s.io` on a digest rests on
+/// that digest once applied.
 ///
 /// # Panics
 ///
-/// When decoding panics, or another event is a change or an image event.
+/// When decoding panics, or another event is a change or an image event, or a prepared snapshot rests on nothing.
 pub fn containerd_event(data: &[u8]) {
+    use containerd_client::events::SnapshotPrepare;
     use containerd_client::types::Envelope;
     use prost::Message as _;
+    use speculaire_oci::reference::Digest;
+    use speculaire_runtime::containerd::snapshots::Prepared;
     use speculaire_runtime::containerd::{inventory, store};
     let Ok(envelope) = Envelope::decode(data) else {
         return;
     };
+    let prepared = Prepared::default();
+    prepared.apply(&envelope);
+    if envelope.namespace == "k8s.io"
+        && envelope.topic == "/snapshot/prepare"
+        && let Some(event) = &envelope.event
+        && let Ok(snapshot) = SnapshotPrepare::decode(event.value.as_slice())
+        && let Ok(parent) = Digest::parse(&snapshot.parent)
+    {
+        assert!(prepared.rests_on(&snapshot.snapshotter, &snapshot.key, &parent));
+    }
     let topic = envelope.topic.as_str();
     if inventory::change(&envelope).is_some() {
         assert_eq!(envelope.namespace, "k8s.io");

@@ -107,8 +107,9 @@ impl Prepared {
             .is_some_and(|(prepared, parent)| prepared == snapshotter && parent == chain)
     }
 
-    /// Changes the snapshots as the event `envelope` says.
-    fn apply(&self, envelope: &Envelope) {
+    /// Changes the snapshots as the event `envelope` says: a prepare in `k8s.io` on a parent that is a digest keeps its
+    /// key; a commit, a remove, or a prepare on any other parent drops it.
+    pub fn apply(&self, envelope: &Envelope) {
         let Some(event) = envelope.event.as_ref().map(|any| any.value.as_slice()) else {
             return;
         };
