@@ -20,7 +20,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D10 [gate](gate.md): no containerd bindir image-verifier in v1
 - D11 [verification](verification.md): the policy is shaped like `ClusterImagePolicy` and matched on the pod-spec image name; every matching policy must pass (amended by D65, D81, D136, D142, D149)
 - D12 [verification](verification.md): SBOMs are checked for signature, format and package presence in v1; content rules come later; no vulnerability scanning on the node (amended by D150)
-- D13 [build](build.md): tokio/axum/tonic/rustls stack, `metrics` and `tracing`, static-PIE musl built natively on Alpine (amended by D34, D46, D57, D105, D107, D116, D217)
+- D13 [build](build.md): tokio/axum/tonic/rustls stack, `metrics` and `tracing`, static-PIE musl built natively on Alpine (amended by D34, D46, D57, D105, D107, D116, D217, D245)
 - D14 [distribution](distribution.md): the mirror is TLS with client auth on `127.0.0.1:7480`, using a local CA from `configure`; the peer API is mTLS on `node-ip:7481` (amended by D32, D56, D66, D82, D85)
 - D15 [gate](gate.md): containerd 2.3 minimum, 2.4+ main target; image identity comes from NRI on 2.4, and from the annotation plus a snapshot chain-ID check on 2.3 (amended by D65, D81, D86, D167, D169, D170, D242)
 - D16 [identity](identity.md): node identity is the kubelet client certificate, checked by custom rustls verifiers; P2P stays off until the certificate exists (amended by D60, D95, D223)
@@ -254,3 +254,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D242 [gate](gate.md): containerd's identity path follows its release, `nri` from 2.4 and `annotation` below, since 2.3.8 links NRI v0.12.5 yet fills no `Container.image` (amends D15, D170)
 - D243 [gate](gate.md): containerd 2.3.8 and 2.4.3, on NRI v0.12.5, close the required-plugin gap, which the gate test asserts; it stays open on CRI-O (amends D180)
 - D244 [distribution](distribution.md): on containerd too, a peer's blob streams to the runtime as it arrives, hashed, its last chunk held until it matches; no staging, `[blob_cache]` is CRI-O's alone; a wrong blob fails one pull, which the runtime refuses and kubelet retries elsewhere (amends D52, D102, D205)
+- D245 [build](build.md): the agent's tokio runtime runs one worker per CPU, at most 4: each worker's allocator heap adds `anon`, and no pull gets faster past 4 (amends D13)

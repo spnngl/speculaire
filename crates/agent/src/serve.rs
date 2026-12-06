@@ -56,7 +56,11 @@ use crate::{listen, open_files, systemd, telemetry, trust, zone};
 ///
 /// When the config is invalid, which stops startup before any listener opens (D30), or a listener cannot open.
 pub fn run(path: &Path) -> anyhow::Result<()> {
-    let runtime = tokio::runtime::Runtime::new().context("starting the runtime")?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads())
+        .enable_all()
+        .build()
+        .context("starting the runtime")?;
     let signals = {
         let _entered = runtime.enter();
         Signals::new()?
@@ -78,6 +82,14 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         path, signals, watch, config, logs, node, policy, trust,
     ))
 }
+
+/// The runtime's worker threads: one per CPU, at most [`WORKERS_MAX`] (D245).
+fn worker_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |cpus| cpus.get().min(WORKERS_MAX))
+}
+
+/// Past 4 workers, each holds its own allocator heap and adds anonymous memory, and no pull gets faster (D245).
+const WORKERS_MAX: usize = 4;
 
 /// The signals the agent handles, from the start of [`run`]: as a container's PID 1, the agent is sent no signal it has
 /// no handler for, and a SIGTERM lost during startup would leave it running until the grace period's SIGKILL. A signal

@@ -17,7 +17,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Details: `~/src/github.com/spnngl/agent-skills/skills/kernel/io-uring/`.
 - **Revisit when:** a benchmark shows the agent CPU-bound at serving, at more than 1 core per 10 Gb/s. Then prototype a plaintext-peer `sendfile` path first. Try io_uring only after that, behind a cargo feature with owned buffers, and after reading the io-uring skill.
 
-## D13: Stack and binaries (amended by D34, D46, D57, D105, D107, D116, D217)
+## D13: Stack and binaries (amended by D34, D46, D57, D105, D107, D116, D217, D245)
 
 - **Decision:**
   - **Stack:** Rust edition 2024, tokio (multi-thread), axum/hyper, tonic/prost, `containerd-client` 0.9, `oci-spec`, rustls with the `aws-lc-rs` provider (+ `rcgen` for D14's local certificates), `sd-notify`, `toml`.
@@ -1116,3 +1116,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** the suite takes 6 to 47 s on a local kind cluster, on containerd 2.4 and CRI-O 1.37, and `unit.rs` and `fetch.rs` pass after it.
 - **Measured:** with v0.1.3's agent, its three tests take 8 s on containerd 2.4 and 13 s on CRI-O 1.37 on a local kind cluster, and `unit.rs` and `fetch.rs` pass after it.
 - **Revisit when:** a release changes the agent's on-disk state, which the suite then crosses both ways, or the chart's pods need the same check.
+
+## D245: The agent's runtime runs at most 4 worker threads (amends D13)
+
+- **Decision:** the agent's tokio runtime runs one worker thread per CPU, as `std::thread::available_parallelism` counts them, at most 4 (`WORKERS_MAX` in `crates/agent/src/serve.rs`). `TOKIO_WORKER_THREADS` no longer sets it. The blocking pool keeps tokio's defaults.
+- **Because:**
+  - Each worker that runs a pull keeps its own mimalloc heap of freed buffers, so the agent's `anon` grows with the CPUs it sees (`docs/research/agent-memory.md`). D35's real tier puts the agent's peak `anon` at 21.9 MiB against Spegel's 14.9 on its 8-vCPU nodes, 15.9 against 12.2 on its 2-vCPU node, and level with Spegel on the kind tier's 4-CPU runners.
+  - A pull is a few tasks: the fetch, the response, the hash in flight (D7). On a node that pulls 4 layers at once, 4 workers keep every stream on its own core; more workers add heaps and work stealing, and no pull gets faster (Measured).
+  - The reflector, the same process on the control plane (D2), meets D33's targets with 4 workers, with the same margins (Measured).
+- **Cost:** on more than 4 CPUs, more than 4 concurrent pulls share 4 workers, and a reflector cannot use more than 4 cores for its streams.
+- **Measured:** on 2026-12-06, `main` at `56123483` against the cap, aarch64, Docker Desktop with 10 CPUs.
+  - `just bench` 100MB-1 and 100MB-4, D35's kind tier, 2 rounds each, nodes seeing 10 CPUs: the agent's peak `anon` falls 22.58 → 18.37 MiB, against Spegel's 22.53 and 22.28 in the same runs. CPU seconds per set 0.18 / 0.17 → 0.18 / 0.14; update p50 0.28 / 0.26 → 0.30 / 0.24 s, within the runs' noise.
+  - `speculaire-loadgen peer --size-mib 64`, changed to pull 4 at a time, 10 times, in the `profile` image, 4 runs each, by worker count, 10 / 4 / 2: the puller's peak `RssAnon` 6.9–7.7 / 5.5 / 4.6–4.8 MiB, the holder's 11.1–14.8 / 9.9–11.1 / 8.2–13.5 MiB; time to last byte, p50, 107–114 / 96–105 / 138–152 ms; CPU, median of runs, puller 2.82 / 2.73 / 2.37 s, holder 1.74 / 1.82 / 1.46 s. 2 workers add a third to the time to last byte; 4 add nothing.
+  - `just load --agents 2000`, D33's load against one reflector, 2 runs each: the reflector's peak RSS 106 / 106 → 102 / 102 MiB, lookup p99 158 / 145 → 133 / 173 µs, resync 5.0 / 5.1 → 5.0 / 5.1 s.
+- **Revisit when:** a bench on more than 4 CPUs shows a pull or the reflector's resync held back by the 4 workers, or the agent's work per byte moves off its workers.
