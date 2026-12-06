@@ -509,7 +509,8 @@ load *args:
         localhost/speculaire-build speculaire-loadgen {{ args }} -- /usr/bin/speculaire
 
 # Needs Docker, and the binary of `just musl <arch>-unknown-linux-musl`, which it installs on each node.
-# Build the node image, start the cluster, run the suites, delete the cluster (D63): just e2e crio 1.37
+# Build the node image, start the cluster, run the suites, delete the cluster (D63): just e2e crio 1.37. A commit of the
+# runtime's main: SPECULAIRE_E2E_COMMIT=<commit> just e2e crio main (D249).
 e2e runtime version kubernetes="": e2e-tools
     #!/usr/bin/env bash
     set -euo pipefail
@@ -584,8 +585,14 @@ e2e-up runtime version kubernetes="": e2e-tools
     alpine="$(sed -n 's/^FROM \(docker\.io\/[^ ]*\) AS download$/\1/p' 'e2e/node/{{ runtime }}/Containerfile')"
     base="$(pull "docker.io/kindest/node:$node")"
     download="$(pull "$alpine")"
+    # containerd's main builds from source, with the justfile's golang (D249).
+    source=()
+    if [[ '{{ runtime }} {{ version }}' == 'containerd main' ]]; then
+        golang='docker.io/library/golang:{{ golang }}'
+        source=(--build-arg SOURCE=main --build-arg "GOLANG=$golang" --build-context "$golang=docker-image://$(pull "$golang")")
+    fi
     image="localhost/speculaire-node:{{ runtime }}-$release-k$kubernetes"
-    docker build --quiet --build-arg "NODE=$base" --build-arg "RELEASE=$release" \
+    docker build --quiet --build-arg "NODE=$base" --build-arg "RELEASE=$release" ${source[@]+"${source[@]}"} \
         --build-context "$alpine=docker-image://$download" -t "$image" \
         -f 'e2e/node/{{ runtime }}/Containerfile' 'e2e/node/{{ runtime }}' >/dev/null
     config="{{ e2e_dir }}/$cluster.yaml"
@@ -725,6 +732,10 @@ e2e-test runtime version kubernetes="" *args:
             [[ " $SPECULAIRE_E2E_SKIP " == *" $suite "* ]] || suites+=(--test "$suite")
         done
     fi
+    # A commit of main runs under the version its runtime names, which the suites check as a release's (D249).
+    if [[ '{{ version }}' == main ]]; then
+        release="$(docker exec "$cluster-control-plane" crictl version | sed -n 's/^RuntimeVersion: *v\{0,1\}//p')"
+    fi
     SPECULAIRE_E2E_CLUSTER="$cluster" SPECULAIRE_E2E_RUNTIME='{{ runtime }}' SPECULAIRE_E2E_RELEASE="$release" \
         SPECULAIRE_E2E_KUBERNETES="$kubernetes" SPECULAIRE_E2E_IP_FAMILY="$family" SPECULAIRE_E2E_SCRAPES="$scrapes" \
         SPECULAIRE_E2E_INSTALL="$install" SPECULAIRE_E2E_CHART="{{ e2e_chart }}" \
@@ -795,7 +806,7 @@ e2e-down runtime="" version="" kubernetes="":
 
 # Print the shell variables of an e2e cluster: `release`, `kubernetes`, `node` (the kindest/node tag and digest),
 # `family`, `install`, `cluster`, and `scrapes`, the directory of the leg's metrics scrapes, which both passes share (D182). CRI-O runs on its own Kubernetes minor; containerd on the one named, by default the newest
-# (D63). SPECULAIRE_E2E_IP_FAMILY=dual makes a dual-stack cluster, whose name ends in `-dual` (D94);
+# (D63). Version `main` is the commit of the runtime's main SPECULAIRE_E2E_COMMIT names, on any Kubernetes minor (D249). SPECULAIRE_E2E_IP_FAMILY=dual makes a dual-stack cluster, whose name ends in `-dual` (D94);
 # SPECULAIRE_E2E_INSTALL=daemonset one whose agents are the chart's pods, whose name ends in `-ds` (D208).
 [private]
 e2e-cluster runtime version kubernetes="":
@@ -819,10 +830,11 @@ e2e-cluster runtime version kubernetes="":
         'crio 1.35') release='{{ crio_1_35 }}' ;;
         'crio 1.36') release='{{ crio_1_36 }}' ;;
         'crio 1.37') release='{{ crio_1_37 }}' ;;
-        *) echo 'e2e: no {{ runtime }} {{ version }}: containerd 2.3 or 2.4, or crio 1.35, 1.36 or 1.37' >&2; exit 1 ;;
+        'containerd main' | 'crio main') release="${SPECULAIRE_E2E_COMMIT:?names the commit of main}" ;;
+        *) echo 'e2e: no {{ runtime }} {{ version }}: containerd 2.3, 2.4 or main, or crio 1.35, 1.36, 1.37 or main' >&2; exit 1 ;;
     esac
     kubernetes='{{ kubernetes }}'
-    if [[ '{{ runtime }}' == crio ]]; then
+    if [[ '{{ runtime }} {{ version }}' == 'crio 1.'* ]]; then
         if [[ -n "$kubernetes" && "$kubernetes" != '{{ version }}' ]]; then
             echo 'e2e: CRI-O {{ version }} runs on Kubernetes {{ version }} only' >&2
             exit 1
