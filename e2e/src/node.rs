@@ -27,11 +27,16 @@ pub const PEER_PORT: u16 = 7481;
 pub const POLICY: &str = "/etc/speculaire/policy.yaml";
 /// The trusted root each node pins: the one recorded with the Sigstore fixtures (D141).
 pub const TRUSTED_ROOT: &str = "/etc/speculaire/trusted_root.json";
-/// The image of the previous release, whose agent [`Cluster::previous`] runs; Renovate moves it to each release (D197,
-/// D239).
-pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.1.2@sha256:620f77f067018bb65bfbb8b7f4360d791cdecddbc0f6fb3ff7fd1cf28fc4f4b5";
-/// Where [`Cluster::previous`] puts [`PREVIOUS`]'s binary, its config and the drop-in that runs it.
-const PREVIOUS_BINARY: &str = "/opt/speculaire-previous";
+/// The image of the latest release, whose agent [`Cluster::previous`] runs; each release moves it once spnngl/images
+/// has pushed the release's image (D197, D228, D239).
+pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.1.3@sha256:b4b3aed4fab1506c038d08183dc4c3e0e266c64057e677aeb6b79ad96318dd61";
+/// The table [`Cluster::previous`] adds to the node's config: no release knows it, so [`PREVIOUS`]'s agent warns about
+/// it and runs on the rest, as with a setting newer than itself (D241).
+pub const NEWER_TABLE: &str = "e2e_newer";
+/// Where [`Cluster::previous`] puts [`PREVIOUS`]'s binary, its config and the drop-in that runs it. The binary keeps its
+/// name: its journal entries carry it as their identifier, which [`Cluster::agent_logs`] selects (tracing-journald
+/// 0.3.2 `src/lib.rs:110`).
+const PREVIOUS_BINARY: &str = "/opt/speculaire";
 const PREVIOUS_CONFIG: &str = "/etc/speculaire/previous.toml";
 const PREVIOUS_UNIT: &str = "/etc/systemd/system/speculaire.service.d/e2e-previous.conf";
 
@@ -389,8 +394,7 @@ impl Cluster {
     }
 
     /// Runs the agent of [`PREVIOUS`] on the node until the guard drops, with empty logs, and waits until it is ready
-    /// (D197, D239). Its config is the node's less each table that sets no key: such a table may be newer than the
-    /// release, which refuses an unknown one.
+    /// (D197, D239). Its config is the node's, plus [`NEWER_TABLE`].
     ///
     /// # Errors
     ///
@@ -410,8 +414,7 @@ impl Cluster {
         self.sh(
             node,
             &format!(
-                "awk '/^\\[/ {{ table = $0; next }} table != \"\" && /^[a-z]/ {{ print table; table = \"\" }} \
-                 table == \"\" {{ print }}' {CONFIG} >{PREVIOUS_CONFIG}"
+                "{{ cat {CONFIG}; printf '\\n[{NEWER_TABLE}]\\nkey = 1\\n'; }} >{PREVIOUS_CONFIG}"
             ),
         )?;
         let guard = Previous {

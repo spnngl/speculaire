@@ -1,7 +1,7 @@
 //! The previous release's agent among the agents and reflectors under test (D197, D239): A, the second worker, runs
-//! [`PREVIOUS`]'s. B fetches from A an image A announced, A fetches from B one B announced, and a prewarm the
-//! reflectors push reaches A. On the IPv4 pass of the unit only: D197 asks for one pass, and the chart's pods run one
-//! image.
+//! [`PREVIOUS`]'s. B fetches from A an image A announced, A fetches from B one B announced, a prewarm the reflectors
+//! push reaches A, and A warns about a table it does not know. On the IPv4 pass of the unit only: D197 asks for one
+//! pass, and the chart's pods run one image.
 //!
 //! [`PREVIOUS`]: e2e::node::PREVIOUS
 #![expect(
@@ -13,12 +13,16 @@ mod peers;
 
 use std::time::Duration;
 
+use e2e::logs::{Level, tail};
+use e2e::node::NEWER_TABLE;
 use e2e::prewarm::SEEDS;
 use e2e::{Install, IpFamily, until};
 use peers::Nodes;
 
 const UPLOADED: &str = r#"speculaire_peer_uploads_total{result="served"}"#;
 const PULLED: &str = r#"speculaire_prewarm_pulls_total{result="ok"}"#;
+/// D241's warning.
+const UNKNOWN: &str = "config key unknown to this version, ignored";
 /// `prewarm.seed_timeout`, past the test.
 const SEED_TIMEOUT: u64 = 300;
 
@@ -55,6 +59,22 @@ fn the_previous_release_and_the_one_under_test_fetch_from_each_other_what_the_ot
             );
             nodes.rmi(&[holder, fetcher], &image);
         }
+    });
+}
+
+#[test]
+#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
+fn the_previous_release_runs_with_a_table_it_does_not_know_and_warns_about_it() {
+    with_previous(|nodes| {
+        let logs = nodes.cluster.agent_logs(&nodes.a, None).unwrap();
+        assert!(
+            logs.iter().any(|entry| entry.level == Some(Level::Warn)
+                && entry.message == UNKNOWN
+                && entry.field("key") == Some(NEWER_TABLE)),
+            "{}: {}",
+            nodes.a,
+            tail(&logs, 30)
+        );
     });
 }
 
