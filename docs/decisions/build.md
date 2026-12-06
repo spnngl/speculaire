@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246)
 
 - **Decision:**
   - **Workflow:**
@@ -124,7 +124,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The project should pass its own gate. dedens ships no SBOM (`docs/research/ci-dedens.md` §3).
 - **Revisit when:** —
 
-## D29: Go is a test oracle, never shipped (amended by D48, D70, D79, D162)
+## D29: Go is a test oracle, never shipped (amended by D48, D70, D79, D162, D246)
 
 - **Decision:**
   - Production code is pure Rust.
@@ -141,7 +141,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Rejected:** pure Rust without an oracle. Drift from containerd would stay silent until a user hit it.
 - **Revisit when:** an upstream Rust NRI crate ships its own runtime harness (D9). Then drop `nri-runtime`. Keep the other subcommands while we maintain the ports.
 
-## D35: Benchmarks against Spegel, with the tool Spegel publishes with (amended by D106, D114, D236)
+## D35: Benchmarks against Spegel, with the tool Spegel publishes with (amended by D106, D114, D236, D246)
 
 - **Decision:**
   - **Tool:** `spegel-org/benchmark` at a pinned release, tracked by Renovate, run with its `suite` command. It deploys DaemonSets of the static `ghcr.io/spegel-org/benchmark` images (v1 and v2 of 10 MB, 100 MB and 1 GB, each in 1 and 4 layers), reads each pod's pull duration from its events, then rolls v1 to v2, 20% of pods at a time. Like the oracle (D29), it is test tooling and never shipped.
@@ -208,7 +208,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** pod authors choose registry hosts, so "a host from the registry config" was not bounded: a pod naming a new host would add series on every node. The `hosts.toml` tree is written by the admin.
 - **Revisit when:** admins need per-host numbers for hosts without a `hosts.toml` directory; the audit log (D37) already names them.
 
-## D57: One pinned toolchain, one build image, and `just dev` on macOS (amends D13, D19; amended by D58, D62, D116, D118, D125, D140)
+## D57: One pinned toolchain, one build image, and `just dev` on macOS (amends D13, D19; amended by D58, D62, D116, D118, D125, D140, D246)
 
 - **Decision:**
   - `rust-toolchain.toml` pins stable `1.99.1` with clippy and rustfmt; the justfile pins one nightly, for rustfmt (`rustfmt.toml` uses unstable options) and `-Z` flags, and RAPx its own (D140). `rust-version` is `1.95`, which `just msrv` checks.
@@ -221,7 +221,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Measured** (M1 step 00, Docker Desktop on arm64): `just dev check`, `just hack`, `just msrv`, `just minimal-versions` and `just deny` pass; `just musl aarch64-unknown-linux-musl` gives a `static-pie linked` binary that runs in a `scratch` image, lists its 23 crates through `rust-audit-info`, holds no machine path, and has the same SHA-256 from two clean target directories.
 - **Revisit when:** a contributor builds on a machine without a container engine.
 
-## D58: CI runs the check on the runner, and the musl build in the build image (amends D27, D57)
+## D58: CI runs the check on the runner, and the musl build in the build image (amends D27, D57; amended by D246)
 
 - **Decision:**
   - The `check` and `deps` jobs of `ci` run their recipes on the runner, with the pinned toolchains (`just toolchains`), `Swatinem/rust-cache`, and tools from `taiki-e/install-action` at `build/Containerfile`'s versions. The `musl` jobs run `just musl` in the build image.
@@ -235,7 +235,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** the tool versions live in two files; a hand edit to one of them makes local and CI runs differ until Renovate's next pull request.
 - **Revisit when:** the build image is published to a registry, so CI can pull it instead of building it.
 
-## D59: e2e is a Rust test crate on a kind cluster that `just` recipes manage (amends D27; amended by D63, D208, D214)
+## D59: e2e is a Rust test crate on a kind cluster that `just` recipes manage (amends D27; amended by D63, D208, D214, D246)
 
 - **Decision:**
   - `e2e/` is a workspace crate. Its suites in `e2e/tests/` drive the cluster through `kubectl` and `docker exec`, and every test is `#[ignore]`d: `just check` builds them, and `just e2e-test <minor>` runs them with `--ignored`.
@@ -273,7 +273,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `e2e/` and `oracle/` stay at the top level.
 - **Because:** the user asked for libraries and binaries apart. A library holds code a fuzz target, a test or another binary can reuse; a binary-only crate cannot be linked by them.
 
-## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208)
+## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246)
 
 - **Decision:**
   - **Runtimes:** containerd and CRI-O. cri-dockerd has no NRI, so the gate cannot run there.
@@ -301,7 +301,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** D61's revisit, in M6.
 
 
-## D70: The oracle lands with its pins and `version`; each subcommand lands with the port it checks (amends D29; amended by D79, D80, D81, D162)
+## D70: The oracle lands with its pins and `version`; each subcommand lands with the port it checks (amends D29; amended by D79, D80, D81, D162, D246)
 
 - **Decision:**
   - `oracle/` is the Go module `github.com/spnngl/speculaire/oracle`. M1 ships it with one subcommand, `speculaire-oracle version`, which prints the containerd and NRI versions it links, from its build info, as one JSON line: `{"containerd":"v2.4.2","nri":"v0.12.3"}`.
@@ -617,7 +617,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** each worktree builds from scratch once, and its directory stays in the volume after the worktree is removed, until deleted (`docker run --rm -v speculaire-dev-<arch>:/target alpine rm -rf /target<path>`).
 - **Revisit when:** parallel worktrees run `just musl`, which then reuse each other's artifacts the same way.
 
-## D120: e2e pulls Docker Hub's images through mirror.gcr.io and the ECR Public Gallery (amends D63, D112; amended by D122)
+## D120: e2e pulls Docker Hub's images through mirror.gcr.io and the ECR Public Gallery (amends D63, D112; amended by D122, D246)
 
 - **Decision:**
   - **Order:** an image of Docker Hub comes from mirror.gcr.io, then, for an official image (`library/`), from `public.ecr.aws/docker`, then from Docker Hub, as spnngl/images' builds do (`.github/actions/bake-build/action.yml:80-90`).
@@ -1130,3 +1130,18 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `speculaire-loadgen peer --size-mib 64`, changed to pull 4 at a time, 10 times, in the `profile` image, 4 runs each, by worker count, 10 / 4 / 2: the puller's peak `RssAnon` 6.9–7.7 / 5.5 / 4.6–4.8 MiB, the holder's 11.1–14.8 / 9.9–11.1 / 8.2–13.5 MiB; time to last byte, p50, 107–114 / 96–105 / 138–152 ms; CPU, median of runs, puller 2.82 / 2.73 / 2.37 s, holder 1.74 / 1.82 / 1.46 s. 2 workers add a third to the time to last byte; 4 add nothing.
   - `just load --agents 2000`, D33's load against one reflector, 2 runs each: the reflector's peak RSS 106 / 106 → 102 / 102 MiB, lookup p99 158 / 145 → 133 / 173 µs, resync 5.0 / 5.1 → 5.0 / 5.1 s.
 - **Revisit when:** a bench on more than 4 CPUs shows a pull or the reflector's resync held back by the 4 workers, or the agent's work per byte moves off its workers.
+
+## D246: pins.yml reports each pin behind its upstream in one issue; a person bumps it (amends D27, D29, D35, D57, D58, D59, D63, D70, D120)
+
+- **Decision:** `.github/workflows/pins.yml` runs `build/pins.sh` every Monday and by hand. The script reads every pin and compares it to the newest release of the same shape upstream: crates.io for a crate, the tags for a GitHub repository, the `HEAD` for a `git-refs` commit, Docker Hub or the registry for an image. The workflow keeps one issue labelled `pins` listing what is behind, with the files naming each, and closes it when nothing is. A pull request bumps a pin, and CI tests it. Where D27, D29, D35, D57, D58, D59, D63, D70 and D120 say Renovate tracks, proposes or bumps a pin, this is what does.
+  - **Pins:** the value under each `# renovate: datasource=… depName=…` comment in the justfile, the Containerfiles and the workflows; each `docker.io` or `ghcr.io` image pinned by tag and digest in a Containerfile, a workflow or `e2e/src/`, but this repository's own; each action pinned by commit, against its `# <tag>` comment.
+  - **Scope:** a justfile pin named `<name>_<major>_<minor>` against its minor's newest (D63), any other image against its major's, the rest against the newest of the same shape. Pre-releases do not match a release's shape.
+  - A pin that follows another carries no comment: Envoy moves with kind (D94).
+  - `renovate.json5` and its validation stay, and the comments keep Renovate's syntax, so turning Renovate on later changes no pin.
+- **Because:**
+  - No Renovate runs on this repository (D239): on 2026-12-06 the three CRI-O pins were each 3 patches behind, and so were 7 tools, 13 images, 2 actions, kubectl and Spegel.
+  - The comments were already the one list of pins; the script reads them rather than a second list.
+  - The workflow needs only `issues: write`; Renovate needs its app installed or a write token, which this repository does not hold (D71).
+- **Cost:** a pin stays behind until a person acts on the issue. On Docker Hub the script reads the 100 tags of the pin's prefix pushed last, since `envoyproxy/envoy` alone has thousands. A new minor of a `<name>_<major>_<minor>` pin goes unreported. The Go modules of `oracle/` (D29, D70) and the crates of `Cargo.lock` are outside the check.
+- **Measured:** on 2026-12-06 the script ran in 53 s on a laptop and listed 27 pins behind.
+- **Revisit when:** Renovate runs on this repository, or the issue lists the same pins for a month.

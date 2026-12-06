@@ -15,7 +15,7 @@ rapx_rev := "8d9d0a2f0389f48891b9e8bd3321a70a932e2e90"
 container := env("SPECULAIRE_CONTAINER", "docker")
 
 # The e2e pins (D27, D59, D63): one release per supported runtime minor (D40), one node image per Kubernetes minor
-# kind ships, kind, and the kubectl of the newest node image. Renovate moves each pin within its minor.
+# kind ships, kind, and the kubectl of the newest node image. pins.yml reports a pin behind its minor's newest (D246).
 # renovate: datasource=github-releases depName=containerd/containerd
 containerd_2_3 := "2.3.8"
 # renovate: datasource=github-releases depName=containerd/containerd
@@ -44,7 +44,7 @@ helm_version := "4.3.2"
 # The commit of spnngl/charts' main whose `charts/speculaire` an e2e cluster in DaemonSet mode installs (D208).
 chart_rev := "235b8e5077ba83d1e98d48da96f069af2fb274b8"
 # The reflectors' load balancer of an e2e cluster (D94): the Envoy release kind v0.33.0 runs in front of its API servers.
-# renovate: datasource=docker depName=docker.io/envoyproxy/envoy
+# It moves with kind, so it carries no `# renovate:` comment (D246).
 envoy := "v1.36.2@sha256:4972515dd9a069b44beb43cebba7851596e72a8c61cd7a7c33d8f48efc5280ba"
 # The image that builds and runs the Go oracle (D29).
 # renovate: datasource=docker depName=docker.io/library/golang
@@ -284,7 +284,7 @@ hub-pull image:
     exit 1
 
 # The `stage` of build/Containerfile as localhost/speculaire-<stage> (D57, D116). The Docker Hub image its `FROM` lines
-# lead to, which Renovate moves, is a named context of the one `hub-pull` pulled (D122).
+# lead to is a named context of the one `hub-pull` pulled (D122).
 [private]
 image stage:
     #!/usr/bin/env bash
@@ -578,8 +578,8 @@ e2e-up runtime version kubernetes="": e2e-tools
         docker rmi "localhost/speculaire-e2e:$cluster" >/dev/null
         export SPECULAIRE_E2E_IMAGE="$context/image.tar"
     fi
-    # Docker Hub's images through its mirrors (D120, D122). The Containerfile's alpine, which Renovate moves, is a named
-    # context of the one pulled.
+    # Docker Hub's images through its mirrors (D120, D122). The Containerfile's alpine is a named context of the one
+    # pulled.
     pull() { {{ just_executable() }} hub-pull "$1"; }
     alpine="$(sed -n 's/^FROM \(docker\.io\/[^ ]*\) AS download$/\1/p' 'e2e/node/{{ runtime }}/Containerfile')"
     base="$(pull "docker.io/kindest/node:$node")"

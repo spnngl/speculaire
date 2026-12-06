@@ -1,7 +1,7 @@
 # Ported from dedens `rust-toolchain.toml` at v0.1.0-131-gfd00747 (D57).
 [toolchain]
-# Pinned: a new stable brings new clippy lints, which `-D warnings` turns into errors. Renovate bumps it, with the
-# `rust:<channel>-alpine` tag in build/Containerfile.
+# Pinned: a new stable brings new clippy lints, which `-D warnings` turns into errors. It moves with the
+# `rust:<channel>-alpine` tag in build/Containerfile, which pins.yml reports behind (D246).
 channel = "1.99.1"
 # llvm-tools: `just cov` (D72).
 components = ["clippy", "llvm-tools", "rustfmt"]
