@@ -21,11 +21,11 @@ containerd_2_3 := "2.3.8"
 # renovate: datasource=github-releases depName=containerd/containerd
 containerd_2_4 := "2.4.3"
 # renovate: datasource=github-releases depName=cri-o/cri-o
-crio_1_35 := "1.35.10"
+crio_1_35 := "1.35.13"
 # renovate: datasource=github-releases depName=cri-o/cri-o
-crio_1_36 := "1.36.7"
+crio_1_36 := "1.36.10"
 # renovate: datasource=github-releases depName=cri-o/cri-o
-crio_1_37 := "1.37.2"
+crio_1_37 := "1.37.5"
 # renovate: datasource=docker depName=docker.io/kindest/node
 node_1_35 := "v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
 # renovate: datasource=docker depName=docker.io/kindest/node
