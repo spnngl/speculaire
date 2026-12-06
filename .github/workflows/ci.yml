@@ -31,11 +31,11 @@ jobs:
       # renovate: datasource=crate depName=taplo-cli
       TAPLO_VERSION: "0.10.0"
       # renovate: datasource=crate depName=typos-cli
-      TYPOS_VERSION: "1.51.1"
+      TYPOS_VERSION: "1.53.0"
       # renovate: datasource=crate depName=cargo-shear
-      CARGO_SHEAR_VERSION: "1.14.0"
+      CARGO_SHEAR_VERSION: "1.14.1"
       # renovate: datasource=crate depName=cargo-nextest
-      CARGO_NEXTEST_VERSION: "0.9.151"
+      CARGO_NEXTEST_VERSION: "0.9.152"
       # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "36.2"
@@ -58,7 +58,7 @@ jobs:
           workspaces: |
             .
             fuzz
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: taplo@${{ env.TAPLO_VERSION }},typos@${{ env.TYPOS_VERSION }},cargo-shear@${{ env.CARGO_SHEAR_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
       - run: just check
@@ -73,9 +73,9 @@ jobs:
       code-quality: write
     env:
       # renovate: datasource=crate depName=cargo-nextest
-      CARGO_NEXTEST_VERSION: "0.9.151"
+      CARGO_NEXTEST_VERSION: "0.9.152"
       # renovate: datasource=crate depName=cargo-llvm-cov
-      CARGO_LLVM_COV_VERSION: "0.9.1"
+      CARGO_LLVM_COV_VERSION: "0.9.4"
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
       PROTOC_VERSION: "36.2"
     steps:
@@ -92,7 +92,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
       - run: just cov --cobertura --output-path target/cobertura.xml
@@ -152,9 +152,9 @@ jobs:
       contents: read
     env:
       # renovate: datasource=crate depName=cargo-hack
-      CARGO_HACK_VERSION: "0.6.45"
+      CARGO_HACK_VERSION: "0.6.47"
       # renovate: datasource=crate depName=cargo-deny
-      CARGO_DENY_VERSION: "0.20.2"
+      CARGO_DENY_VERSION: "0.22.3"
       # renovate: datasource=crate depName=cargo-vet
       CARGO_VET_VERSION: "0.10.3"
       # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
@@ -174,7 +174,7 @@ jobs:
         with:
           key: ${{ matrix.recipe }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-hack@${{ env.CARGO_HACK_VERSION }},cargo-deny@${{ env.CARGO_DENY_VERSION }},cargo-vet@${{ env.CARGO_VET_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
       - env:
@@ -234,7 +234,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
       - run: just oracle
