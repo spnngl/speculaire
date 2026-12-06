@@ -931,22 +931,39 @@ mod tests {
         "config.policy",
     ];
 
+    /// The dotted name of every table and key in `table`, each under `prefix`.
+    fn paths(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
+        for (key, value) in table {
+            let path = format!("{prefix}{key}");
+            if let toml::Value::Table(inner) = value {
+                paths(inner, &format!("{path}."), out);
+            }
+            out.push(path);
+        }
+    }
+
+    /// The value of the dotted `name` in `table`.
+    fn value_at<'a>(table: &'a toml::Table, name: &str) -> Option<&'a toml::Value> {
+        let (tables, key) = name.rsplit_once('.').unwrap_or(("", name));
+        let mut inner = table;
+        for part in tables.split('.').filter(|part| !part.is_empty()) {
+            inner = inner.get(part)?.as_table()?;
+        }
+        inner.get(key)
+    }
+
+    /// The repository's root.
+    fn root() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
     #[test]
     fn every_key_the_docs_name_is_in_the_reference_file() {
-        fn paths(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
-            for (key, value) in table {
-                let path = format!("{prefix}{key}");
-                if let toml::Value::Table(inner) = value {
-                    paths(inner, &format!("{path}."), out);
-                }
-                out.push(path);
-            }
-        }
         let file: toml::Table = uncommented().parse().unwrap();
         let mut known = Vec::new();
         paths(&file, "", &mut known);
 
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = root();
         let mut docs = vec![root.join("ARCHITECTURE.md")];
         for dir in ["docs", "docs/decisions"] {
             for entry in std::fs::read_dir(root.join(dir)).unwrap() {
@@ -980,6 +997,65 @@ mod tests {
         assert!(
             missing.is_empty(),
             "keys missing from packaging/config.toml: {missing:#?}"
+        );
+    }
+
+    /// The guide's prose names every key in backticks, and states a default only as `key = value` in backticks, which
+    /// must be the reference file's: settings to write are in its fenced blocks, which this skips.
+    #[test]
+    fn the_configuration_guide_names_every_key_and_only_the_reference_files_defaults() {
+        let file: toml::Table = uncommented().parse().unwrap();
+        let mut keys = Vec::new();
+        paths(&file, "", &mut keys);
+        keys.retain(|key| value_at(&file, key).is_some_and(|value| !value.is_table()));
+
+        let guide = std::fs::read_to_string(root().join("docs/configuration.md")).unwrap();
+        let mut fenced = false;
+        let prose: String = guide
+            .lines()
+            .filter(|line| {
+                if line.starts_with("```") {
+                    fenced = !fenced;
+                }
+                !fenced && !line.starts_with("```")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let spans: Vec<&str> = prose.split('`').skip(1).step_by(2).collect();
+
+        let unnamed: Vec<&String> = keys
+            .iter()
+            .filter(|key| {
+                !spans
+                    .iter()
+                    .any(|span| span.split_whitespace().next() == Some(key.as_str()))
+            })
+            .collect();
+        assert!(
+            unnamed.is_empty(),
+            "keys docs/configuration.md does not name: {unnamed:#?}"
+        );
+
+        let mut wrong = Vec::new();
+        for span in &spans {
+            let Some((name, value)) = span.split_once(" = ") else {
+                continue;
+            };
+            let Some(default) = value_at(&file, name).filter(|_| keys.iter().any(|k| k == name))
+            else {
+                continue;
+            };
+            let written = format!("value = {value}")
+                .parse::<toml::Table>()
+                .ok()
+                .and_then(|table| table.get("value").cloned());
+            if written.as_ref() != Some(default) {
+                wrong.push(format!("`{span}`: packaging/config.toml has {default}"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "defaults in docs/configuration.md that are not packaging/config.toml's: {wrong:#?}"
         );
     }
 

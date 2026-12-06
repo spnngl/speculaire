@@ -45,6 +45,9 @@ enum Command {
         /// The config file.
         #[arg(default_value = config::DEFAULT_PATH)]
         path: PathBuf,
+        /// Check the files alone, not this node: for CI, a chart's tests or a repository of manifests.
+        #[arg(long, conflicts_with = "runtime")]
+        no_node: bool,
         #[command(flatten)]
         runtime: RuntimeArg,
     },
@@ -163,7 +166,11 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
     match command {
         Command::Agent { config } => speculaire_agent::run(&config)?,
         Command::Version => writeln!(std::io::stdout().lock(), "{}", version())?,
-        Command::CheckConfig { path, runtime } => check_config(&path, &runtime)?,
+        Command::CheckConfig {
+            path,
+            no_node,
+            runtime,
+        } => check_config(&path, no_node, &runtime)?,
         Command::Configure { config, runtime } => {
             let node = node(&config)?;
             let runtime = runtime.resolve(&node.sockets)?;
@@ -263,8 +270,9 @@ fn verdict(err: &mut impl Write, problems: &[Problem]) -> anyhow::Result<()> {
 
 /// Exits non-zero, naming each file or socket, when the config, the policy or a pinned trust root is invalid, the config
 /// holds a key the agent would ignore (D241), the agent would refuse to start on this node (D86), or the runtime's config
-/// is not as `configure` leaves it. Prints how the runtime reads its registry config again (D201).
-fn check_config(path: &std::path::Path, runtime: &RuntimeArg) -> anyhow::Result<()> {
+/// is not as `configure` leaves it. Prints how the runtime reads its registry config again (D201). With `no_node`, it
+/// stops after the files (D248).
+fn check_config(path: &std::path::Path, no_node: bool, runtime: &RuntimeArg) -> anyhow::Result<()> {
     let (config, unknown) = config::load(path)?;
     anyhow::ensure!(
         unknown.is_empty(),
@@ -274,6 +282,9 @@ fn check_config(path: &std::path::Path, runtime: &RuntimeArg) -> anyhow::Result<
     );
     Policies::load(config.verify.policy.get())?;
     trust::Source::read(&config.verify)?;
+    if no_node {
+        return Ok(());
+    }
     let node = Node::new(&config);
     let runtime = runtime.resolve(&node.sockets)?;
     let on = node.on(runtime);

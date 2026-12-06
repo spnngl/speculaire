@@ -1,6 +1,6 @@
 # Operations
 
-For admins running speculaire on a node. Every setting is listed with its default in `packaging/config.toml` (D30), and every metric in `docs/metrics.md` (D34). Each rejection reason and each alert is listed here; a change that adds one updates this file.
+For admins running speculaire on a node. Every setting is listed with its default in `packaging/config.toml` (D30), explained by task in `docs/configuration.md`, the policy file in `docs/policy.md`, and every metric in `docs/metrics.md` (D34). Each rejection reason and each alert is listed here; a change that adds one updates this file.
 
 ## Install
 
@@ -49,7 +49,7 @@ On CRI-O every pull of a mirrored registry goes through the agent, which fetches
 3. Pick a toleration annotation for the static control-plane pods. Set it in the runtime's validator section, and add that annotation, set to `"true"`, to each static pod manifest. Without it, a stopped agent keeps the control plane from restarting (`containerd/nri` `plugins/default-validator/default-validator.go:53-65`). With the chart, use the key of its `gate.tolerateAnnotation`, which it puts on its own pods, so a rebooted node starts the agent first (D44). Other pods, the CNI's included, need no annotation: they start once the agent is ready (D209).
    - containerd: `tolerate_missing_plugins_annotation` under `[plugins.'io.containerd.nri.v1.nri'.default_validator]`.
    - CRI-O: `nri_validator_tolerate_missing_plugins_annotation` under `[crio.nri.default_validator]`, in a file of `/etc/crio/crio.conf.d/`.
-4. On every node, `speculaire check-config` exits 0. It exits 1, with the startup refusals below and each file that lacks what `configure` makes, when a `hosts.toml` lacks the mirror entry, so `configure` has not run there or an edit removed it (D55, D82), or when a certificate is missing, expires within 30 days or is not for `mirror.address`. On CRI-O it exits 1 when a later drop-in overrides speculaire's entry for a registry, or the admin changed their entry since `configure`; run `configure` again (D66).
+4. On every node, `speculaire check-config` exits 0; in CI, `speculaire check-config --no-node` checks the files without a node (D248). It exits 1, with the startup refusals below and each file that lacks what `configure` makes, when a `hosts.toml` lacks the mirror entry, so `configure` has not run there or an edit removed it (D55, D82), or when a certificate is missing, expires within 30 days or is not for `mirror.address`. On CRI-O it exits 1 when a later drop-in overrides speculaire's entry for a registry, or the admin changed their entry since `configure`; run `configure` again (D66).
 5. Turn on fail-closed in the same section, then restart the runtime (D64):
    - containerd: `enable = true` and `required_plugins = ["speculaire"]`, then `systemctl restart containerd`.
    - CRI-O: `nri_enable_default_validator = true` and `nri_validator_required_plugins = ["speculaire"]`, then `systemctl restart crio`.
