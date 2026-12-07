@@ -17,7 +17,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 ## Requirements
 
 - Linux on x86_64 or aarch64
-- containerd 2.3 or later, where 2.4 or later is recommended because 2.3 has a known identity gap in the gate; or CRI-O 1.35 or later
+- containerd 2.3 or later, where 2.4 or later is recommended because 2.3 has a known identity gap in the gate; or CRI-O 1.36 or later
 - a kubeadm cluster
 - systemd, or Kubernetes through the [Helm chart](docs/operations.md#install)
 

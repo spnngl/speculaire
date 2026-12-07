@@ -1252,7 +1252,10 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Support window:** containerd 2.3 and 2.4 (D40); Kubernetes and CRI-O at their 3 newest minors, 1.36, 1.37 and 1.38. A minor that leaves the window, or reaches its upstream end of life, is end of life here, and dropping it is not a breaking change.
   - **Matrix** (D63's, 14 legs): containerd 2.3 and 2.4 on Kubernetes 1.38; containerd 2.4 on 1.37 and 1.36; CRI-O 1.38, 1.37 and 1.36, each on its own Kubernetes minor.
   - kind's kubeadm `v1beta3` patch goes: kind v0.33.0 writes `v1beta3` only below Kubernetes 1.36 (`pkg/cluster/internal/kubeadm/config.go:677`).
-- **Because:** the user chose this window on 2026-12-06. Upstream supports the 3 newest Kubernetes minors, and CRI-O follows them; a minor upstream no longer fixes is one users leave.
+  - **Agent floor:** the agent's preflight refuses a CRI-O before 1.36.0 (D86), and `README.md` names 1.36.
+- **Because:**
+  - The user chose this window on 2026-12-06. Upstream supports the 3 newest Kubernetes minors, and CRI-O follows them; a minor upstream no longer fixes is one users leave.
+  - The user raised the floor with the window on 2026-12-07: a CRI-O no leg tests is one the agent cannot claim to gate (D86).
 - **Measured:** on 2026-12-06, every suite and the metrics catalog passed on containerd 2.4 on a `kindest/node` built locally from Kubernetes v1.38.0-rc.0 (`kind build node-image --type release`), aarch64, with no change to the code.
 - **Revisit when:** a user needs a minor past its end of life.
 
