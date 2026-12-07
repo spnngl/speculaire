@@ -1101,7 +1101,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - D42's listener has no authentication: while on, anyone who reaches it can make the agent sample itself for up to two minutes at a time, and read its function names (`docs/security.md`).
 - **Revisit when:** a user needs heap, lock or wall-clock profiles, or the status listener gets authentication.
 
-## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228)
+## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228; amended by D256)
 
 - **Decision:**
   - `e2e/tests/previous.rs` runs the agent of `e2e::node::PREVIOUS`, the image of spnngl/images for the latest release pinned by digest, on the second worker, beside the agents and reflectors under test. It checks that each of the two versions fetches from the other an image the other announced, nothing from upstream, that a prewarm the reflectors push reaches the previous agent, and that it runs with a table it does not know and warns about it (D241).
@@ -1131,7 +1131,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `just load --agents 2000`, D33's load against one reflector, 2 runs each: the reflector's peak RSS 106 / 106 → 102 / 102 MiB, lookup p99 158 / 145 → 133 / 173 µs, resync 5.0 / 5.1 → 5.0 / 5.1 s.
 - **Revisit when:** a bench on more than 4 CPUs shows a pull or the reflector's resync held back by the 4 workers, or the agent's work per byte moves off its workers.
 
-## D246: pins.yml reports each pin behind its upstream in one issue; a person bumps it (amends D27, D29, D35, D57, D58, D59, D63, D70, D120)
+## D246: pins.yml reports each pin behind its upstream in one issue; a person bumps it (amends D27, D29, D35, D57, D58, D59, D63, D70, D120; amended by D256)
 
 - **Decision:** `.github/workflows/pins.yml` runs `build/pins.sh` every Monday and by hand. The script reads every pin and compares it to the newest release of the same shape upstream: crates.io for a crate, the tags for a GitHub repository, the `HEAD` for a `git-refs` commit, Docker Hub or the registry for an image. The workflow keeps one issue labelled `pins` listing what is behind, with the files naming each, and closes it when nothing is. A pull request bumps a pin, and CI tests it. Where D27, D29, D35, D57, D58, D59, D63, D70 and D120 say Renovate tracks, proposes or bumps a pin, this is what does.
   - **Pins:** the value under each `# renovate: datasource=… depName=…` comment in the justfile, the Containerfiles and the workflows; each `docker.io` or `ghcr.io` image pinned by tag and digest in a Containerfile, a workflow or `e2e/src/`, but this repository's own; each action pinned by commit, against its `# <tag>` comment.
@@ -1175,7 +1175,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - CRI-O's main at `2eb61527`, version 1.38.0 on NRI v0.12.5: every suite but `gate` passes. `gate` fails on D180's tripwire, `gate.rs:1415`: its NRI drops a closed plugin before the validator counts it (containerd/nri#338), and the first container created after the agent stops is rejected. The upstream fix closes D180's gap on CRI-O; the steps after the tripwire, D198's among them, did not run.
 - **Revisit when:** containerd publishes builds of main, or a break on one architecture alone gets past this run to a release.
 
-## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27)
+## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27; amended by D256)
 
 - **Decision:**
   - `just ci-streak` lists the last 7 scheduled runs on `main` of each workflow with a schedule, and fails unless all 7 of each passed. It runs by hand before a minor release; no workflow runs it.
@@ -1245,3 +1245,16 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Without the index, the cache mount still saves the downloads, the slow part; the index costs a few hundred small sparse requests.
 - **Measured:** on 2026-12-07, after #385's bump, the `dev` stage failed in 0.56 s, before any index update, with "could not find `cargo-hack` in registry `crates-io` with version `=0.6.47`", and the same for cargo-deny 0.22.3 and cargo-llvm-cov 0.9.4, published on 2026-12-03, 2026-12-03 and 2026-12-06; typos-cli 1.53.0, published on 2026-12-01, installed. With cargo 1.100.1 and a cached `cargo-hack` index file lacking 0.6.47 under an old ETag, `cargo install --locked just@1.59.0 cargo-hack@0.6.47` fails the same way, and `cargo install --locked cargo-hack@0.6.47 just@1.59.0` installs it. CI builds only the `build` and `profile` stages, on runners whose cache mounts start empty.
 - **Revisit when:** cargo updates the index for every crate of one `cargo install`.
+## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250)
+
+- **Decision:**
+  - Renovate's hosted app runs on this repository from 2026-12-07, on `renovate.json5`: a pull request for each pin behind, and the rest on its Dependency Dashboard (#393). `pins.yml`, `build/pins.sh` and the `pins` issue are gone. Where D27, D29, D35, D57, D58, D59, D63, D70 and D120 say Renovate tracks, proposes or bumps a pin, Renovate does again.
+  - **Pins:** D246's, which `renovate.json5` reads, its image manager now in every workflow; beyond D246's, `Cargo.lock`, the oracle's Go modules and this repository's own image. D246's scope stays in `renovate.json5`'s rules, and Envoy still carries no comment (D94).
+  - **`PREVIOUS`:** Renovate's pull request moves it, to a new digest when spnngl/images pushes the tag again, to a new tag after a release. The step by hand of D239 and D250 goes.
+  - **Merge:** the shared preset automerges, once the ruleset's checks pass, the non-major updates under `.github/` and every action update; a person merges the rest.
+- **Because:**
+  - D246's and D250's revisit condition holds: Renovate runs here. It opens the pull request that pins.yml left to a person, and reads what pins.sh did not.
+  - Two trackers of one list report each pin twice.
+- **Measured:** on 2026-12-07 the dashboard lists every pin pins.sh read but bench.yml's binfmt, outside the image manager's files until now. Renovate 45.6.6 run locally on this change (`--platform=local --dry-run=lookup`) extracts the justfile's 16 pins, `PREVIOUS` with its digest update to `sha256:c4ad3b3b…`, and binfmt at `qemu-v10.2.3`, the newest; without the regex versioning, Renovate skipped binfmt's tag as unversioned.
+- **Cost:** an automerged update under `.github/` reaches `main`, `release.yml` included, without a review (`docs/security.md`).
+- **Revisit when:** Renovate stops running here, or its pull requests sit unmerged for a month.

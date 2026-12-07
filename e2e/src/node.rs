@@ -27,8 +27,8 @@ pub const PEER_PORT: u16 = 7481;
 pub const POLICY: &str = "/etc/speculaire/policy.yaml";
 /// The trusted root each node pins: the one recorded with the Sigstore fixtures (D141).
 pub const TRUSTED_ROOT: &str = "/etc/speculaire/trusted_root.json";
-/// The image of the latest release, whose agent [`Cluster::previous`] runs; each release moves it once spnngl/images
-/// has pushed the release's image (D197, D228, D239).
+/// The image of the latest release, whose agent [`Cluster::previous`] runs; Renovate moves it once spnngl/images has
+/// pushed the release's image (D197, D228, D239, D256).
 pub const PREVIOUS: &str = "ghcr.io/spnngl/images/speculaire:0.1.3@sha256:c4ad3b3b72d34b4b592a0cdb7f3e3282752346fcb3efdc477516ac3bb9fde4fb";
 /// The table [`Cluster::previous`] adds to the node's config: no release knows it, so [`PREVIOUS`]'s agent warns about
 /// it and runs on the rest, as with a setting newer than itself (D241).
