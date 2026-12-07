@@ -27,7 +27,7 @@
 //! | `preflight.rs`: a second agent refuses to start, without the mirror's certificates, on another runtime, with NRI off, with `gate.wait` too long; every node passes `check-config` | the same tests, which run the node's binary on both installs | — |
 //! | `preflight.rs`: the refusal lands in the journal (`systemd-cat`) | `a_failing_configure_holds_the_pod_in_init_error_with_its_message`: the init container fails, the agent does not start, and the init container's log and status hold the reason | a node that cannot take the agent says why |
 //! | `gate.rs`: containers created while the agent stops (D39) | `a_stopped_pod_drains_and_keeps_its_run_directory`: while it stops, the mirror answers 404 and `/readyz` 503; `shutdown.drain_timeout` cuts a held transfer | the pod's stop drains as the unit's does |
-//! | `gate.rs`: after a stop, the first container in a running pod passes (D180) | none: the kubelet's removal of the agent's pod is an NRI request, which clears the closed plugin (D208) | — |
+//! | `gate.rs`: after a stop, the first container in a running pod passes below NRI v0.12.5 (D180, D254) | none: the kubelet's removal of the agent's pod is an NRI request, which clears the closed plugin (D208) | — |
 #![expect(
     clippy::unwrap_used,
     clippy::panic,

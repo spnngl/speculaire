@@ -1240,10 +1240,10 @@ fn under_enforce_signed_images_start_on_their_first_pull_and_the_rest_are_refuse
 
     // The kubelet's removal of the chart's pod is a request that clears the closed plugin (D208).
     if worker.cluster.has_unit() {
-        after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(&worker);
+        after_a_stop_the_first_container_in_a_running_pod_passes_below_nri_v0_12_5(&worker);
         lap("the first container in a running pod after a stop");
     }
-    a_stalled_agent_fails_the_creation_on_containerd(&worker);
+    a_stalled_agent_fails_the_creation_from_nri_v0_12_4(&worker);
 
     cold(&worker, &runnable);
     lap("cold node");
@@ -1393,14 +1393,31 @@ const KUBE_PROXY: &str =
 /// The validator's message for a container created while the agent is not registered.
 const MISSING: &str = r#"required plugin "speculaire" not present"#;
 
+/// Whether the runtime links NRI v0.12.5 or later, which skips a closed plugin (containerd/nri#338) and reads the
+/// failure policy (v0.12.4): containerd 2.3.8 and 2.4.3 and its main, and CRI-O from 1.38, whose main names itself 1.38.0
+/// (D243, D254). The CRI-O releases before ship v0.11.0 or v0.12.2.
+fn nri_from_v0_12_5(worker: &Worker) -> bool {
+    let release = worker.cluster.release();
+    match worker.cluster.runtime() {
+        Runtime::Containerd => true,
+        Runtime::Crio => {
+            let minor = release
+                .strip_prefix("1.")
+                .and_then(|rest| rest.split('.').next())
+                .and_then(|minor| minor.parse::<u32>().ok());
+            minor.unwrap_or_else(|| panic!("CRI-O {release} is no 1.<minor>.<patch>")) >= 38
+        }
+    }
+}
+
 /// Stops the agent and creates two containers, then starts it. NRI up to v0.12.4 keeps a plugin whose connection closed
 /// in its list until the end of the next request, adds it to that request's validation before calling it, and drops it
-/// without an error when the call fails: the default validator counts it present once (D180). The CRI-O releases pinned
-/// here ship such an NRI. Any request clears the closed plugin, even a new pod's `RunPodSandbox`: what gets through is a
-/// container created in a pod that already runs, as the kubelet's retry of a rejected container is. containerd 2.3.8
-/// and 2.4.3 ship NRI v0.12.5, which skips a closed plugin (containerd/nri#338): both creations are rejected.
-fn after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(worker: &Worker) {
-    if worker.cluster.runtime() == Runtime::Containerd {
+/// without an error when the call fails: the default validator counts it present once (D180). CRI-O before 1.38 ships
+/// such an NRI. Any request clears the closed plugin, even a new pod's `RunPodSandbox`: what gets through is a container
+/// created in a pod that already runs, as the kubelet's retry of a rejected container is. From NRI v0.12.5, which skips
+/// a closed plugin (containerd/nri#338), both creations are rejected (D243, D254).
+fn after_a_stop_the_first_container_in_a_running_pod_passes_below_nri_v0_12_5(worker: &Worker) {
+    if nri_from_v0_12_5(worker) {
         let first = stopped_creations(worker);
         assert!(
             first.replace('\\', "").contains(MISSING),
@@ -1414,17 +1431,17 @@ fn after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o(worker: &Wo
         .find(|first| first.len() == 64 && first.bytes().all(|b| b.is_ascii_hexdigit()));
     assert!(
         first.is_some(),
-        "CRI-O now rejects the first container created after the agent stops: its NRI drops a closed plugin before \
-         the validator counts it (containerd/nri#338, v0.12.5). Revisit D180, mark the gap closed for it in \
-         docs/operations.md § Break glass and docs/security.md, and assert the rejection here."
+        "CRI-O {} rejects the first container created after the agent stops: its NRI drops a closed plugin before \
+         the validator counts it (containerd/nri#338, v0.12.5). Lower D254's floor of CRI-O 1.38 to it.",
+        worker.cluster.release()
     );
 }
 
 /// Stalls the agent with `SIGSTOP` while a container is created in [`KUBE_PROXY`]'s pod, past the runtime's request
-/// timeout, 2 s. In `enforce` the agent's `Configure` asked NRI to fail such a request, and to close it: containerd
-/// 2.3.8 and 2.4.3, on NRI v0.12.5, reject the creation (`pkg/adaptation/plugin.go:957-983`, D198). The CRI-O releases
-/// pinned here ship an NRI before v0.12.4, which ignores the policy and creates the container.
-fn a_stalled_agent_fails_the_creation_on_containerd(worker: &Worker) {
+/// timeout, 2 s. In `enforce` the agent's `Configure` asked NRI to fail such a request, and to close it: from NRI
+/// v0.12.4 the runtime rejects the creation (`pkg/adaptation/plugin.go:957-983`, D198, D254). CRI-O before 1.38 ships
+/// an NRI before v0.12.4, which ignores the policy and creates the container.
+fn a_stalled_agent_fails_the_creation_from_nri_v0_12_4(worker: &Worker) {
     const STALLED: &str = "speculaire-e2e-stalled";
     let pid = worker
         .cluster
@@ -1447,7 +1464,7 @@ fn a_stalled_agent_fails_the_creation_on_containerd(worker: &Worker) {
     ));
     worker.cluster.wait_ready(&worker.node).unwrap();
     let created = created.trim();
-    if worker.cluster.runtime() == Runtime::Containerd {
+    if nri_from_v0_12_5(worker) {
         assert!(
             created.contains("failed to handle CreateContainer request"),
             "{created}"
@@ -1455,8 +1472,9 @@ fn a_stalled_agent_fails_the_creation_on_containerd(worker: &Worker) {
     } else {
         assert!(
             created.len() == 64 && created.bytes().all(|b| b.is_ascii_hexdigit()),
-            "CRI-O now rejects a creation its stalled agent does not answer: its NRI reads the failure policy \
-             (v0.12.4). Revisit D198 and assert the rejection here: {created}"
+            "CRI-O {} rejects a creation its stalled agent does not answer: its NRI reads the failure policy \
+             (v0.12.4). Lower D254's floor of CRI-O 1.38 to it: {created}",
+            worker.cluster.release()
         );
     }
 }

@@ -357,7 +357,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Revisit when:** CRI-O passes the requested name.
 
 
-## D180: NRI's required-plugin gap stays open until the runtimes ship NRI v0.12.5; the agent registers no stand-in plugin (amends D9, D54; amended by D198, D243)
+## D180: NRI's required-plugin gap stays open until the runtimes ship NRI v0.12.5; the agent registers no stand-in plugin (amends D9, D54; amended by D198, D243, D254)
 
 - **Decision:**
   - After the agent leaves NRI, by a stop or a kill, the first container created in a pod that already runs passes the runtime's required-plugin check. speculaire accepts that window and documents it (`docs/operations.md` § Break glass, `docs/security.md`). It does not register a throwaway plugin after leaving NRI or from `ExecStopPost`.
@@ -397,7 +397,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Cost:** a field the gate does not read is not validated: a request with a malformed environment, which prost refused, is decided. The runtime built it from its own state.
 - **Revisit when:** the gate reads a field outside the 10, or NRI renumbers one; or containerd prepares the container's snapshot after NRI's CreateContainer; or a dependency on the path, the metrics recorder above all, starts allocating per call: the guard names it.
 
-## D198: Once a pinned runtime ships NRI v0.12.4 or later, the agent answers `fail_request = true` in `enforce` (amends D9, D41, D54, D166, D180)
+## D198: Once a pinned runtime ships NRI v0.12.4 or later, the agent answers `fail_request = true` in `enforce` (amends D9, D41, D54, D166, D180; amended by D254)
 
 - **Decision:**
   - The agent answers `Configure` with `ConfigureResponse.failure_policy.fail_request = true` (containerd/nri#329, v0.12.4 `pkg/api/api.proto:182-220`) when `gate.mode` is `enforce`, and leaves it false in `audit`. `keep_connected` stays false: a timed-out agent is closed and registers again (D41).
@@ -438,9 +438,21 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Cost:** a 2.3 build patched to fill `Container.image` stays on `annotation`, with the gap of D15.
 - **Revisit when:** containerd backports `Container.image` to a 2.3 release.
 
-## D243: containerd 2.3.8 and 2.4.3 close the required-plugin gap; it stays open on CRI-O (amends D180)
+## D243: containerd 2.3.8 and 2.4.3 close the required-plugin gap; it stays open on CRI-O (amends D180; amended by D254)
 
 - **Decision:** the e2e matrix pins containerd 2.3.8 and 2.4.3, which ship NRI v0.12.5. The gate test, now `after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o`, asserts on containerd that the first container created in a running pod after the agent stops is rejected for the missing plugin, and on CRI-O that it passes, as D180 describes. `docs/security.md` and `docs/operations.md` § Break glass name the gap for CRI-O only.
 - **Because:** NRI v0.12.5 `CreateContainer` skips a plugin whose connection closed before adding it to the validation request (containerd/nri#338, v0.12.5 `pkg/adaptation/adaptation.go:357`). containerd v2.3.8 and v2.4.3 `go.mod` require `github.com/containerd/nri v0.12.5`. The CRI-O releases pinned ship v0.11.0 (1.35.10, 1.36.7) or v0.12.2 (1.37.2), as D180 measured.
 - **Revisit when:** a pinned CRI-O ships NRI v0.12.5: the CRI-O half of the test then fails.
 
+## D254: CRI-O from 1.38 closes the required-plugin gap and fails a stalled agent's creation (amends D180, D198, D243)
+
+- **Decision:**
+  - The gate counts CRI-O 1.38 and later with containerd 2.3.8 and 2.4.3: after the agent leaves NRI, the first container created in a running pod is rejected for the missing plugin, and under `enforce` a creation the agent does not answer fails. CRI-O 1.35 to 1.37 keep both gaps (D180, D198).
+  - The gate test reads the CRI-O version under test (`Cluster::release`, the release pinned or, on `main`, what `crictl version` reports, D249) and asserts the rejections from 1.38 on: `after_a_stop_the_first_container_in_a_running_pod_passes_below_nri_v0_12_5`, then `a_stalled_agent_fails_the_creation_from_nri_v0_12_4`, which no longer stops short on CRI-O's main.
+  - `docs/security.md` and `docs/operations.md` § Break glass, § Rejection reasons and the `speculaire_gate_seconds` alert name the gaps for CRI-O before 1.38 only.
+- **Because:**
+  - CRI-O's main at `2eb61527`, which names itself 1.38.0 (`internal/version/version.go:26`), requires `github.com/containerd/nri v0.12.5` (`go.mod:17`, cri-o/cri-o#10518): NRI skips a closed plugin (containerd/nri#338) and reads the failure policy (containerd/nri#329), as on containerd (D243).
+  - The test reads the runtime version, not the NRI one: CRI-O 1.35 and 1.36 announce no NRI version (D64), and the version is what `Cluster` already holds. A CRI-O 1.38 patch built on an older NRI is not expected; the test would report it.
+- **Measured:** on 2026-12-07, `just e2e-test crio main` with `SPECULAIRE_E2E_SUITE=gate`, on CRI-O's main at `2eb61527`, 1.38.0, arm64: the 8 gate tests pass, both rejections asserted, where D249's run stopped at the first.
+- **Cost:** none in the agent: it already asks for `fail_request` in `enforce` on every runtime (D198).
+- **Revisit when:** a CRI-O release before 1.38 backports NRI v0.12.5 (https://github.com/cri-o/cri-o/issues/10604): the test fails on it, and the floor moves down.
