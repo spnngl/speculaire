@@ -28,7 +28,7 @@ pub const LARGE_IMAGE: &str = "docker.io/library/nginx:alpine@sha256:7fc0fb4af7b
 /// The registry that serves the referrers API (D112).
 pub const REFERRERS_IMAGE: &str = "ghcr.io/project-zot/zot-minimal:v2.1.24@sha256:a28ce4b659c680e367de58595122805028b6d73b5487fb48c7219b46f6a82430";
 /// The image that signs and attests the test image (D112).
-pub const COSIGN_IMAGE: &str = "ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8";
+pub const COSIGN_IMAGE: &str = "ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769";
 
 /// The label of every container the suite starts.
 pub(crate) const LABEL: &str = "speculaire-e2e";
