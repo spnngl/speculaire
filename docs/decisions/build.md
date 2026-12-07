@@ -208,7 +208,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** pod authors choose registry hosts, so "a host from the registry config" was not bounded: a pod naming a new host would add series on every node. The `hosts.toml` tree is written by the admin.
 - **Revisit when:** admins need per-host numbers for hosts without a `hosts.toml` directory; the audit log (D37) already names them.
 
-## D57: One pinned toolchain, one build image, and `just dev` on macOS (amends D13, D19; amended by D58, D62, D116, D118, D125, D140, D246)
+## D57: One pinned toolchain, one build image, and `just dev` on macOS (amends D13, D19; amended by D58, D62, D116, D118, D125, D140, D246, D253)
 
 - **Decision:**
   - `rust-toolchain.toml` pins stable `1.99.1` with clippy and rustfmt; the justfile pins one nightly, for rustfmt (`rustfmt.toml` uses unstable options) and `-Z` flags, and RAPx its own (D140). `rust-version` is `1.95`, which `just msrv` checks.
@@ -1236,3 +1236,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Every `just musl` binary, in CI and e2e included, is 4 to 5 MB larger.
   - Release assets wait for a person to publish the draft, so a tag alone is no release.
 - **Revisit when:** a distribution or a user needs deb or rpm packages, GitHub's attestations leave the public-good Sigstore instance, or spnngl/images stops building speculaire.
+
+## D253: The build image caches downloaded crates, not the registry index (amends D57)
+
+- **Decision:** each `cargo install` of `build/Containerfile` keeps `/usr/local/cargo/registry` in a cache mount, with a tmpfs over its `index`, so every build fetches the index files it reads.
+- **Because:**
+  - A `cargo install` of several crates revalidates the cached index file of its first crate only: each crate gets a fresh source, and only the first is asked to update (`src/ops/cargo_install.rs:189,773-807`), while a sparse source not asked to update trusts its cached file (`src/sources/registry/http_remote.rs:461`), both at cargo `rust-1.99.0`. A version published after the cache mount last fetched a crate's file is then not found.
+  - Without the index, the cache mount still saves the downloads, the slow part; the index costs a few hundred small sparse requests.
+- **Measured:** on 2026-12-07, after #385's bump, the `dev` stage failed in 0.56 s, before any index update, with "could not find `cargo-hack` in registry `crates-io` with version `=0.6.47`", and the same for cargo-deny 0.22.3 and cargo-llvm-cov 0.9.4, published on 2026-12-03, 2026-12-03 and 2026-12-06; typos-cli 1.53.0, published on 2026-12-01, installed. With cargo 1.100.1 and a cached `cargo-hack` index file lacking 0.6.47 under an old ETag, `cargo install --locked just@1.59.0 cargo-hack@0.6.47` fails the same way, and `cargo install --locked cargo-hack@0.6.47 just@1.59.0` installs it. CI builds only the `build` and `profile` stages, on runners whose cache mounts start empty.
+- **Revisit when:** cargo updates the index for every crate of one `cargo install`.

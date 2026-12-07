@@ -21,7 +21,10 @@ RUN rustup component add clippy llvm-tools rustfmt
 ARG CARGO_AUDITABLE_VERSION=0.7.8
 # renovate: datasource=crate depName=rust-audit-info
 ARG RUST_AUDIT_INFO_VERSION=0.5.4
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+# The cache mount keeps the downloaded crates between builds; the index, on a tmpfs, starts empty each build. A
+# `cargo install` of several crates revalidates the cached index of the first one only, so it misses the newer versions
+# of the others (D253).
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=tmpfs,target=/usr/local/cargo/registry/index \
     cargo install --locked cargo-auditable@"$CARGO_AUDITABLE_VERSION" rust-audit-info@"$RUST_AUDIT_INFO_VERSION"
 
 # Constant time: mimalloc's `options.c` embeds `__DATE__` and `__TIME__`, which gcc takes from this variable (D46).
@@ -53,7 +56,7 @@ ARG CARGO_LLVM_COV_VERSION=0.9.4
 ARG CARGO_MUTANTS_VERSION=27.1.0
 # cargo-vet links zlib statically through libz-sys.
 RUN apk add --no-cache zlib-static
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=tmpfs,target=/usr/local/cargo/registry/index \
     cargo install --locked just@"$JUST_VERSION" taplo-cli@"$TAPLO_VERSION" typos-cli@"$TYPOS_VERSION" \
         cargo-shear@"$CARGO_SHEAR_VERSION" cargo-hack@"$CARGO_HACK_VERSION" cargo-deny@"$CARGO_DENY_VERSION" \
         cargo-vet@"$CARGO_VET_VERSION" cargo-nextest@"$CARGO_NEXTEST_VERSION" \
@@ -83,6 +86,6 @@ RUN rustup component add clippy llvm-tools rustfmt
 ARG INFERNO_VERSION=0.12.8
 # renovate: datasource=crate depName=rustfilt
 ARG RUSTFILT_VERSION=0.2.2
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=tmpfs,target=/usr/local/cargo/registry/index \
     cargo install --locked inferno@"$INFERNO_VERSION" rustfilt@"$RUSTFILT_VERSION"
 WORKDIR /src
