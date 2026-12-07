@@ -173,7 +173,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** its fourth run, on 2026-12-05, from v0.1.3 (`34ea0590`) and its released binary: the same nodes, sets and rounds. Speculaire over Spegel, geometric mean of the pooled p50 1.05, of p95 1.00. Create p50 within 3% of Spegel's, 100MB-4's 2.54 s against 2.92; update p50 0.14–0.73 s against 0.13–0.69 s, 100MB-4's 0.69 s against 0.50. CPU per set 0.25 / 0.15 / 0.68 / 0.54 s against Spegel's 0.23 / 0.29 / 0.42 / 0.47: the 100 MB sets cost 22–24% less than in the third run, a peer's blob now streamed to containerd as it arrives (D244), and still 1.15–1.6 times Spegel's. Peak `anon` 21.9 MiB against 14.9, `file` 5.9 against 31.6, down from 105.8 since nothing is staged; gate p99 324 ms. The bar is missed on p50 (updates of 10MB-1 1.09×, 10MB-4 1.08×, 100MB-4 1.36×), p95 (100MB-1 create 1.14×, 10MB-1 update 1.051×), CPU (10MB-1 by 0.02 s, the 100 MB sets) and memory.
 - **Revisit when:** `spegel-org/benchmark` stops being maintained; then fork it into `bench/`.
 
-## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247)
+## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251)
 
 - **Decision:**
   - **Versions:** SemVer. Releases stay `0.x` until the gate ships `enforce`; in `0.x`, a breaking change bumps the minor. A breaking change is one that removes or renames a setting, a CLI command or flag, or a metric, or drops a protocol version or a containerd minor.
@@ -1188,3 +1188,24 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-06, Renovate 45.16.2 run locally on `01ab1c39` (`--platform=local --dry-run=lookup`) extracts `ghcr.io/spnngl/images/speculaire` at 0.1.3 from `e2e/src/node.rs` through the regex manager of the e2e images, and proposes a digest update: spnngl/images has pushed the tag `0.1.3` again, as index `sha256:c4ad3b3b…` in place of the pinned `sha256:b4b3aed4…`. `just ci-streak` on that day: advisories, fuzz, load and scale 7 of 7; bench and e2e-nightly 6 of 7 (a tool download's HTTP 500, and #369, closed by #378); rapx 3 of 7, weekly since 2026-11-16; codeql 0 of 3.
 - **Cost:** a weekly workflow reaches 7 runs in 7 weeks, and a new scheduled workflow, as `pins.yml` (D246) or `next-runtimes.yml` (D249), holds the streak until it has run 7 times.
 - **Revisit when:** Renovate's app covers this repository: Renovate then opens the pull request that moves `PREVIOUS`, and the step by hand of D228 and D239 goes.
+
+## D251: 0.x until the user calls 1.0; additions are not breaking, a deprecated name lasts two minors (amends D40)
+
+- **Decision:**
+  - **Versions** (replaces D40's trigger, "until the gate ships `enforce`"): releases stay `0.x` with no trigger; 1.0 is the user's call, taken in a later decision. In `0.x` a breaking change bumps the minor and its commit subject is marked `!`; a patch release never breaks.
+  - **Additions** are not breaking: a new config key or table, metric, label value, audit field, `verify --json` field or protobuf field. A new label on an existing metric is breaking: it splits each of the metric's series.
+  - **Deprecation:** a config key, CLI flag or metric that is renamed or removed keeps working under its old name. The agent warns once per load, at startup and at each reload, naming the old name and its replacement; `check-config` prints a `deprecated:` line for each and exits 0; the release notes list it. A name deprecated in 0.N may be removed, as a breaking change, from 0.N+2. A renamed metric is emitted under both names until then. Every other surface, audit fields and reason texts among them, changes outright, marked `!`.
+  - **Fixes,** security ones included, go to the latest minor release only, as in D40.
+  - **Surfaces:** what "breaking" covers is D40's list (settings, CLI commands and flags, metrics, a dropped protocol version, a dropped containerd, CRI-O or Kubernetes minor per D63) until `docs/compatibility.md` exists.
+  - D40's containerd, upgrade-order and vulnerabilities bullets stand, and D63's support window.
+- **Because:**
+  - The user chose it on 2026-12-06: speculaire stays `0.x` longer, and 1.0 has no date. The gate has shipped `enforce` (D174, D198), so D40's trigger no longer named a future event.
+  - SemVer leaves `0.x` without rules, and Cargo's caret takes each `0.x` minor as incompatible: the minor is where a break can go, the patch where none can. `!` makes each break findable in the history (AGENTS.md).
+  - A reader of an addition skips what it does not know: an older agent ignores a newer key (D241), protobuf skips unknown fields, a dashboard never asks for a new metric. A new label ends the metric's series and starts others, which breaks queries and alerts that match the old label set.
+  - One full minor between the release that warns and the one that removes lets every node run a version that warns before the name goes.
+  - `check-config` exits 0 on a deprecated name because the name still works; D241's exit 1 stays for a key the version does not use at all. Emitting both metric names lets dashboards and alerts move before the old name goes.
+  - An alias for an audit field or a reason text would double each event or reason; their readers are log pipelines that the release notes and `!` reach.
+- **Cost:**
+  - Each rename carries an alias, its warning and its `check-config` line in the agent for two minors. No alias exists yet: the first rename brings the code.
+  - A renamed metric doubles its series until the old name is removed.
+- **Revisit when:** the user decides on 1.0, or a user needs a deprecated name kept past 0.N+2.
