@@ -26,7 +26,7 @@ pub const PROXY_IMAGE: &str = "docker.io/library/python:3.14-alpine@sha256:5862d
 /// An image of about 25 MB in seven layers, for the pulls that need bytes.
 pub const LARGE_IMAGE: &str = "docker.io/library/nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae";
 /// The registry that serves the referrers API (D112).
-pub const REFERRERS_IMAGE: &str = "ghcr.io/project-zot/zot-minimal:v2.1.23@sha256:59cb5740832970818903c5ce104425762664c7880835ee566506aad397cd3458";
+pub const REFERRERS_IMAGE: &str = "ghcr.io/project-zot/zot-minimal:v2.1.24@sha256:a28ce4b659c680e367de58595122805028b6d73b5487fb48c7219b46f6a82430";
 /// The image that signs and attests the test image (D112).
 pub const COSIGN_IMAGE: &str = "ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8";
 
