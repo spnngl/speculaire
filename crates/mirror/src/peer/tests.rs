@@ -773,6 +773,9 @@ async fn a_link_takes_requests_until_idle_for_10_s_or_until_the_identity_loads_a
     )
     .await;
     let mut sender = test.client("node-c").await;
+    // Taken before the last answer, which starts the link's idle timer, so the bound below holds however late the
+    // clock pauses.
+    let idle = tokio::time::Instant::now();
     // Each body ends its upload: the cap of 1 counts requests, not links (D100).
     for _ in 0..2 {
         assert_eq!(
@@ -781,7 +784,6 @@ async fn a_link_takes_requests_until_idle_for_10_s_or_until_the_identity_loads_a
         );
     }
     tokio::time::pause();
-    let idle = tokio::time::Instant::now();
     tokio::time::timeout(Duration::from_secs(60), async {
         while !sender.is_closed() {
             tokio::time::sleep(Duration::from_millis(100)).await;
