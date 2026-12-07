@@ -65,7 +65,7 @@ e2e_chart := "${SPECULAIRE_CHART:-" + e2e_dir / "charts-" + chart_rev / "charts/
 # renovate: datasource=github-releases depName=spegel-org/benchmark
 benchmark_version := "0.0.7"
 # renovate: datasource=github-releases depName=spegel-org/spegel
-spegel_version := "0.8.1"
+spegel_version := "0.8.2"
 # renovate: datasource=docker depName=docker.io/library/debian
 bench_node := "trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 bench_dir := justfile_directory() / "target/bench-tools"
