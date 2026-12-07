@@ -1175,7 +1175,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - CRI-O's main at `2eb61527`, version 1.38.0 on NRI v0.12.5: every suite but `gate` passes. `gate` fails on D180's tripwire, `gate.rs:1415`: its NRI drops a closed plugin before the validator counts it (containerd/nri#338), and the first container created after the agent stops is rejected. The upstream fix closes D180's gap on CRI-O; the steps after the tripwire, D198's among them, did not run.
 - **Revisit when:** containerd publishes builds of main, or a break on one architecture alone gets past this run to a release.
 
-## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27; amended by D256)
+## D250: Scheduled workflows pass 7 runs in a row before a minor release; CodeQL is GitHub's default setup (amends D27; amended by D256, D257)
 
 - **Decision:**
   - `just ci-streak` lists the last 7 scheduled runs on `main` of each workflow with a schedule, and fails unless all 7 of each passed. It runs by hand before a minor release; no workflow runs it.
@@ -1245,6 +1245,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Without the index, the cache mount still saves the downloads, the slow part; the index costs a few hundred small sparse requests.
 - **Measured:** on 2026-12-07, after #385's bump, the `dev` stage failed in 0.56 s, before any index update, with "could not find `cargo-hack` in registry `crates-io` with version `=0.6.47`", and the same for cargo-deny 0.22.3 and cargo-llvm-cov 0.9.4, published on 2026-12-03, 2026-12-03 and 2026-12-06; typos-cli 1.53.0, published on 2026-12-01, installed. With cargo 1.100.1 and a cached `cargo-hack` index file lacking 0.6.47 under an old ETag, `cargo install --locked just@1.59.0 cargo-hack@0.6.47` fails the same way, and `cargo install --locked cargo-hack@0.6.47 just@1.59.0` installs it. CI builds only the `build` and `profile` stages, on runners whose cache mounts start empty.
 - **Revisit when:** cargo updates the index for every crate of one `cargo install`.
+
 ## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250)
 
 - **Decision:**
@@ -1258,3 +1259,11 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-07 the dashboard lists every pin pins.sh read but bench.yml's binfmt, outside the image manager's files until now. Renovate 45.6.6 run locally on this change (`--platform=local --dry-run=lookup`) extracts the justfile's 16 pins, `PREVIOUS` with its digest update to `sha256:c4ad3b3b…`, and binfmt at `qemu-v10.2.3`, the newest; without the regex versioning, Renovate skipped binfmt's tag as unversioned.
 - **Cost:** an automerged update under `.github/` reaches `main`, `release.yml` included, without a review (`docs/security.md`).
 - **Revisit when:** Renovate stops running here, or its pull requests sit unmerged for a month.
+
+## D257: `just ci-streak` asks a weekly workflow for its last 3 scheduled runs, a daily one for 7 (amends D250)
+
+- **Decision:** `just ci-streak` reads each scheduled workflow's crons. A workflow whose every cron names a day of the week, today `next-runtimes.yml` and `rapx.yml`, passes when its last 3 scheduled runs on `main` passed; any other, the daily ones, when its last 7 did.
+- **Because:** the user, on 2026-12-07: 7 runs of a weekly workflow take 7 weeks, longer than the gap between minors, and a new weekly workflow would hold every release that long (D250's cost).
+- **Measured:** on 2026-12-08, `just ci-streak` prints advisories, fuzz, load and scale 7 of 7, bench and e2e-nightly 6 of 7, rapx 3 of 3, and next-runtimes 0 of 3, not yet scheduled on `main`.
+- **Cost:** 3 weeks of green is a shorter record for the workflows that run least: a flake there shows less often.
+- **Revisit when:** a workflow runs on another period, monthly or hourly: the recipe knows only weekly and daily.

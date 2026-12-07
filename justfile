@@ -228,8 +228,8 @@ mutants-stale:
     done <<< "$globs"
     exit "$stale"
 
-# The last 7 scheduled runs on `main` of each workflow with a schedule, failing unless all 7 of each passed (D250). Run
-# by hand before a minor release; needs `gh`, logged in.
+# The last scheduled runs on `main` of each workflow with a schedule, 7 of a daily one and 3 of a weekly one, failing
+# unless all of each passed (D250, D257). Run by hand before a minor release; needs `gh`, logged in.
 ci-streak:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -237,12 +237,15 @@ ci-streak:
     for file in .github/workflows/*.yml; do
         grep -q '^  schedule:' "$file" || continue
         workflow="$(basename "$file")"
-        runs="$(gh run list --workflow "$workflow" --event schedule --branch main --limit 7 --json createdAt,status,conclusion,url \
+        # Weekly when every cron names a day of the week.
+        need=7
+        sed -n 's/^ *- cron: "\(.*\)"$/\1/p' "$file" | awk '$5 == "*" { daily = 1 } END { exit daily }' && need=3
+        runs="$(gh run list --workflow "$workflow" --event schedule --branch main --limit "$need" --json createdAt,status,conclusion,url \
             --jq '.[] | "  \(.createdAt) \(if .conclusion == "" then .status else .conclusion end) \(.url)"')"
         green="$(grep -c ' success ' <<< "$runs" || true)"
-        echo "$workflow: $green of 7 green"
+        echo "$workflow: $green of $need green"
         [[ -z "$runs" ]] || echo "$runs"
-        [[ "$green" == 7 ]] || short=1
+        [[ "$green" == "$need" ]] || short=1
     done
     exit "$short"
 
