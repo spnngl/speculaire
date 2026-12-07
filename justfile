@@ -40,7 +40,7 @@ kind_version := "0.33.0"
 kubectl_version := "1.37.3"
 # The helm that installs the chart in DaemonSet mode (D208) and Spegel for the bench (D106).
 # renovate: datasource=github-releases depName=helm/helm
-helm_version := "4.3.2"
+helm_version := "4.3.3"
 # The commit of spnngl/charts' main whose `charts/speculaire` an e2e cluster in DaemonSet mode installs (D208).
 chart_rev := "235b8e5077ba83d1e98d48da96f069af2fb274b8"
 # The reflectors' load balancer of an e2e cluster (D94): the Envoy release kind v0.33.0 runs in front of its API servers.
