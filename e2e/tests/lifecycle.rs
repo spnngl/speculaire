@@ -1,4 +1,4 @@
-//! The chart's upgrade and uninstall (D212), the pod twins of the package's removal and reinstall in `operations.rs`.
+//! The chart's upgrade and uninstall (D212), the pod twins of the unit's removal and reinstall in `operations.rs`.
 //!
 //! In order, on the release `just e2e-up` installed: an upgrade of `reflector.image.tag` alone rolls the reflectors
 //! alone; an uninstall while the second worker's runtime requires `speculaire` fails, naming the node and the key, and

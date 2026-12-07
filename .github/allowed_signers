@@ -1,0 +1,2 @@
+# The SSH keys that sign this repository's `v` tags (D252): release.yml checks a tag against main's copy.
+lola.2lannoy@gmail.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKLMVZxlVZT8zyxRVeiwGqcoESky+J9WijPMhTrmvRqe
