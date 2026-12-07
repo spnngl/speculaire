@@ -479,7 +479,9 @@ conformance:
         -v "speculaire-go-build-{{ arch() }}:/root/.cache/go-build" "$golang" sh /conformance/run.sh
 
 # The binary embeds its dependency list through cargo-auditable (D13, D46); the recipe fails unless it is static-pie
-# and carries that list. Volumes speculaire-registry and speculaire-musl-<arch> keep the registry and the build.
+# and carries that list. `cargo rustc` passes `-C strip=debuginfo` to the final link only, outside the crates' hashes:
+# the symbol table stays for profilers (D237), and the binary is the release asset and the binary of spnngl/images's
+# image, byte for byte (D252). Volumes speculaire-registry and speculaire-musl-<arch> keep the registry and the build.
 # Build the static-PIE musl binary into target/musl/<target>/speculaire: just musl aarch64-unknown-linux-musl
 musl target:
     #!/usr/bin/env bash
@@ -493,11 +495,35 @@ musl target:
     {{ container }} run --rm -v "$(pwd):/src:ro" -v "$(pwd)/target/musl/{{ target }}:/out" \
         -v speculaire-registry:/usr/local/cargo/registry -v "speculaire-musl-{{ arch() }}:/target" \
         -e CARGO_TARGET_DIR=/target localhost/speculaire-build \
-        sh -c 'cargo auditable build --release --locked --target "$1" -p speculaire \
+        sh -c 'cargo auditable rustc --release --locked --target "$1" -p speculaire -- -C strip=debuginfo \
             && cp "/target/$1/release/speculaire" /out/ \
             && rust-audit-info /out/speculaire | grep -q "\"name\":\"speculaire\"" \
             && file /out/speculaire | tee /dev/stderr | grep -q "static-pie linked"' \
         sh "{{ target }}"
+
+# Checks a release's assets (D252): SHA256SUMS, the build provenance of release.yml on each file, and each binary
+# against `/usr/bin/speculaire` of spnngl/images's image of that version, per platform. Needs gh and the container
+# engine. Check the assets of a release: just release-check 0.2.0
+release-check version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="target/release-check/{{ version }}"
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    gh release download "v{{ version }}" --repo spnngl/speculaire --dir "$dir"
+    (cd "$dir" && sha256sum -c SHA256SUMS)
+    for asset in "$dir"/*; do
+        gh attestation verify "$asset" --repo spnngl/speculaire \
+            --signer-workflow spnngl/speculaire/.github/workflows/release.yml --source-ref "refs/tags/v{{ version }}"
+    done
+    for platform in amd64:x86_64 arm64:aarch64; do
+        image="$dir/image-${platform%%:*}"
+        id="$({{ container }} create --platform "linux/${platform%%:*}" "ghcr.io/spnngl/images/speculaire:{{ version }}")"
+        {{ container }} cp "$id:/usr/bin/speculaire" "$image"
+        {{ container }} rm "$id" > /dev/null
+        cmp "$image" "$dir/speculaire-{{ version }}-${platform#*:}-unknown-linux-musl"
+        echo "${platform%%:*}: the image's binary is the release's"
+    done
 
 # D33's load against one reflector (D104): the musl `speculaire` and `speculaire-loadgen`, in the build image with the
 # open-files limit raised and every local port open to the agents' connections; a missed target fails. Arguments go to
@@ -702,7 +728,7 @@ e2e-up runtime version kubernetes="": e2e-tools
     grep -q '^trusted_root = ' "$agent_config"
     grep -q '^url = ' "$agent_config"
     grep -q '^members = ' "$agent_config"
-    # The packages' paths: the binary, the unit and the config (D69). The suites run the binary on the nodes in both
+    # The paths of an install from the release's assets: the binary, the unit and the config (D69, D252). The suites run the binary on the nodes in both
     # installs; the chart's pods read the node's config (`config.source: host`).
     for node in $(kind get nodes --name "$cluster"); do
         docker cp "$bin" "$node:/usr/bin/speculaire"

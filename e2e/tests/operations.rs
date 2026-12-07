@@ -2,7 +2,7 @@
 //! on `enforce`, then § Break glass steps 1 to 3, each checked for the result the document states.
 //!
 //! The control-plane node holds the static pods that the toleration annotation is for. Copying the binary and the unit
-//! back stands for installing the package, which is not built yet; the agent's config stays, as the package's would.
+//! back stands for installing them from the release's assets; the agent's config stays.
 //! The node is put back as `just e2e-up` left it, even when a step fails. On the IPv4 pass only: nothing in it depends
 //! on the family.
 #![expect(
@@ -24,7 +24,7 @@ const CRIO_VALIDATOR: &str = "/etc/crio/crio.conf.d/90-validator.conf";
 const SCHEDULER: &str = "/etc/kubernetes/manifests/kube-scheduler.yaml";
 /// The toleration annotation the suite picks (§ Before turning on `enforce` step 3).
 const TOLERATE: &str = "speculaire.e2e/tolerate-missing-plugins";
-/// Where the suite keeps the package's files while they are away, and the originals of the files it edits.
+/// Where the suite keeps the binary and the unit while they are away, and the originals of the files it edits.
 const KEPT: &str = "/root/speculaire-e2e-operations";
 /// The label of the suite's pods.
 const LABEL: &str = "speculaire-e2e=operations";
@@ -176,7 +176,7 @@ impl Node {
     }
 }
 
-/// Puts the node back as `just e2e-up` left it once dropped: the package's files, the agent's state and config, the
+/// Puts the node back as `just e2e-up` left it once dropped: the binary and the unit, the agent's state and config, the
 /// runtime's config and the static pod's manifest, with the agent configured and running.
 struct Restore<'a>(&'a Node);
 
@@ -271,9 +271,9 @@ fn the_operations_guide_from_install_to_break_glass_gives_each_stated_result() {
     lap("restored");
 }
 
-/// § Install, from a node where the package is not installed nor `configure` run.
+/// § Install, from a node without the binary, the unit or `configure`'s entries.
 fn install(node: &Node) {
-    // The agent's state is kept for the later suites; its config stays, as the package's would.
+    // The agent's state is kept for the later suites, and its config too.
     node.cluster.scrape(&node.name).unwrap();
     node.sh(&format!(
         "systemctl disable --now speculaire && speculaire unconfigure >/dev/null && \
@@ -281,7 +281,7 @@ fn install(node: &Node) {
          mv /var/lib/speculaire {KEPT}/lib && {{ test ! -e /run/speculaire || mv /run/speculaire {KEPT}/run; }} && systemctl daemon-reload"
     ));
 
-    // Step 1: the package does not touch the runtime's config.
+    // Step 1: installing the binary and the unit does not touch the runtime's config.
     let untouched = node.files(node.runtime_config());
     node.sh(&format!(
         "install -m 0755 {KEPT}/package/speculaire /usr/bin/speculaire && \

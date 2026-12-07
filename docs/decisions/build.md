@@ -73,7 +73,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - We port parts of containerd and NRI (D9, D17, D29), and Apache-2.0 §4 requires keeping their notices.
 - **Revisit when:** —
 
-## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250)
+## D27: CI and release copy dedens' conventions (amended by D48, D58, D59, D63, D71, D72, D74, D75, D76, D77, D97, D104, D157, D194, D197, D246, D250, D252)
 
 - **Decision:**
   - **Workflow:**
@@ -113,7 +113,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Measured in CI** (M0 spike workflow, run 42925541544): the same harness, with spikes 01 and 04, passes on `ubuntu-26.04` and `ubuntu-26.04-arm` against containerd 2.3.7 and 2.4.2, with Docker 29.4.2, 4 CPUs and 15 GiB per runner, in 5 to 7 minutes per leg including the Rust build. Each leg pulls about 8 Docker Hub images anonymously without hitting a rate limit.
 - **Revisit when:** —
 
-## D28: Dogfood: releases carry what the gate checks (amended by D157, D194, D199)
+## D28: Dogfood: releases carry what the gate checks (amended by D157, D194, D199, D252)
 
 - **Decision:**
   - Each release image gets SLSA build provenance (`attest-build-provenance`) and an SPDX SBOM (`syft`, which reads the `cargo auditable` data) attached with `actions/attest-sbom`.
@@ -848,7 +848,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** the kubelet runs image collection on demand, or CI's per-leg limit rises above 25 minutes.
 
 
-## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213, D228)
+## D194: speculaire's own image is a development image, unsigned; users run the one spnngl/images builds (amends D27, D28, D157; amended by D199, D213, D228, D252)
 
 - **Decision:**
   - `image.yml`, formerly `release.yml`, runs on a `workflow_dispatch` from any branch. It builds the index of D157 and pushes it as `ghcr.io/spnngl/speculaire:dev-<commit sha>`, for development and tests only.
@@ -998,7 +998,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a dispatched bench takes 35 minutes per job instead of 20.
 - **Revisit when:** the kind tier needs to resolve 5% (D35's bar): more samples per round need more workers, or a registry in the cluster in place of `ghcr.io`.
 
-## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213; amended by D239)
+## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213; amended by D239, D252)
 
 - **Decision:**
   - **Release:** a release is an annotated `v<version>` tag on a commit of `main` plus a GitHub release with notes: what the version does, the runtimes it supports and its known limits. Nothing is built or published here (D194). v0.1.0, on the merge commit of this decision, is the first.
@@ -1026,7 +1026,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Because:** every milestone is done, yet `speculaire_artifact_fetches_total` and `speculaire_artifact_store_bytes` kept their `M4` cell after M4 built them, so neither test covered them. A mark that must be removed by hand hides a metric from both tests when forgotten. A metric's labels are agreed in its decision before the code, which the catalog only repeats.
 - **Revisit when:** —
 
-## D230: No profiler in the agent; node profiles come from perf or an eBPF profiler (amends D116; amended by D237)
+## D230: No profiler in the agent; node profiles come from perf or an eBPF profiler (amends D116; amended by D237, D252)
 
 - **Decision:**
   - The agent links no profiler and serves no `/debug/pprof`. A node's CPU profile comes from outside the process, through the frame pointers D116 keeps: `perf record --call-graph fp -p <pid>`, or a continuous eBPF profiler such as Parca Agent or Grafana Alloy's `pyroscope.ebpf` (`docs/operations.md` § Profiling).
@@ -1209,3 +1209,30 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Each rename carries an alias, its warning and its `check-config` line in the agent for two minors. No alias exists yet: the first rename brings the code.
   - A renamed metric doubles its series until the old name is removed.
 - **Revisit when:** the user decides on 1.0, or a user needs a deprecated name kept past 0.N+2.
+
+## D252: A signed `v` tag attaches the static binaries, the unit and `SHA256SUMS`, each with build provenance, to its GitHub release (amends D27, D28, D32, D55, D194, D228, D230)
+
+- **Decision:**
+  - **Workflow:** `release.yml` runs on each `v*` tag push, and on a dispatch naming a tag, which checks and builds and publishes nothing.
+    - `signature`: the tag verifies (`git tag -v`) against `.github/allowed_signers` as `main` has it, the maintainer's SSH key, and its commit is on `main`.
+    - `build`: `just musl` at the tag, on the amd64 and arm64 runners as `ci` (D58); the binary must print the tag's version.
+    - `publish`, on a tag push once both pass, alone with `contents: write`, `id-token: write` and `attestations: write`: `speculaire-<version>-<target>` for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, `speculaire.service` and `SHA256SUMS`, each attested by `actions/attest-build-provenance`, on a draft release (`gh release create --draft --verify-tag`). The maintainer writes the notes and publishes it.
+  - **Binary:** `just musl` builds as spnngl/images does, `cargo auditable rustc ... -- -C strip=debuginfo`: the symbol table stays. A release binary is then the image's `/usr/bin/speculaire` byte for byte. `just release-check <version>` downloads the assets, checks `SHA256SUMS` and each file's provenance, and compares each binary with the image's of its platform.
+  - **Install:** the unit installs from these assets (`docs/operations.md` § Install); removal is `speculaire unconfigure`, then deleting the binary and the unit by hand.
+  - **Dropped:** D27's reproducible double build, nfpm deb and rpm, tarballs and image of the release, and D32's removal scripts. The dependency list `cargo auditable` embeds is the binary's SBOM; none ships beside it.
+  - `image.yml` stays the development image (D194). The image users run stays spnngl/images's, and the chart spnngl/charts's.
+- **Because:**
+  - A node without Kubernetes, or that runs the agent under systemd, needs a binary it can check without building it.
+  - The signed tag ties a release to the maintainer and `main` to the code reviewed; the provenance ties each file to `release.yml` at that tag. Read from `main`, the signers cannot be changed by the tag itself.
+  - One binary in two places, the release and the image, is checked by one `sha256sum`; a stripped asset would need a reading of both binaries' sections to match the image.
+  - `.symtab` and `.strtab` are not loaded, so the symbol table costs disk, not memory, and a profiler names the agent's functions on every install (D230, D237).
+  - Packages need a maintainer per distribution and tests per package format; no user asked for them.
+- **Measured:** v0.1.3.
+  - The image's binaries, `ghcr.io/spnngl/images/speculaire:0.1.3` (`sha256:c4ad3b3b72d34b4b592a0cdb7f3e3282752346fcb3efdc477516ac3bb9fde4fb`), differ from `ci`'s `just musl` artifacts of the tag's commit (run 47566225424) by their symbol table and build ID only: equal once both are `strip --strip-all` and lose `.note.gnu.build-id`. x86_64 24.9 against 20.7 MB, aarch64 23.2 against 17.8 MB.
+  - The new `just musl` command on `v0.1.3`'s tree, in the build image on arm64 (Docker Desktop), gives the image's aarch64 binary byte for byte: SHA-256 `21d841fbce7107ab018099956ef31e6c81ed21e2c402857b96645ce40fb341b1`. x86_64 was not built locally; its strip comparison above holds, and `release.yml`'s first run shows it.
+  - `git tag -v`: v0.1.3, unsigned, fails with `error: no signature found`; a tag signed by the listed key passes; one signed by another key fails with `No principal matched.`
+- **Cost:**
+  - Each release needs the maintainer's SSH key, and a new signer a change on `main`.
+  - Every `just musl` binary, in CI and e2e included, is 4 to 5 MB larger.
+  - Release assets wait for a person to publish the draft, so a tag alone is no release.
+- **Revisit when:** a distribution or a user needs deb or rpm packages, GitHub's attestations leave the public-good Sigstore instance, or spnngl/images stops building speculaire.

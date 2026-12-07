@@ -5,7 +5,7 @@ set -euo pipefail
 if systemctl cat speculaire.service >/dev/null 2>&1; then
     systemctl disable --now speculaire.service >/dev/null 2>&1
 fi
-# The bench's install, in /opt/bin (D236), or the packages' one, which `just e2e-up` makes (D69): both configure the
+# The bench's install, in /opt/bin (D236), or the release assets' one, which `just e2e-up` makes (D69): both configure the
 # same entries.
 for bin in /opt/bin/speculaire /usr/bin/speculaire; do
     if [[ -x "$bin" ]]; then
