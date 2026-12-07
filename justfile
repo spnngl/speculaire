@@ -15,7 +15,7 @@ rapx_rev := "8d9d0a2f0389f48891b9e8bd3321a70a932e2e90"
 container := env("SPECULAIRE_CONTAINER", "docker")
 
 # The e2e pins (D27, D59, D63): one release per supported runtime minor (D40), one node image per Kubernetes minor
-# kind ships, kind, and the kubectl of the newest node image. pins.yml reports a pin behind its minor's newest (D246).
+# kind ships, kind, and the kubectl of the newest node image. Renovate moves each pin within its minor.
 # renovate: datasource=github-releases depName=containerd/containerd
 containerd_2_3 := "2.3.8"
 # renovate: datasource=github-releases depName=containerd/containerd
