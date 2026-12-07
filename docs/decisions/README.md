@@ -47,7 +47,7 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D37 [agent](agent.md): logs through `tracing` to journald or JSON, default `warn`; an audit log of gate decisions and verdict changes, off by default; secrets never logged (amends D30; amended by D52, D116, D173, D211, D233)
 - D38 [verification](verification.md): upstream `429` pauses discovery to that host until `Retry-After`; fallback and `.sig` tags are probed with `HEAD` (amends D20; amended by D43, D128)
 - D39 [agent](agent.md): shutdown withdraws from reflectors, drains for 10 s, saves the cache, and leaves NRI last (amended by D69, D103, D177, D188)
-- D40 [build](build.md): SemVer, `0.x` until `enforce` ships; fixes for the latest minor only; containerd minors from 2.3 while upstream supports them (amended by D63, D197, D212, D247)
+- D40 [build](build.md): SemVer, `0.x` until `enforce` ships; fixes for the latest minor only; containerd minors from 2.3 while upstream supports them (amended by D63, D197, D212, D247, D251)
 - D41 [gate](gate.md): `gate.wait` stays under half of containerd's `plugin_request_timeout`; a closed NRI connection re-registers at once (amended by D64, D168, D198)
 - D42 [agent](agent.md): `/metrics`, `/readyz` and `/livez` listen on `metrics.address`, port 7482, plain HTTP (amended by D45, D237)
 - D43 [verification](verification.md): attestations count only as Sigstore bundles found as OCI referrers; `.att` tags and private GitHub attestations are not supported; `.sig` stays (amends D8, D38; amended by D49, D145, D149)
@@ -260,3 +260,4 @@ Open questions: [`docs/TODECIDE.md`](../TODECIDE.md).
 - D248 [agent](agent.md): `docs/configuration.md` explains every key by task, writing no default but the reference's, and `docs/policy.md` the policy file, each example checked by a test; `check-config --no-node` checks the files without the node, for CI and the chart (amends D30, D47, D142, D241)
 - D249 [build](build.md): `next-runtimes.yml` runs the unit install's suites weekly on containerd's and CRI-O's main, on the newest Kubernetes, x86_64, outside `required`; `just e2e <runtime> main` with `SPECULAIRE_E2E_COMMIT` (amends D63, D113)
 - D250 [build](build.md): `just ci-streak`, run by hand before a minor, fails unless the last 7 scheduled runs of each scheduled workflow passed; CodeQL is GitHub's default setup, `codeql.yml` is gone; `PREVIOUS` moves by hand until Renovate's app covers the repository (amends D27)
+- D251 [build](build.md): `0.x` until the user calls 1.0; a minor may break, marked `!`, a patch never; additions are not breaking, a new label on a metric is; a renamed or removed key, flag or metric keeps its old name with a warning and a `deprecated:` line from `check-config`, removable from 0.N+2 (amends D40)
