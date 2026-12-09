@@ -10,6 +10,9 @@
 //!
 //! A root the mirror was asked for before any runtime lists it is marked in `<dir>/fetched/<alg>/<hex>`, which holds
 //! the time of the fetch in seconds since the epoch: a collection keeps it for a grace from then (D153).
+//!
+//! `<dir>/VERSION` names the format of these files. A start that finds a format it does not know, which only a later
+//! version writes, empties the store, whose content the node fetches again, and counts it (D262).
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -83,6 +86,14 @@ pub enum Error {
 
 /// How many blobs a follower of the store may fall behind before it lists them again.
 const BACKLOG: usize = 1024;
+
+/// The format of the store's files, which `<dir>/VERSION` holds; a store without the file is the first, as 0.1 wrote
+/// it (D262). A change a version reads only with new code gets the next.
+const FORMAT: u32 = 1;
+/// The file holding [`FORMAT`].
+const FORMAT_FILE: &str = "VERSION";
+/// The parts of the store an unknown format empties.
+const PARTS: [&str; 3] = ["blobs", "roots", "fetched"];
 
 /// The artifact store below one directory.
 #[derive(Debug)]
@@ -186,19 +197,29 @@ impl Drop for Collecting<'_> {
 
 impl Store {
     /// Opens the store below `directory`, creating it, deletes what an earlier run left half written, and reads the
-    /// records; one that is no record is logged and left out, and discovery writes it again.
+    /// records; one that is no record is logged and left out, and discovery writes it again. A store of a format this
+    /// version does not know, which only a later version writes, is emptied (D262).
     ///
     /// # Errors
     ///
-    /// When a directory cannot be created or read.
+    /// When a directory cannot be created, read or emptied, or the format cannot be read or written.
     pub fn open(directory: impl Into<PathBuf>) -> Result<Self, Error> {
         let directory = directory.into();
         let tmp = directory.join("tmp");
         // Best effort: a part left behind only takes room, and creating `tmp` below reports a directory it cannot use.
         let _ = std::fs::remove_dir_all(&tmp);
-        for name in ["tmp", "blobs", "roots", "fetched"] {
+        let load = check_format(&directory)?;
+        for name in std::iter::once("tmp").chain(PARTS) {
             let path = directory.join(name);
             std::fs::create_dir_all(&path).map_err(|e| io_error(&path, e))?;
+        }
+        // Written last, so that a start stopped while it empties the store empties it again.
+        let path = tmp.join(FORMAT_FILE);
+        std::fs::write(&path, format!("{FORMAT}\n")).map_err(|e| io_error(&path, e))?;
+        let to = directory.join(FORMAT_FILE);
+        std::fs::rename(&path, &to).map_err(|e| io_error(&to, e))?;
+        if let Some(load) = load {
+            metrics::store_loaded(load);
         }
         let bytes = size_below(&directory.join("blobs"))?;
         metrics::store_bytes(bytes);
@@ -648,6 +669,36 @@ impl Referrers for Store {
         }
         manifests
     }
+}
+
+/// What the store below `directory` is: none, the format this version writes, or another, which it empties.
+fn check_format(directory: &Path) -> Result<Option<metrics::Load>, Error> {
+    let path = directory.join(FORMAT_FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let found = directory.join("roots").exists();
+            return Ok(found.then_some(metrics::Load::Loaded));
+        }
+        Err(e) => return Err(io_error(&path, e)),
+    };
+    if text.trim().parse::<u32>().ok() == Some(FORMAT) {
+        return Ok(Some(metrics::Load::Loaded));
+    }
+    warn!(
+        path = %path.display(),
+        format = text.trim(),
+        "the artifact store is of a format this version does not know, from a later one; it is emptied",
+    );
+    for part in PARTS {
+        let part = directory.join(part);
+        if let Err(e) = std::fs::remove_dir_all(&part)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(io_error(&part, e));
+        }
+    }
+    Ok(Some(metrics::Load::Discarded))
 }
 
 /// The record of each root below `roots`; one that cannot be read is logged and left out.

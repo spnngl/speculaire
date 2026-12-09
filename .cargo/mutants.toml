@@ -64,6 +64,9 @@ exclude_re = [
   'follow\.rs:\d+:\d+: replace \|\| with && in collect$',
   # A grace that ends at the very nanosecond of a collection: the mark goes at this one or the next.
   'store\.rs:\d+:\d+: replace > with >= in Store::graced$',
+  # A `VERSION` there but unreadable, such as a directory: the open fails either way, at the read or at the rename of
+  # the new `VERSION` over it.
+  'store\.rs:\d+:\d+: replace match guard e\.kind\(\) == io::ErrorKind::NotFound with true in check_format$',
   # A duplex stream's flush does nothing: the multiplexer flushes the trunk after each frame (D163).
   'mux\.rs:\d+:\d+: replace <impl AsyncWrite for Connection>::poll_flush -> Poll<io::Result<\(\)>> with Poll::from\(Ok\(\(\)\)\)$',
   # A connector always ready is what `Poll::from(Ok(()))` says too. A peer link's request goes out from `poll_write`,

@@ -94,6 +94,7 @@ pub fn install() -> anyhow::Result<PrometheusHandle> {
     counter!(CONFIG_RELOAD_FAILURES).absolute(0);
     for result in ["loaded", "discarded"] {
         counter!(CACHE_LOADS, "result" => result).absolute(0);
+        counter!(speculaire_artifacts::metrics::STORE_LOADS, "result" => result).absolute(0);
     }
     for result in ["ok", "failed", "dropped", "no_space"] {
         counter!(PREWARM_PULLS, "result" => result).absolute(0);

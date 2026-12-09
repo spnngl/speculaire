@@ -80,10 +80,23 @@ Source: this table, from [`crates/mirror/src/peer.rs`](../crates/mirror/src/peer
 
 ## Node state
 
-The files the agent keeps across restarts, each under its config key: the mirror's certificates (`mirror.directory`), the artifact store (`artifacts.directory`), the blob cache (`blob_cache.directory`), the TUF cache (`verify.tuf_cache`) and the verdict cache (`verify.cache`). Images it pins carry the label `speculaire.prewarm=pinned` beside containerd's `io.cri-containerd.pinned=pinned` (D191).
+The files speculaire keeps on a node across restarts and upgrades. Each later release reads what an earlier one wrote, from 0.1.3 on, or discards it on purpose and counts it; none refuses to start on it (D262). No release reads what a later one wrote: an unknown format is discarded like a damaged file.
+
+| Path, default | Written by | Format | Version | A later release on an earlier file |
+| --- | --- | --- | --- | --- |
+| `mirror.directory`, `/var/lib/speculaire/mirror/`: `ca.crt`, `server.crt`, `server.key`, `client.pem` | `configure` | PEM | none: X.509 | reads them; `configure` renews them 30 days before they expire (D14, D82) |
+| `artifacts.directory`, `/var/lib/speculaire/artifacts/`: `blobs/`, `roots/*.json`, `fetched/` | the agent | content by digest; JSON records | `VERSION`, `1`; none in 0.1, which is `1` | reads format `1`; empties a store of another and counts `speculaire_artifact_store_loads_total{result="discarded"}`, then fetches again (D262) |
+| `blob_cache.directory`, `/var/lib/speculaire/blobs/`: `blobs/` | the agent, on CRI-O | content by digest | none: each file is its digest's bytes | reads it; skips a name that is no digest (D67) |
+| `verify.tuf_cache`, `/var/lib/speculaire/tuf/` | the agent, `verify` | TUF metadata | the TUF specification's own | answers only when the repository fails, every signature and expiry checked (D143) |
+| `verify.cache`, `/run/speculaire/cache.bin`, cleared at reboot | the agent | binary | a header, `1` | reads `1`; discards another and counts `speculaire_cache_loads_total{result="discarded"}`, then verifies again (D31, D176) |
+| `<config_path>/<registry>/hosts.toml`, `_default/hosts.toml` | `configure` on containerd | containerd's `hosts.toml` | none | `configure` changes nothing on 0.1.3's; `unconfigure` removes it, back to before 0.1.3's `configure` (D55, D82) |
+| `/etc/containers/registries.conf.d/99-speculaire.conf`, `/etc/containers/certs.d/127.0.0.1:7480/` | `configure` on CRI-O | `registries.conf`; PEM | none | as on containerd (D55, D66) |
+| the label `speculaire.prewarm=pinned` beside containerd's `io.cri-containerd.pinned=pinned` | the agent | an image label | none | reads it (D191) |
+
+[`fixtures/node/`](../fixtures/node/README.md) holds the registry files of each release's `configure` on each runtime, before and after, which `configure` and `unconfigure` run over in the tests. A release adds its directory there; a release that changes a format above bumps its version and keeps reading, or discards on purpose, the earlier one, with a test.
 
 - **Added:** a file a version writes and an older one ignores.
-- **Breaking:** a version that neither reads nor rebuilds what the previous minor left.
+- **Breaking:** a version that neither reads nor discards on purpose what an earlier one, from 0.1.3 on, left; `unconfigure` that leaves what one wrote.
 
 ## Ports, paths and names
 

@@ -1,7 +1,8 @@
 //! The previous release's agent among the agents and reflectors under test (D197, D239): A, the second worker, runs
 //! [`PREVIOUS`]'s. B fetches from A an image A announced, A fetches from B one B announced, a prewarm the reflectors
-//! push reaches A, and A warns about a table it does not know. On the IPv4 pass of the unit only: D197 asks for one
-//! pass, and the chart's pods run one image.
+//! push reaches A, and A warns about a table it does not know. Then the agent under test starts on the state A's
+//! left, and keeps it (D262). On the IPv4 pass of the unit only: D197 asks for one pass, and the chart's pods run one
+//! image.
 //!
 //! [`PREVIOUS`]: e2e::node::PREVIOUS
 #![expect(
@@ -16,6 +17,7 @@ use std::time::Duration;
 use e2e::logs::{Level, tail};
 use e2e::node::NEWER_TABLE;
 use e2e::prewarm::SEEDS;
+use e2e::upstream::Kind;
 use e2e::{Install, IpFamily, until};
 use peers::Nodes;
 
@@ -25,17 +27,74 @@ const PULLED: &str = r#"speculaire_prewarm_pulls_total{result="ok"}"#;
 const UNKNOWN: &str = "config key unknown to this version, ignored";
 /// `prewarm.seed_timeout`, past the test.
 const SEED_TIMEOUT: u64 = 300;
+/// The artifact store of the default config.
+const STORE: &str = "/var/lib/speculaire/artifacts";
+/// The loads of the store and of the verdicts a start counts.
+const LOADS: [&str; 4] = [
+    r#"speculaire_artifact_store_loads_total{result="loaded"}"#,
+    r#"speculaire_artifact_store_loads_total{result="discarded"}"#,
+    r#"speculaire_cache_loads_total{result="loaded"}"#,
+    r#"speculaire_cache_loads_total{result="discarded"}"#,
+];
+
+/// The nodes; none on the dual-stack pass or the chart.
+fn nodes() -> Option<Nodes> {
+    let nodes = Nodes::new();
+    let skipped = nodes.cluster.ip_family() == IpFamily::Dual
+        || nodes.cluster.install() == Install::DaemonSet;
+    (!skipped).then_some(nodes)
+}
 
 /// The nodes, A running the previous release's agent until `test` returns; nothing on the dual-stack pass or the chart.
 fn with_previous(test: impl FnOnce(&Nodes)) {
-    let nodes = Nodes::new();
-    if nodes.cluster.ip_family() == IpFamily::Dual || nodes.cluster.install() == Install::DaemonSet
-    {
+    let Some(nodes) = nodes() else {
         return;
-    }
+    };
     let _previous = nodes.cluster.previous(&nodes.a).unwrap();
     nodes.cluster.wait_connected(&nodes.a).unwrap();
     test(&nodes);
+}
+
+#[test]
+#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
+fn the_release_under_test_keeps_the_store_and_the_verdicts_the_previous_release_left() {
+    let Some(nodes) = nodes() else {
+        return;
+    };
+    let plain = nodes.cluster.upstream(Kind::Plain);
+    let image = nodes.image(1 << 10);
+    let tag = image.reference.strip_prefix(plain.address()).unwrap();
+    let root = plain.digest(tag.trim_start_matches('/')).unwrap();
+    let record = format!("{STORE}/roots/sha256/{}.json", root.hex());
+    let previous = nodes.cluster.previous(&nodes.a).unwrap();
+    // The store as 0.1 left it, which wrote no `VERSION`.
+    nodes.sh(&nodes.a, &format!("rm -f {STORE}/VERSION"));
+    nodes.pulled(&nodes.a, &image);
+    let stat = format!("stat -c %i {record}");
+    until(
+        Duration::from_secs(30),
+        || format!("{} has not recorded {root}", nodes.a),
+        || {
+            nodes
+                .cluster
+                .exec_output(&nodes.a, &["sh", "-c", &stat])
+                .unwrap()
+                .success
+        },
+    );
+    let inode = nodes.sh(&nodes.a, &stat);
+
+    drop(previous);
+
+    let loads = LOADS.map(|series| nodes.metric(&nodes.a, series));
+    assert_eq!(loads, [1.0, 0.0, 1.0, 0.0], "{LOADS:?} on {}", nodes.a);
+    assert_eq!(
+        nodes.sh(&nodes.a, &stat),
+        inode,
+        "{record} was written again"
+    );
+    assert_eq!(nodes.sh(&nodes.a, &format!("cat {STORE}/VERSION")), "1\n");
+    nodes.rmi(&[&nodes.a], &image);
 }
 
 #[test]

@@ -481,6 +481,49 @@ conformance:
         -v "$(pwd)/target/conformance:/results" -v speculaire-go-mod:/go/pkg/mod \
         -v "speculaire-go-build-{{ arch() }}:/root/.cache/go-build" "$golang" sh /conformance/run.sh
 
+# The files a release's `configure` writes on a node, which the tests run this version's `configure` and `unconfigure`
+# over (D262): runs the release's binary, from its image, with its default config, in a node image of `just e2e-up`,
+# where only CRI-O runs and `systemctl` does nothing. Keeps the runtime's registry files and the mirror's certificates
+# before and after in fixtures/node/<release>/<name>/, and their modes in `modes`. `name` starts with the runtime.
+# Regenerate: just node-fixtures 0.1.3 containerd-2.4 localhost/speculaire-node:containerd-2.4.3-k1.37
+node-fixtures release name node:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case '{{ name }}' in
+        containerd-*) runtime=containerd paths='etc/containerd/config.toml etc/containerd/certs.d' ;;
+        cri-o-*) runtime=cri-o paths='etc/containers/registries.conf etc/containers/registries.conf.d etc/containers/certs.d' ;;
+        *) echo 'node-fixtures: {{ name }}: containerd-<minor> or cri-o-<minor>' >&2; exit 1 ;;
+    esac
+    out="$(pwd)/fixtures/node/{{ release }}/{{ name }}"
+    rm -rf "$out"
+    mkdir -p "$out"
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    created="$({{ container }} create 'ghcr.io/spnngl/images/speculaire:{{ release }}')"
+    {{ container }} cp "$created:/usr/bin/speculaire" "$work/speculaire"
+    {{ container }} rm "$created" >/dev/null
+    {{ container }} run --rm --privileged --entrypoint bash -v /var/lib/containers -v "$work/speculaire:/opt/speculaire:ro" \
+        -v "$out:/out" -e "runtime=$runtime" -e "paths=$paths" '{{ node }}' -c '
+        set -euo pipefail
+        keep() {
+            mkdir "/out/$1"
+            for path in $paths var/lib/speculaire; do
+                if [[ -e "/$path" ]]; then tar -C / -cf - "$path" | tar -C "/out/$1" -xf -; fi
+            done
+        }
+        if [[ "$runtime" == cri-o ]]; then
+            crio >/tmp/crio.log 2>&1 &
+            for _ in $(seq 100); do [[ -S /var/run/crio/crio.sock ]] && break; sleep 0.2; done
+            printf "#!/bin/sh\n" >/usr/local/sbin/systemctl
+            chmod 0755 /usr/local/sbin/systemctl
+        fi
+        keep before
+        : >/tmp/config.toml
+        /opt/speculaire configure --runtime "$runtime" --config /tmp/config.toml
+        keep after
+        cd /out && find before after -type f -exec stat -c "%a %n" {} + | sort -k 2 >modes
+    '
+
 # The binary embeds its dependency list through cargo-auditable (D13, D46); the recipe fails unless it is static-pie
 # and carries that list. `cargo rustc` passes `-C strip=debuginfo` to the final link only, outside the crates' hashes:
 # the symbol table stays for profilers (D237), and the binary is the release asset and the binary of spnngl/images's
