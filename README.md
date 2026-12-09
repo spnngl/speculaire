@@ -29,6 +29,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, alerts, upgrades.
 - [`docs/security.md`](docs/security.md): what it trusts, and the risks it accepts.
 - [`docs/support.md`](docs/support.md): the known limits.
+- [`docs/compatibility.md`](docs/compatibility.md): what a release may change, and how a name is deprecated.
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason.
 - [`SECURITY.md`](SECURITY.md): reporting a vulnerability.
 

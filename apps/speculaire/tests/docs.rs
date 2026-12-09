@@ -1,9 +1,11 @@
-//! The examples of the user docs, run through `speculaire check-config --no-node` (D30, D142).
+//! The examples of the user docs, run through `speculaire check-config --no-node` (D30, D142), and the CLI table of
+//! `docs/compatibility.md`, read against the help clap prints (D259).
 #![expect(
     clippy::unwrap_used,
     reason = "the helpers of a test fail it by panicking"
 )]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -13,12 +15,17 @@ struct Block {
     text: String,
 }
 
-/// The fenced blocks of `doc`, a path from the repository's root, in order.
-fn blocks(doc: &str) -> Vec<Block> {
+/// The text of `doc`, a path from the repository's root.
+fn read(doc: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(doc);
-    let markdown = std::fs::read_to_string(&path).unwrap();
+    std::fs::read_to_string(&path).unwrap()
+}
+
+/// The fenced blocks of `doc`, a path from the repository's root, in order.
+fn blocks(doc: &str) -> Vec<Block> {
+    let markdown = read(doc);
     let mut blocks = Vec::new();
     let mut open: Option<Block> = None;
     for line in markdown.lines() {
@@ -104,4 +111,86 @@ fn every_policy_in_the_policy_guide_passes_check_config_or_fails_as_it_says() {
         }
     }
     assert!(policies >= 4, "the guide's four authority kinds are gone");
+}
+
+/// A subcommand's flags, `--` included, and its arguments, by subcommand.
+type Surface = BTreeMap<String, BTreeSet<String>>;
+
+#[test]
+fn the_cli_table_names_every_subcommand_flag_and_argument_clap_has() {
+    let doc = read("docs/compatibility.md");
+    let section = doc
+        .split("\n## ")
+        .find(|s| s.starts_with("CLI\n"))
+        .expect("docs/compatibility.md has a CLI section");
+    let mut table = Surface::new();
+    for row in section.lines().filter(|l| l.starts_with("| `")) {
+        // `\|` is a pipe inside a cell.
+        let row = row.replace(r"\|", "/");
+        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+        let [_, name, flags, arguments, ..] = cells[..] else {
+            panic!("a row of four cells: {row}");
+        };
+        let names = flags
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter(|word| word.starts_with("--"))
+            .chain(
+                arguments
+                    .split(['`', '[', ']', '<', '>', ','])
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty()),
+            )
+            .map(str::to_owned)
+            .collect();
+        let previous = table.insert(name.trim_matches('`').to_owned(), names);
+        assert!(previous.is_none(), "a second row for {name}");
+    }
+    let mut clap = Surface::new();
+    for command in section_of(&help(&[]), "Commands:") {
+        if command != "help" {
+            let usage = help(&[command.as_str()]);
+            let mut names = section_of(&usage, "Options:");
+            names.retain(|name| name != "--help");
+            names.extend(section_of(&usage, "Arguments:").iter().map(|argument| {
+                argument
+                    .trim_matches(['[', ']', '<', '>', '.'])
+                    .to_lowercase()
+            }));
+            clap.insert(command, names.into_iter().collect());
+        }
+    }
+    assert_eq!(table, clap, "docs/compatibility.md § CLI against clap");
+}
+
+/// `speculaire <args> -h`: the help clap prints from its command tree, hidden subcommands left out.
+fn help(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_speculaire"))
+        .args(args)
+        .arg("-h")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {}", out.status);
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The name each entry of a section of clap's help starts with: a subcommand, a positional argument, or an option's
+/// long flag. A line indented further continues the entry above.
+fn section_of(help: &str, heading: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|line| *line != heading)
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| {
+            let entry = line.trim_start();
+            if line.len() - entry.len() > 6 {
+                return None;
+            }
+            entry
+                .split([' ', ','])
+                .filter(|word| !word.is_empty())
+                // An option's short flag, `-h`, comes before its long one.
+                .find(|word| word.starts_with("--") || !word.starts_with('-'))
+                .map(str::to_owned)
+        })
+        .collect()
 }

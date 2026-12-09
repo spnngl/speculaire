@@ -2,7 +2,7 @@
 
 The agent process on a node: its settings, and how it installs into and leaves containerd's config. Index: `docs/decisions/README.md`.
 
-## D30: One strict config file, reloaded on SIGHUP and when a file changes (amended by D37, D47, D93, D154, D210, D241, D248)
+## D30: One strict config file, reloaded on SIGHUP and when a file changes (amended by D37, D47, D93, D154, D210, D241, D248, D259)
 
 - **Decision:**
   - Settings live in `/etc/speculaire/config.toml`, or the file given by `--config`. They parse into typed structs that reject unknown fields. An unknown key or a bad value stops startup, and the error names the key.
@@ -489,7 +489,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Because:** `configure` only forwarded to the `Wiring`, and `check` had no caller outside its tests.
 - **Revisit when:** a command needs a node's problems without the preflight's.
 
-## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60; amended by D248)
+## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60; amended by D248, D259)
 
 - **Decision:**
   - Every command that reads the config, the agent at startup and at each reload included, drops a key or table this version does not know and runs on the rest. The agent logs one warning per key, `config key unknown to this version, ignored`, with the dotted key in `key` (`reflector.members.0.zone` inside a member). A bad value of a known key still stops startup or fails the reload (D30).
@@ -517,3 +517,21 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Without `--no-node`, `check-config` stops on a host with no runtime: no socket, no `hosts.toml`, no certificates. CI, a chart's tests and a GitOps repository have none, and CRI-O's drop-in path is fixed, so no test can fake its node.
   - A message the docs quote is checked by running it, so a parser change that rewords it fails the docs test.
 - **Revisit when:** the config grows a second file, or the chart needs the node checks before it installs.
+
+
+## D259: `docs/compatibility.md` lists the public surfaces; a renamed key, flag or metric keeps an alias, and a key set under both names is refused (amends D30, D34, D241)
+
+- **Decision:**
+  - **Surfaces:** [`docs/compatibility.md`](../compatibility.md) names each surface an operator writes, reads or runs beside other versions: config keys, policy fields, metrics, audit events, rejection reasons, the CLI, the reflector protocol, the peer API, node state, ports, paths and names, chart values. Each section links its source of truth and says what a minor may add and what is breaking under D251. It holds the only CLI table and peer API table; `apps/speculaire/tests/docs.rs` reads the CLI table against the help `speculaire <subcommand> -h` prints, which clap writes from its command tree.
+  - **Not public:** log text, spans, `/debug/pprof`, the hidden subcommands and the Rust crates' APIs change without `!`.
+  - **Config key alias:** one `old → new` table in the config parser. The agent warns once per load, `config key deprecated, use its new name` with `key` and `replacement`; `check-config` prints `deprecated: <old> is now <new>` and exits 0. A key set under both its old and its new name is refused at load, as a bad value is (D30), and `check-config` exits 1 naming both.
+  - **Flag alias:** a clap alias, and a `warning:` line on stderr naming the new flag.
+  - **Metric alias:** one table beside the metric names; the agent emits the metric under both names, and `docs/metrics.md` lists the old name with its replacement (D34).
+  - **Release notes:** a `Deprecated` heading lists each old name, its replacement and the minor that may remove it, 0.N+2 (D251).
+  - Each mechanism lands with its first rename.
+- **Because:**
+  - D251 says what breaks but not where: one document per surface, linking the files that define each, gives every later change one place to check, without a second copy of a key or metric list.
+  - A key under both names has two values for one setting. Picking one silently hides the other; D241's warning would not fire, since both names are known.
+  - An alias in one table per surface is one place to add, one to remove at 0.N+2, and one to read for `check-config`'s lines.
+  - The CLI is the one surface no file listed; a table a test holds against clap cannot drift. The test reads clap's help rather than its types: a library target beside the binary breaks `cargo rustc -p speculaire`, which `just musl` and spnngl/images run.
+- **Revisit when:** a surface gets its own reference file, or a rename needs an alias on a surface D251 changes outright.
