@@ -95,7 +95,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
   - The whole answer must fit: `gate.wait`, plus the 2.3 snapshot check (D15).
 - **Revisit when:** `FailurePolicy` ships in a containerd release (D9).
 
-## D44: The DaemonSet's own pod carries the tolerate annotation (amended by D209)
+## D44: The DaemonSet's own pod carries the tolerate annotation (amended by D209, D260)
 
 - **Decision:** the Helm chart installs in `kube-system`, and sets the NRI tolerate annotation chosen in `docs/operations.md` on the agent pod.
 - **Because:**
@@ -438,7 +438,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Cost:** a 2.3 build patched to fill `Container.image` stays on `annotation`, with the gap of D15.
 - **Revisit when:** containerd backports `Container.image` to a 2.3 release.
 
-## D243: containerd 2.3.8 and 2.4.3 close the required-plugin gap; it stays open on CRI-O (amends D180; amended by D254)
+## D243: containerd 2.3.8 and 2.4.3 close the required-plugin gap; it stays open on CRI-O (amends D180; amended by D254, D260)
 
 - **Decision:** the e2e matrix pins containerd 2.3.8 and 2.4.3, which ship NRI v0.12.5. The gate test, now `after_a_stop_the_first_container_in_a_running_pod_passes_on_cri_o`, asserts on containerd that the first container created in a running pod after the agent stops is rejected for the missing plugin, and on CRI-O that it passes, as D180 describes. `docs/security.md` and `docs/operations.md` § Break glass name the gap for CRI-O only.
 - **Because:** NRI v0.12.5 `CreateContainer` skips a plugin whose connection closed before adding it to the validation request (containerd/nri#338, v0.12.5 `pkg/adaptation/adaptation.go:357`). containerd v2.3.8 and v2.4.3 `go.mod` require `github.com/containerd/nri v0.12.5`. The CRI-O releases pinned ship v0.11.0 (1.35.10, 1.36.7) or v0.12.2 (1.37.2), as D180 measured.
@@ -456,3 +456,19 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Measured:** on 2026-12-07, `just e2e-test crio main` with `SPECULAIRE_E2E_SUITE=gate`, on CRI-O's main at `2eb61527`, 1.38.0, arm64: the 8 gate tests pass, both rejections asserted, where D249's run stopped at the first.
 - **Cost:** none in the agent: it already asks for `fail_request` in `enforce` on every runtime (D198).
 - **Revisit when:** a CRI-O release before 1.38 backports NRI v0.12.5 (https://github.com/cri-o/cri-o/issues/10604): the test fails on it, and the floor moves down.
+
+## D260: The chart's admission policy limits the tolerate annotation to its namespace and `kube-system` (amends D44, D212, D243)
+
+- **Decision:**
+  - spnngl/charts' chart 0.6.0 renders a `ValidatingAdmissionPolicy` and its binding, `<fullname>-tolerate-annotation`, while `admissionPolicy.enabled`, the default. It denies a pod's `CREATE`, or an `UPDATE` that changes the value, setting `gate.tolerateAnnotation` outside the release namespace and `admissionPolicy.namespaces` (default `[kube-system]`), with the message `only pods in the namespaces <list> may set the annotation <key>`. `failurePolicy: Fail`, `validationActions: [Deny]`.
+  - The chart's own pods, the uninstall hook's included (D212), run in the release namespace, which the policy always allows. Another release in another namespace, one per runtime, lists each other's namespace.
+  - Under the unit the admin applies a policy of their own; `docs/operations.md` § Before turning on `enforce` shows one. `docs/security.md` keeps the accepted risk for the unit and the chart with the policy off.
+  - e2e: `e2e/tests/admission.rs`, `DaemonSet` mode, creates with `--dry-run=server` a pod carrying the annotation in `default`, refused with the policy's message, and in the release namespace, admitted. `just e2e-up` installs it, so every `DaemonSet` leg starts the chart's pods under it.
+- **Because:**
+  - The user chose it (step 11 of the 0.2 plan): a pod with the annotation starts ungated while the agent is down, even after the required-plugin gap closed (D243), so who may set it is the gate's boundary.
+  - A `ValidatingAdmissionPolicy` is the API server's own, GA since Kubernetes 1.30, below the chart's floor of 1.33: no webhook to run or to fail open.
+  - `kube-system` holds the mirror pods of the static control-plane pods, the ones `docs/operations.md` annotates. The kubelet starts a static pod from its manifest whatever the API server says, so the policy never stops a node's own control plane.
+  - An `UPDATE` keeping the value passes, so a pod admitted before the policy can still lose its finalizers.
+- **Measured:** on 2026-12-09, `SPECULAIRE_E2E_INSTALL=daemonset just e2e-up containerd 2.4`, Kubernetes 1.37, arm64: the admission suite fails on the chart before (a pod with the annotation admitted in `default`) and passes on 0.6.0, whose pods all start under the policy; the lifecycle suite passes, the uninstall hook's pods included, and so do the gate and reboot suites. By hand: a pod admitted before the policy takes a label and loses the annotation, and is refused another value; the policy `docs/operations.md` shows type-checks clean, refuses the annotation in `speculaire` and admits it in `kube-system`.
+- **Cost:** installing the chart needs the right to create cluster-scoped admission policies; a namespace that must set the annotation, another release's, takes a value. `docs/support.md` § Known limits lists it.
+- **Revisit when:** NRI offers a validator that trusts only a pod's namespace, or a CRI runtime exempts a plugin's own pod (D44).
