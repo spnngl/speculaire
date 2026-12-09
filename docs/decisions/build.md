@@ -1246,7 +1246,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-07, after #385's bump, the `dev` stage failed in 0.56 s, before any index update, with "could not find `cargo-hack` in registry `crates-io` with version `=0.6.47`", and the same for cargo-deny 0.22.3 and cargo-llvm-cov 0.9.4, published on 2026-12-03, 2026-12-03 and 2026-12-06; typos-cli 1.53.0, published on 2026-12-01, installed. With cargo 1.100.1 and a cached `cargo-hack` index file lacking 0.6.47 under an old ETag, `cargo install --locked just@1.59.0 cargo-hack@0.6.47` fails the same way, and `cargo install --locked cargo-hack@0.6.47 just@1.59.0` installs it. CI builds only the `build` and `profile` stages, on runners whose cache mounts start empty.
 - **Revisit when:** cargo updates the index for every crate of one `cargo install`.
 
-## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250)
+## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250; amended by D264)
 
 - **Decision:**
   - Renovate's hosted app runs on this repository from 2026-12-07, on `renovate.json5`: a pull request for each pin behind, and the rest on its Dependency Dashboard (#393). `pins.yml`, `build/pins.sh` and the `pins` issue are gone. Where D27, D29, D35, D57, D58, D59, D63, D70 and D120 say Renovate tracks, proposes or bumps a pin, Renovate does again.
@@ -1281,3 +1281,12 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-09, `main` held 87 Cost lines and 255 Revisit lines; the triage in this decision's pull request sorts each Cost into a known limit (30 lines in the list), an internal cost, or one superseded by a later decision, and opens #428 (cargo-vet renewals at Renovate's pace, D71's revisit) and #429 (e2e legs past 20 minutes, the revisits of D94, D130 and D225). No other Revisit had fired without a decision acting on it.
 - **Cost:** a limit written only in its decision stays unseen by users until someone adds its line.
 - **Revisit when:** the list passes about 60 lines, too long to read before a deploy: then split it per runtime.
+
+
+## D264: Renovate reads a workflow's tool versions from their `# renovate:` comments alone (amends D256)
+
+- **Decision:** `renovate.json5` turns off the github-actions manager's `uses-with` dependencies, the versions it reads in the `with:` inputs of known actions: `taiki-e/install-action`'s `tool`, `extractions/setup-just`'s `just-version`. Each such version is a `# renovate:`-annotated pin, which the shared preset's manager tracks (D246, D256).
+- **Because:** Renovate 45.14 started reading `tool` (renovatebot/renovate#47276), and splits it on spaces: `protoc@3.${{ env.PROTOC_VERSION }}` became protoc at `3.${{`, and #431 rewrote every workflow's expression into `protoc@3.20.3 env.PROTOC_VERSION }}`. The other tools came out at `${{`, `env.<NAME>` and `}}` as crates of those names. `just-version` is the one literal, tracked twice.
+- **Measured:** on 2026-12-09, Renovate 45.24.6 run locally (`--platform=local --dry-run=extract`) extracts 118 `uses-with` dependencies, 14 of them protoc at `3.${{`, and the regex manager `protocolbuffers/protobuf` at `36.2` in the same 14 jobs. A lookup of `bench.yml` (`--dry-run=lookup`) proposed protoc `3.20.3`, #431, and `36.2` as a major before the change; after it, protoc is `disabled` and `protocolbuffers/protobuf` stays at `36.2`.
+- **Cost:** an action input with no `# renovate:` comment goes untracked.
+- **Revisit when:** a workflow passes an action a version with no `# renovate:` comment.
