@@ -25,7 +25,7 @@ pub enum Kind {
     Plain,
     /// zot, on plain HTTP, which each node's runtime config names: the referrers API.
     Referrers,
-    /// `registry:2` behind a token server, on TLS: the CA and the login are only in each node's runtime config.
+    /// `registry:3` behind a token server, on TLS: the CA and the login are only in each node's runtime config.
     Private,
     /// `registry:3`, on TLS: the CA is in each node's system trust store, and no runtime config names it.
     Public,

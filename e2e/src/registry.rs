@@ -11,9 +11,7 @@ use crate::upstream::Request;
 use crate::{Failure, hub, run};
 
 /// The registry, which also serves as the upstream of every pull the suite makes.
-pub const REGISTRY_IMAGE: &str = "docker.io/library/registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e";
-/// A registry that trusts a token's key by the libtrust identifier `docker_auth` stamps on it; v3 trusts RFC 7638 thumbprints.
-pub const TOKEN_REGISTRY_IMAGE: &str = "docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373";
+pub const REGISTRY_IMAGE: &str = "docker.io/library/registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7";
 
 /// The token server of the Bearer registry.
 pub const TOKEN_SERVER_IMAGE: &str = "docker.io/cesanta/docker_auth:1.14.0@sha256:98e0307e0d2dcbafe10098814a97d248143b78ca478693f78c3c0d67fe776ab4";
@@ -244,11 +242,7 @@ impl Registry {
             storage = scratch.join("storage").join(".");
             files.push((&storage, "/var/lib/registry"));
         }
-        let image = match access {
-            Access::Token { .. } => TOKEN_REGISTRY_IMAGE,
-            _ => REGISTRY_IMAGE,
-        };
-        let container = Container::start(name, image, &env, &files, &[])?;
+        let container = Container::start(name, REGISTRY_IMAGE, &env, &files, &[])?;
         container.wait_for_log("listening on")?;
         let _ = std::fs::remove_dir_all(&scratch);
         Ok(Self {
@@ -397,8 +391,8 @@ impl Certificates {
         ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
         let ca = ca_params.self_signed(&ca_key).map_err(err)?;
         let issuer = Issuer::new(ca_params, &ca_key);
-        // RSA: the token server signs with this key, and the registry finds it by the ID that libtrust makes of it,
-        // which is the path docker_auth's own documentation takes.
+        // RSA: the token server signs with this key, and the registry finds it by its RFC 7638 thumbprint, which
+        // docker_auth 1.14.0 stamps under `disable_legacy_key_id` but computes wrong for an EC key (D268).
         let server_key = KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256).map_err(err)?;
         let server_params =
             CertificateParams::new(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>())
@@ -452,7 +446,7 @@ impl TokenServer {
         std::fs::write(
             &config,
             format!(
-                "server:\n  addr: \":5001\"\n  certificate: \"/server.crt\"\n  key: \"/server.key\"\ntoken:\n  issuer: \"e2e-auth\"\n  expiration: 900\nusers:\n  \"{USER}\":\n    password: \"{hash}\"\nacl:\n  - match: {{account: \"{USER}\"}}\n    actions: [\"*\"]\n"
+                "server:\n  addr: \":5001\"\n  certificate: \"/server.crt\"\n  key: \"/server.key\"\ntoken:\n  issuer: \"e2e-auth\"\n  expiration: 900\n  disable_legacy_key_id: true\nusers:\n  \"{USER}\":\n    password: \"{hash}\"\nacl:\n  - match: {{account: \"{USER}\"}}\n    actions: [\"*\"]\n"
             ),
         )
         .map_err(|e| fail("write auth_config.yml", &e))?;

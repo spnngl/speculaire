@@ -530,7 +530,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a metric described but never set passes. A metric set but not described is caught by the tests of `/metrics` only when they emit it.
 - **Revisit when:** a metric is set without its `describe`, or the catalog is generated from the code.
 
-## D112: The e2e cluster has four upstreams and a signed test image; the proxy throttles and a node can lose an upstream (amends D94; amended by D120, D141, D164)
+## D112: The e2e cluster has four upstreams and a signed test image; the proxy throttles and a node can lose an upstream (amends D94; amended by D120, D141, D164, D268)
 
 - **Decision:**
   - **Start:** after `kind create cluster`, `just e2e-up` runs `cargo run -p e2e --bin upstreams` (`e2e::upstream::start`). It starts the upstreams, pushes the test images to each, writes each node's runtime config for them and restarts the runtime, before the agents are installed. Each upstream is `<cluster>-<role>.e2e.test` (`e2e::upstream::Kind`), and `e2e-down` removes it by the cluster's label:
@@ -1309,7 +1309,6 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The weekly crates pull request still fails `deps (deny)` most weeks, on an exempted crate: someone runs `just vet-exempt` on its branch, which then merges itself.
 - **Revisit when:** an automerged update breaks `main` or a release, or the weekly crates pull request needs `just vet-exempt` four weeks running.
 
-
 ## D266: `docs/support.md` holds the support policy: fixes, upgrades, and the runtime and Kubernetes minors, each of which leaves in an unmarked minor release (amends D15, D40, D63, D213, D251)
 
 - **Decision:**
@@ -1325,3 +1324,15 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Upstream ends: containerd `RELEASES.md:144-145` at v2.4.3 (2.3 LTS to 2028-04-30, 2.4 to 2027-05-16); Kubernetes `data/releases/schedule.yaml` of kubernetes/website at `81c1bdff7c` (1.35 to 2027-02-28, 1.36 to 2027-06-28, 1.37 to 2027-10-28); CRI-O follows Kubernetes (`README.md:54-59` at v1.37.5).
 - **Cost:** a cluster on a minor that has left gets no warning from a release but its notes; the agent still refuses a runtime below its floor (D86). A Kubernetes minor below `kubeVersion` cannot install the chart.
 - **Revisit when:** kind stops shipping a Kubernetes minor upstream still supports, or 1.0 (D251).
+
+## D268: The private e2e upstream is registry:3, and docker_auth stamps RFC 7638 key IDs (amends D112)
+
+- **Decision:** the private upstream runs `e2e::registry::REGISTRY_IMAGE`, registry 3.1.4 as the plain and public ones; `TOKEN_REGISTRY_IMAGE` is gone. docker_auth 1.14.0's config sets `token.disable_legacy_key_id: true`, so a token's `kid` is the RFC 7638 thumbprint of the RSA key of `server.crt`, which registry:3 trusts through `REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE`. Renovate's config is unchanged.
+- **Because:**
+  - Renovate's #455 moved both pins, which share the name `docker.io/library/registry`, to 3.1.4. registry:3 refused every token and `regctl registry login` failed on `unauthorized` in every leg's `just e2e-up`.
+  - registry:3 finds a token's key by its `kid` among the thumbprints of the root certificates' keys and the `kid`s of a `jwks` file (`registry/auth/token/accesscontroller.go:352-364`, `token.go:183-187`, distribution v3.1.4); docker_auth stamps libtrust's key ID unless told otherwise (`auth_server/server/config.go:416-420`, docker_auth 1.14.0).
+  - For an RSA key, docker_auth's thumbprint (`config.go:440-450`) is the registry's (`util.go:72-80`). For an EC key, docker_auth hashes the curve's base point (`config.go:451-457`), so the certificate keeps its RSA key.
+  - One config line, against a Renovate rule holding a pin a major back: one registry image to pull and pin.
+- **Measured (2026-12-10, Docker Desktop arm64, containerd 2.4):** `just e2e-up` logs in to the private upstream and pushes to it; the `upstreams`, `relay` and `artifacts` suites pass, the private upstream's tests and the relay's own Bearer registry included.
+- **Cost:** no e2e upstream runs registry:2.
+- **Revisit when:** docker_auth drops `disable_legacy_key_id`, or registry:3 stops trusting a root certificate's thumbprint.
