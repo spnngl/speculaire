@@ -173,7 +173,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** its fourth run, on 2026-12-05, from v0.1.3 (`34ea0590`) and its released binary: the same nodes, sets and rounds. Speculaire over Spegel, geometric mean of the pooled p50 1.05, of p95 1.00. Create p50 within 3% of Spegel's, 100MB-4's 2.54 s against 2.92; update p50 0.14–0.73 s against 0.13–0.69 s, 100MB-4's 0.69 s against 0.50. CPU per set 0.25 / 0.15 / 0.68 / 0.54 s against Spegel's 0.23 / 0.29 / 0.42 / 0.47: the 100 MB sets cost 22–24% less than in the third run, a peer's blob now streamed to containerd as it arrives (D244), and still 1.15–1.6 times Spegel's. Peak `anon` 21.9 MiB against 14.9, `file` 5.9 against 31.6, down from 105.8 since nothing is staged; gate p99 324 ms. The bar is missed on p50 (updates of 10MB-1 1.09×, 10MB-4 1.08×, 100MB-4 1.36×), p95 (100MB-1 create 1.14×, 10MB-1 update 1.051×), CPU (10MB-1 by 0.02 s, the 100 MB sets) and memory.
 - **Revisit when:** `spegel-org/benchmark` stops being maintained; then fork it into `bench/`.
 
-## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251)
+## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251, D255)
 
 - **Decision:**
   - **Versions:** SemVer. Releases stay `0.x` until the gate ships `enforce`; in `0.x`, a breaking change bumps the minor. A breaking change is one that removes or renames a setting, a CLI command or flag, or a metric, or drops a protocol version or a containerd minor.
@@ -273,7 +273,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `e2e/` and `oracle/` stay at the top level.
 - **Because:** the user asked for libraries and binaries apart. A library holds code a fuzz target, a test or another binary can reuse; a binary-only crate cannot be linked by them.
 
-## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249)
+## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249, D255)
 
 - **Decision:**
   - **Runtimes:** containerd and CRI-O. cri-dockerd has no NRI, so the gate cannot run there.
@@ -1245,6 +1245,19 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Without the index, the cache mount still saves the downloads, the slow part; the index costs a few hundred small sparse requests.
 - **Measured:** on 2026-12-07, after #385's bump, the `dev` stage failed in 0.56 s, before any index update, with "could not find `cargo-hack` in registry `crates-io` with version `=0.6.47`", and the same for cargo-deny 0.22.3 and cargo-llvm-cov 0.9.4, published on 2026-12-03, 2026-12-03 and 2026-12-06; typos-cli 1.53.0, published on 2026-12-01, installed. With cargo 1.100.1 and a cached `cargo-hack` index file lacking 0.6.47 under an old ETag, `cargo install --locked just@1.59.0 cargo-hack@0.6.47` fails the same way, and `cargo install --locked cargo-hack@0.6.47 just@1.59.0` installs it. CI builds only the `build` and `profile` stages, on runners whose cache mounts start empty.
 - **Revisit when:** cargo updates the index for every crate of one `cargo install`.
+
+## D255: Kubernetes and CRI-O are supported at their 3 newest minors, and dropping an end-of-life minor is not breaking (amends D40, D63)
+
+- **Decision:**
+  - **Support window:** containerd 2.3 and 2.4 (D40); Kubernetes and CRI-O at their 3 newest minors, 1.36, 1.37 and 1.38. A minor that leaves the window, or reaches its upstream end of life, is end of life here, and dropping it is not a breaking change.
+  - **Matrix** (D63's, 14 legs): containerd 2.3 and 2.4 on Kubernetes 1.38; containerd 2.4 on 1.37 and 1.36; CRI-O 1.38, 1.37 and 1.36, each on its own Kubernetes minor.
+  - kind's kubeadm `v1beta3` patch goes: kind v0.33.0 writes `v1beta3` only below Kubernetes 1.36 (`pkg/cluster/internal/kubeadm/config.go:677`).
+  - **Agent floor:** the agent's preflight refuses a CRI-O before 1.36.0 (D86), and `README.md` names 1.36.
+- **Because:**
+  - The user chose this window on 2026-12-06. Upstream supports the 3 newest Kubernetes minors, and CRI-O follows them; a minor upstream no longer fixes is one users leave.
+  - The user raised the floor with the window on 2026-12-07: a CRI-O no leg tests is one the agent cannot claim to gate (D86).
+- **Measured:** on 2026-12-06, every suite and the metrics catalog passed on containerd 2.4 on a `kindest/node` built locally from Kubernetes v1.38.0-rc.0 (`kind build node-image --type release`), aarch64, with no change to the code.
+- **Revisit when:** a user needs a minor past its end of life.
 
 ## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250)
 

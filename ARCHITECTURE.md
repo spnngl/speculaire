@@ -9,7 +9,7 @@ Spéculaire is one Rust binary for Linux Kubernetes nodes that run containerd or
 5. **Reflect.** Control-plane nodes run as *reflectors*: they hold the complete content→peer index and answer lookups.
 
 **Scope:**
-- containerd ≥ 2.3, with 2.4+ as the main target (D15), and CRI-O at the 3 newest Kubernetes minors kind ships, 1.35 to 1.37 today (D63, D40);
+- containerd ≥ 2.3, with 2.4+ as the main target (D15), and CRI-O at the 3 newest Kubernetes minors, 1.36 to 1.38 today (D63, D255);
 - kubeadm clusters (D16);
 - Linux x86_64 and aarch64, on nodes that run a kubelet.
 
