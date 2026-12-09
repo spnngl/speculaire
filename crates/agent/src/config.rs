@@ -890,10 +890,14 @@ pub fn load(path: &Path) -> Result<(Config, Vec<String>), LoadError> {
 mod tests {
     use super::*;
 
-    /// The reference file, with each commented key (`#key = value`) uncommented; prose comments (`# text`) stay.
+    /// The reference file, with each commented key uncommented as [`uncomment`] does.
     fn uncommented() -> String {
-        include_str!("../../../packaging/config.toml")
-            .lines()
+        uncomment(include_str!("../../../packaging/config.toml"))
+    }
+
+    /// `text` with each commented key (`#key = value`) uncommented; prose comments (`# text`) stay.
+    fn uncomment(text: &str) -> String {
+        text.lines()
             .map(|line| match line.strip_prefix('#') {
                 Some(key) if key.starts_with(|c: char| c.is_ascii_lowercase()) => key,
                 _ => line,
@@ -907,6 +911,18 @@ mod tests {
         assert_eq!(
             parse(&uncommented()).unwrap(),
             (Config::default(), Vec::new())
+        );
+    }
+
+    /// The previous release's reference file, replaced at each release (D261). No key has an alias yet (D259): once
+    /// one does, its old name parses through the alias table and is not unknown.
+    #[test]
+    fn the_previous_reference_file_parses_with_no_unknown_key() {
+        let previous = uncomment(include_str!("../tests/fixtures/previous-config.toml"));
+        let (_, unknown) = parse(&previous).unwrap();
+        assert!(
+            unknown.is_empty(),
+            "keys of the previous release this version drops: {unknown:?}"
         );
     }
 

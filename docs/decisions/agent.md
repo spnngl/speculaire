@@ -489,7 +489,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Because:** `configure` only forwarded to the `Wiring`, and `check` had no caller outside its tests.
 - **Revisit when:** a command needs a node's problems without the preflight's.
 
-## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60; amended by D248, D259)
+## D241: A key the agent does not know is warned about and ignored; `check-config` refuses it (amends D30, D60; amended by D248, D259, D261)
 
 - **Decision:**
   - Every command that reads the config, the agent at startup and at each reload included, drops a key or table this version does not know and runs on the rest. The agent logs one warning per key, `config key unknown to this version, ignored`, with the dotted key in `key` (`reflector.members.0.zone` inside a member). A bad value of a known key still stops startup or fails the reload (D30).
@@ -535,6 +535,18 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - An alias in one table per surface is one place to add, one to remove at 0.N+2, and one to read for `check-config`'s lines.
   - The CLI is the one surface no file listed; a table a test holds against clap cannot drift. The test reads clap's help rather than its types: a library target beside the binary breaks `cargo rustc -p speculaire`, which `just musl` and spnngl/images run.
 - **Revisit when:** a surface gets its own reference file, or a rename needs an alias on a surface D251 changes outright.
+
+## D261: The previous release's config and policy are test fixtures (amends D219, D241)
+
+- **Decision:**
+  - **Fixtures:** `crates/agent/tests/fixtures/previous-config.toml` and `crates/verify/tests/fixtures/previous-policy.yaml` are the previous release's `packaging/config.toml` and `packaging/policy.yaml`, byte for byte, as D219 keeps the previous `reflect.proto`. The release task replaces both with the new release's files once its tag is pushed.
+  - **Tests:** a test of `crates/agent/src/config.rs` uncomments the previous config's keys, as the reference file's tests do, and parses it with no unknown key; a test of `crates/verify/src/policy.rs` parses the previous policy. A changed default passes; a changed type or a refused value fails.
+  - **A key leaves** through an alias (D259), which the parser knows, or in a change marked `!` that edits the fixture and gives the reason in its commit body. A policy field leaves the same way; it has no alias (D251).
+- **Because:**
+  - D241 ignores a key the version does not know: a key renamed or removed without an alias takes its default on every node, with one warning in each agent's log. The fixture fails a test before that reaches a cluster.
+  - The other surfaces show their changes in the diff through the tests that read their docs (D259); a parser change could drop a config key or a policy field with no doc changing.
+  - Users upgrade from the previous release; a file of an older one would fail on each removal D251 allows from 0.N+2.
+- **Revisit when:** the first alias lands (D259), or a release must load the config of a release before the previous one.
 
 ## D262: Every later release reads the node state an earlier one left, from 0.1.3 on, or discards it with a metric; `unconfigure` removes what any wrote (amends D31, D55, D121, D212, D259)
 

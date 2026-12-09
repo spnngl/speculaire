@@ -1,0 +1,166 @@
+# Spéculaire agent config: /etc/speculaire/config.toml, or the file given by --config (D30).
+#
+# Every key is listed here, commented, at its default (D47); uncomment a key to change it.
+# `speculaire check-config [path]` checks a file without starting the agent. The agent ignores a key it does not know,
+# with a warning; check-config refuses it (D241).
+# The agent reloads this file on SIGHUP and when it changes, except the keys marked "Restart" (D47). It reads the
+# node's registry config again the same way (D91).
+# Durations are numbers of seconds, to the millisecond: 10 or 0.3 (D138).
+# Sizes read like "64MiB".
+
+# "agent", or "reflector" on control-plane nodes (D2). Restart.
+#role = "agent"
+
+[config]
+# How often the agent checks its files, and the node's registry config, for changes (D30, D91).
+#poll_interval = 10
+
+[identity]
+# The kubelet client certificate and its key, in one PEM file (D16). Restart.
+#certificate = "/var/lib/kubelet/pki/kubelet-client-current.pem"
+# The cluster CA (D16). Restart.
+#ca = "/etc/kubernetes/pki/ca.crt"
+
+[gate]
+# "audit" allows every container and logs what "enforce" would reject (ARCHITECTURE.md § Gate, D54).
+#mode = "audit"
+# How long container creation waits for a pending verdict (D41).
+#wait = 0.3
+# "deny", or "allow" to start images that no policy matches without a check (D23).
+#unmatched = "deny"
+
+[gate.exempt]
+# Namespaces whose containers the gate allows, by exact name (D18).
+#namespaces = []
+# Images the gate allows: globs on the normalised names that choose the policies, every one exempt (D18, D172, D179).
+#images = []
+
+[runtime]
+# containerd's socket (D64). Restart.
+#containerd_socket = "/run/containerd/containerd.sock"
+# containerd's config file, which `speculaire configure` and the agent's startup checks read (D17, D86, D87). Restart.
+#containerd_config = "/etc/containerd/config.toml"
+# CRI-O's socket, which also serves its inspect API (D64). Restart.
+#crio_socket = "/var/run/crio/crio.sock"
+
+[nri]
+# The runtime's NRI socket, the same path on containerd and CRI-O (D9, D64). Restart.
+#socket = "/var/run/nri/nri.sock"
+
+[verify]
+# The policy file (D26, D142): `ClusterImagePolicy` documents, as in the example `policy.yaml`. Without it, no policy matches.
+# Read again on SIGHUP and when it changes; a refused one keeps the previous (D154).
+#policy = "/etc/speculaire/policy.yaml"
+# "" follows the Sigstore public-good root through TUF; a path pins a trusted_root.json, read at start and again when it
+# changes (D26, D154).
+# Restart.
+#trusted_root = ""
+# The TUF repository of the root, when none is pinned (D143). Restart.
+#tuf_url = "https://tuf-repo-cdn.sigstore.dev"
+# Where the TUF metadata is kept, served when the repository cannot be reached until it expires (D143). Restart.
+#tuf_cache = "/var/lib/speculaire/tuf"
+# How often the TUF metadata is refreshed, in seconds (D143). Restart.
+#tuf_refresh = 21600
+# How long a stale verdict keeps serving during re-verification, in seconds (D21, D154).
+#stale_max = 3600
+# Where the verdicts and the signature results are saved across a restart, on a tmpfs cleared at reboot. The agent
+# creates the directory, or narrows it to 0700 (D31, D176, D204). Restart.
+#cache = "/run/speculaire/cache.bin"
+
+[sbom]
+# The largest SBOM, or other artifact blob, the agent fetches and reads; a larger one is rejected by its listed size
+# (D12, D150).
+#max_size = "64MiB"
+
+[artifacts]
+# Where the artifact store keeps the signatures and attestations discovery fetched, laid out as the blob cache is
+# (D121), while their images are listed (D131). Restart.
+#directory = "/var/lib/speculaire/artifacts"
+# How long after a manifest is fetched through the mirror the store keeps what it names, unless an image listed names it,
+# in seconds (D153). Restart.
+#grace = 600
+
+[mirror]
+# Where the mirror listens, loopback only; run `speculaire configure` after a change (D56). Restart.
+#address = "127.0.0.1:7480"
+# The registries `speculaire configure` sends CRI-O pulls through the mirror for, besides every registry named in registries.conf; containerd needs none (D83). Restart.
+#registries = ["docker.io", "registry.k8s.io", "quay.io", "ghcr.io"]
+# Where `speculaire configure` puts the mirror's CA and certificates, and the agent reads them (D14, D82). Restart.
+#directory = "/var/lib/speculaire/mirror"
+# Whether a tag pull asks the peers that hold the tag before upstream; any node can name any image for a tag (D123).
+#resolve_tags = true
+
+[peer]
+# "auto" is the local IP of the reflector connection on port 7481; or an ip:port (D36, D56). Restart.
+#address = "auto"
+# Blob bodies the peer API sends at once; a HEAD or a manifest does not count. "auto" is 4 per CPU (D24, D100).
+#max_uploads = "auto"
+# How long a fetch from another peer may receive nothing, head or body, before it moves to the next peer (D73, D102).
+#stall_timeout = 5
+# How long a peer that sent a wrong digest is skipped (D52).
+#deny_ttl = 600
+# The node's zone, which the agent says to each reflector: a zone of up to 63 letters, digits, "-", "_" and ".", or
+# "" for none. "auto" is the node's topology.kubernetes.io/zone label, which the agent reads from the API server with
+# the kubelet certificate, again every minute while the node has none (D196, D219, D223).
+#zone = "auto"
+# Which holders a reflector's lookup answers: "prefer" lists those in the asking node's zone first, then the others;
+# "only" lists those in its zone alone. Agents without a zone form one more zone. Read by reflectors (D196, D221).
+#zones = "prefer"
+
+[blob_cache]
+# On CRI-O, the bound of the blobs the mirror writes and keeps in directory, the least recently served evicted first
+# (D67, D205, D244).
+#max_size = "20GiB"
+# Where the blob cache keeps the blobs and the manifests the mirror served on CRI-O (D67, D88). Restart.
+#directory = "/var/lib/speculaire/blobs"
+
+[metrics]
+# Where /metrics, /readyz and /livez listen, plain HTTP; "[::]" is every address, IPv4 included (D42, D45,
+# D161). Restart.
+#address = "[::]:7482"
+
+[reflector]
+# The reflectors' L4 load balancer, such as "https://reflector.example:7483"; "" turns peers off (D2). Restart.
+#url = ""
+# Every reflector, the same list on each: [{ node = "cp-1", address = "10.0.0.1:7483" }] (D2). Restart.
+#members = []
+# Where a reflector serves agents, "[::]" as for metrics.address; read only with role = "reflector" (D47, D161).
+# Restart.
+#listen = "[::]:7483"
+
+[prewarm]
+# Image references every node pulls ahead of use, at most 64; read only with role = "reflector" (D47, D187).
+#images = []
+# How many agents of each zone pull each image from upstream before the others pull from peers (D51, D220).
+#seeds = 2
+# Seconds a round of a wave waits for its agents to announce the image before the next round (D185).
+#seed_timeout = 300
+# Seconds between resolutions of a tag; changed platform manifests start a new wave (D186).
+#refresh = 3600
+# How full the image filesystem may be, in percent, for this agent to start a prewarm pull (D188).
+#max_disk_percent = 80
+
+[log]
+# Which diagnostic events reach the log, in EnvFilter syntax without spaces around a directive (D37, D137).
+#filter = "warn"
+# Whether each span log.filter lets through is logged as JSON on stderr as it closes, with its busy and idle times.
+#timings = false
+
+[audit]
+# Whether audit events are written, whatever log.filter says (D37).
+#enabled = false
+
+[trace]
+# The http:// URL of the OpenTelemetry collector that the agent's spans are sent to over OTLP/gRPC, without TLS; "" sends
+# none (D233). Restart only.
+#endpoint = ""
+# The share of traces sent, in percent. Restart only.
+#sample_percent = 100
+
+[debug]
+# Whether the metrics listener serves a CPU profile at /debug/pprof/profile, to anyone who reaches it (D237).
+#pprof = false
+
+[shutdown]
+# How long in-flight transfers may finish after SIGTERM (D39).
+#drain_timeout = 10

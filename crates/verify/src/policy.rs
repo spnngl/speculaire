@@ -558,6 +558,12 @@ mod tests {
         policies.map(Policy::name).collect()
     }
 
+    /// The previous release's example, replaced at each release (D261): a field it uses that this version refuses fails.
+    #[test]
+    fn the_previous_example_parses() {
+        Policies::parse(include_str!("../tests/fixtures/previous-policy.yaml")).unwrap();
+    }
+
     #[test]
     fn the_example_parses_into_its_policies() {
         let policies = Policies::parse(EXAMPLE).unwrap();
