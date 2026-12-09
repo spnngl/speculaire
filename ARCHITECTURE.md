@@ -152,5 +152,6 @@ A row marked (planned) has no path yet; drop the mark when it lands.
 - [`docs/configuration.md`](docs/configuration.md): the settings by task, with three complete configs; `packaging/config.toml` stays the reference (D248).
 - [`docs/policy.md`](docs/policy.md): the policy file's format, an example per kind of authority, and `check-config`'s errors.
 - [`docs/operations.md`](docs/operations.md): turning on `enforce`, break glass, rejection reasons, alerts, upgrade and removal.
+- [`docs/compatibility.md`](docs/compatibility.md): each public surface, its source of truth, what a minor may add or break, and deprecation (D259).
 - [`REFERENCES.md`](REFERENCES.md): specs, upstream source and the research notes in `docs/research/`.
 - [`README.md`](README.md) and [`SECURITY.md`](SECURITY.md): for humans; vulnerability reporting and supported versions (D40).

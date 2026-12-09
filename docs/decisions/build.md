@@ -34,7 +34,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Native Alpine builds avoid cross-toolchain drift for C dependencies (rs-coding `musl.md`). dedens rejected QEMU, cross and zigbuild for the same reason (`docs/research/ci-dedens.md` §3).
 - **Revisit when:** —
 
-## D34: Metrics are a fixed catalog, with native histograms over protobuf (amends D13; amended by D50, D61, D109, D116, D182, D186, D188, D222)
+## D34: Metrics are a fixed catalog, with native histograms over protobuf (amends D13; amended by D50, D61, D109, D116, D182, D186, D188, D222, D259)
 
 - **Decision:**
   - **Catalog:** `docs/metrics.md` lists every metric with its type, labels and meaning. A test renders `/metrics` after the e2e suite and fails if a metric is missing from the catalog, or listed there but never emitted.
@@ -1196,7 +1196,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Additions** are not breaking: a new config key or table, metric, label value, audit field, `verify --json` field or protobuf field. A new label on an existing metric is breaking: it splits each of the metric's series.
   - **Deprecation:** a config key, CLI flag or metric that is renamed or removed keeps working under its old name. The agent warns once per load, at startup and at each reload, naming the old name and its replacement; `check-config` prints a `deprecated:` line for each and exits 0; the release notes list it. A name deprecated in 0.N may be removed, as a breaking change, from 0.N+2. A renamed metric is emitted under both names until then. Every other surface, audit fields and reason texts among them, changes outright, marked `!`.
   - **Fixes,** security ones included, go to the latest minor release only, as in D40.
-  - **Surfaces:** what "breaking" covers is D40's list (settings, CLI commands and flags, metrics, a dropped protocol version, a dropped containerd, CRI-O or Kubernetes minor per D63) until `docs/compatibility.md` exists.
+  - **Surfaces:** what "breaking" covers is [`docs/compatibility.md`](../compatibility.md)'s list (D259), with D40's dropped containerd, CRI-O or Kubernetes minor per D63.
   - D40's containerd, upgrade-order and vulnerabilities bullets stand, and D63's support window.
 - **Because:**
   - The user chose it on 2026-12-06: speculaire stays `0.x` longer, and 1.0 has no date. The gate has shipped `enforce` (D174, D198), so D40's trigger no longer named a future event.
