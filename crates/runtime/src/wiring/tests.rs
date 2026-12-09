@@ -1,5 +1,7 @@
 //! What a run prints.
 
+mod previous;
+
 use std::path::PathBuf;
 
 use super::Problem;

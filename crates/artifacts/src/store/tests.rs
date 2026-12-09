@@ -78,6 +78,75 @@ async fn opening_again_clears_parts_and_counts_the_blobs_held() {
     );
 }
 
+/// What `speculaire_artifact_store_loads_total` counts for `result`, if it counts it.
+fn loads(handle: &metrics_exporter_prometheus::PrometheusHandle, result: &str) -> Option<String> {
+    let series = format!("speculaire_artifact_store_loads_total{{result=\"{result}\"}} ");
+    handle
+        .render()
+        .lines()
+        .find_map(|line| line.strip_prefix(&series).map(str::to_owned))
+}
+
+#[tokio::test]
+async fn a_store_of_an_unknown_version_is_discarded_and_counted_and_the_store_opens_empty() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _local = ::metrics::set_default_local_recorder(&recorder);
+    let dir = tempfile::tempdir().unwrap();
+    let (root, blob) = (digest_of(b"root"), digest_of(b"{}"));
+    let store = Store::open(dir.path()).unwrap();
+    store.keep(&blob, b"{}").await.unwrap();
+    store.record(&root, &[]).await.unwrap();
+    store.fetched(&root).await.unwrap();
+    drop(store);
+    std::fs::write(dir.path().join("VERSION"), "2\n").unwrap();
+    // A later format may lack a part.
+    std::fs::remove_dir_all(dir.path().join("fetched")).unwrap();
+
+    let store = Store::open(dir.path()).unwrap();
+
+    assert!(!store.contains(&blob));
+    assert_eq!(store.recorded(&root), None);
+    assert_eq!(store.bytes(), 0);
+    for part in ["blobs", "roots", "fetched"] {
+        let entries = std::fs::read_dir(dir.path().join(part)).unwrap().count();
+        assert_eq!(entries, 0, "{part}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("VERSION")).unwrap(),
+        "1\n"
+    );
+    assert_eq!(loads(&handle, "discarded").as_deref(), Some("1"));
+    assert_eq!(loads(&handle, "loaded"), None);
+}
+
+#[tokio::test]
+async fn a_store_with_no_version_is_the_first_format_and_is_kept() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _local = ::metrics::set_default_local_recorder(&recorder);
+    let dir = tempfile::tempdir().unwrap();
+    let (root, blob) = (digest_of(b"root"), digest_of(b"{}"));
+    let store = Store::open(dir.path()).unwrap();
+    assert_eq!(loads(&handle, "loaded"), None, "a new store loads nothing");
+    store.keep(&blob, b"{}").await.unwrap();
+    store.record(&root, &[]).await.unwrap();
+    drop(store);
+    // As 0.1 left it.
+    std::fs::remove_file(dir.path().join("VERSION")).unwrap();
+
+    let store = Store::open(dir.path()).unwrap();
+
+    assert!(store.contains(&blob));
+    assert_eq!(store.recorded(&root), Some(Vec::new()));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("VERSION")).unwrap(),
+        "1\n"
+    );
+    assert_eq!(loads(&handle, "loaded").as_deref(), Some("1"));
+    assert_eq!(loads(&handle, "discarded"), None);
+}
+
 #[tokio::test]
 async fn a_record_is_read_back_and_replaced() {
     let dir = tempfile::tempdir().unwrap();

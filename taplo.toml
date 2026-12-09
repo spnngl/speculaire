@@ -7,5 +7,7 @@ exclude = [
   "fuzz/seeds/**",
   # Copies of containerd's own files, which stay as they are.
   "**/tests/data/**",
+  # The files a release's `configure` wrote on a node, as it wrote them.
+  "fixtures/node/**",
   "supply-chain/**",
 ]

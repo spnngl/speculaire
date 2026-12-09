@@ -129,7 +129,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The list matches dedens' unit where the two agree (`docs/research/ci-dedens.md:64`).
 - **Revisit when:** a host keeps a file the agent reads under another owner; then add `CAP_DAC_READ_SEARCH` only.
 
-## D55: The admin runs `configure`; the agent refuses to start without it (amends D32; amended by D82, D85, D212, D252)
+## D55: The admin runs `configure`; the agent refuses to start without it (amends D32; amended by D82, D85, D212, D252, D262)
 
 - **Decision:**
   - Installing the package neither runs `speculaire configure` nor edits containerd's config. The admin runs `configure` once per node (`docs/operations.md` § Install).
@@ -464,7 +464,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The kubelet sends a hung process `SIGTERM` and waits the pod's grace before `SIGKILL`: the agent ran again 49.5 s after `kill -STOP`, then 34.9 s with the probe's 5 s. A hung agent cannot drain, and `shutdown.drain_timeout` is 10 s, so 5 s costs a live agent the probe misjudged its drain and at most the last second of its cache, which it saves once a second (D31).
 - **Revisit when:** the chart's default seccomp profile is the agent's own, or a runtime mounts nothing of other containers below its socket's directory.
 
-## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223, D260)
+## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223, D260, D262)
 
 - **Decision:**
   - **Uninstall:** a `pre-delete` hook. A `DaemonSet` per component, `<component>-unconfigure`, on the nodes of that component, with the agent's image, mounts, tolerations and tolerate annotation, runs `unconfigure` in its init container, then `speculaire sleep`. A pod runs `speculaire wait-daemonset` on both, as a hook ServiceAccount whose Role may `get` them and `list` the namespace's pods. Both subcommands are hidden. Hook weights: the account, its Role and RoleBinding -1, the `DaemonSet`s 0, the pod 1; delete policy `before-hook-creation,hook-succeeded`.
@@ -519,7 +519,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Revisit when:** the config grows a second file, or the chart needs the node checks before it installs.
 
 
-## D259: `docs/compatibility.md` lists the public surfaces; a renamed key, flag or metric keeps an alias, and a key set under both names is refused (amends D30, D34, D241)
+## D259: `docs/compatibility.md` lists the public surfaces; a renamed key, flag or metric keeps an alias, and a key set under both names is refused (amends D30, D34, D241; amended by D262)
 
 - **Decision:**
   - **Surfaces:** [`docs/compatibility.md`](../compatibility.md) names each surface an operator writes, reads or runs beside other versions: config keys, policy fields, metrics, audit events, rejection reasons, the CLI, the reflector protocol, the peer API, node state, ports, paths and names, chart values. Each section links its source of truth and says what a minor may add and what is breaking under D251. It holds the only CLI table and peer API table; `apps/speculaire/tests/docs.rs` reads the CLI table against the help `speculaire <subcommand> -h` prints, which clap writes from its command tree.
@@ -535,3 +535,19 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - An alias in one table per surface is one place to add, one to remove at 0.N+2, and one to read for `check-config`'s lines.
   - The CLI is the one surface no file listed; a table a test holds against clap cannot drift. The test reads clap's help rather than its types: a library target beside the binary breaks `cargo rustc -p speculaire`, which `just musl` and spnngl/images run.
 - **Revisit when:** a surface gets its own reference file, or a rename needs an alias on a surface D251 changes outright.
+
+## D262: Every later release reads the node state an earlier one left, from 0.1.3 on, or discards it with a metric; `unconfigure` removes what any wrote (amends D31, D55, D121, D212, D259)
+
+- **Decision:**
+  - **Formats:** each file speculaire keeps on a node has a format version, its own or its standard's: the verdict cache's header (D165), the artifact store's `VERSION` file, the TUF specification's, X.509's for the mirror's certificates; the blob cache is bytes named by their digest. [`docs/compatibility.md` § Node state](../compatibility.md#node-state) lists each path, its writer, format and version, and what a later release does with an earlier file.
+  - **Unknown version:** a start that finds a format it does not know discards the file, warns and counts it, and starts without it; never a refusal to start. The verdict cache counts `speculaire_cache_loads_total{result="discarded"}` (D176). The artifact store counts `speculaire_artifact_store_loads_total{result="discarded"}`, deletes `blobs/`, `roots/` and `fetched/`, and writes `VERSION` last, so that a start stopped midway discards again; discovery fetches the artifacts again. A store found in the current format counts `result="loaded"`; a new one counts nothing.
+  - **Artifact store `VERSION`:** the text `1` and a newline at the store's root, read once at open. A store without the file is 0.1's, the same format: it is read, and the file written. A change that a reader of the format before cannot read gets the next number.
+  - **Registry files:** [`fixtures/node/<release>/<node>/`](../../fixtures/node/README.md) holds the registry files and the mirror's directory of a node image of `just e2e-up` before and after a release's `configure` on the default config, made by that release's binary (`just node-fixtures`). `configure` of this version over each `after` changes nothing; `unconfigure` leaves each `before`, byte for byte and mode for mode. Each release adds its directory; none is recorded again.
+  - **Downgrade:** not promised. A release reading a later one's file meets an unknown format and discards it as above.
+- **Because:**
+  - A file kept across an upgrade is read by code that did not write it. A version field turns a misread into a deliberate, counted discard; a refusal to start would take the node's gate and mirror down for a cache.
+  - Every node-state file is a cache of something the node fetches again: verdicts verify again, artifacts are discovered again. Discarding costs time, never correctness.
+  - Deleting, rather than setting the old store aside, bounds the disk: an unknown format only comes from a later release, and a set-aside copy would wait for nobody.
+  - 0.1.3 wrote no `VERSION`, and its records are those of format `1`: reading them keeps an upgrade from refetching every artifact.
+  - `configure` edits files the admin owns (D55). Files the released binary wrote, kept in the tree, test the next version's `configure` and `unconfigure` against what nodes hold, not against what the current code writes.
+- **Revisit when:** a node-state file is not something the node can fetch again, or a downgrade must keep the state.

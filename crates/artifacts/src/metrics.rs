@@ -6,6 +6,8 @@ use metrics::{counter, describe_counter, describe_gauge, gauge};
 pub const FETCHES: &str = "speculaire_artifact_fetches_total";
 /// `speculaire_artifact_store_bytes`: the size of the artifact store.
 pub const STORE_BYTES: &str = "speculaire_artifact_store_bytes";
+/// `speculaire_artifact_store_loads_total`: starts that found the artifact store, by `result` (D262).
+pub const STORE_LOADS: &str = "speculaire_artifact_store_loads_total";
 
 /// The `upstream` label of a registry the registry config has no entry of (D50).
 pub const OTHER: &str = "other";
@@ -14,6 +16,28 @@ pub const OTHER: &str = "other";
 pub fn describe() {
     describe_counter!(FETCHES, "Requests for artifacts, by source and result");
     describe_gauge!(STORE_BYTES, "The size of the artifact store");
+    describe_counter!(
+        STORE_LOADS,
+        "Starts that found the artifact store, by whether its format was kept or discarded"
+    );
+}
+
+/// What a start did with the artifact store it found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Load {
+    /// The store is of this version's format, or of one it reads.
+    Loaded,
+    /// The store is of a format this version does not know, from a later one; it was emptied.
+    Discarded,
+}
+
+/// Counts one start that found the store.
+pub(crate) fn store_loaded(load: Load) {
+    let result = match load {
+        Load::Loaded => "loaded",
+        Load::Discarded => "discarded",
+    };
+    counter!(STORE_LOADS, "result" => result).increment(1);
 }
 
 /// What one request for an artifact came to.
