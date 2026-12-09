@@ -11,9 +11,9 @@ use crate::upstream::Request;
 use crate::{Failure, hub, run};
 
 /// The registry, which also serves as the upstream of every pull the suite makes.
-pub const REGISTRY_IMAGE: &str = "docker.io/library/registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e";
+pub const REGISTRY_IMAGE: &str = "docker.io/library/registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7";
 /// A registry that trusts a token's key by the libtrust identifier `docker_auth` stamps on it; v3 trusts RFC 7638 thumbprints.
-pub const TOKEN_REGISTRY_IMAGE: &str = "docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373";
+pub const TOKEN_REGISTRY_IMAGE: &str = "docker.io/library/registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7";
 
 /// The token server of the Bearer registry.
 pub const TOKEN_SERVER_IMAGE: &str = "docker.io/cesanta/docker_auth:1.14.0@sha256:98e0307e0d2dcbafe10098814a97d248143b78ca478693f78c3c0d67fe776ab4";
