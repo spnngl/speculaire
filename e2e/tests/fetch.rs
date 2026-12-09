@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use e2e::logs::{Level, tail};
 use e2e::node::CONFIG;
 use e2e::reflector::Holder;
-use e2e::upstream::Image;
+use e2e::upstream::{Digest, Image};
 use e2e::{IpFamily, Runtime};
 use peers::Nodes;
 
@@ -269,6 +269,10 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
         let pull = nodes.pull(&nodes.b, &image);
         if !pull.success {
             println!("the first pull failed: {}", pull.stderr.trim());
+            if nodes.cluster.runtime() == Runtime::Containerd {
+                let waited = ingest_gone(&nodes, &nodes.b, layer);
+                println!("containerd aborted the ingest after {waited:?}");
+            }
             nodes.pulled(&nodes.b, &image);
         }
     }
@@ -320,4 +324,22 @@ fn a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_eve
     );
     nodes.rmi(&[&nodes.a, &nodes.b, &nodes.c], &image);
     nodes.rmi(&[&nodes.a, &nodes.b, &nodes.c], &next);
+}
+
+/// Waits until containerd on `node` holds no ingest of `digest`; returns how long it waited. A pull of the blob before
+/// then commits the failed ingest again without a request, until the garbage collector aborts it; kubelet's first
+/// back-off, 10 s, bounds the wait (D267).
+fn ingest_gone(nodes: &Nodes, node: &str, digest: &Digest) -> Duration {
+    let start = Instant::now();
+    loop {
+        let active = nodes.sh(node, "ctr -n k8s.io content active");
+        if !active.contains(digest.hex()) {
+            return start.elapsed();
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{node} still holds the ingest of {digest}: {active}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
