@@ -59,7 +59,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 insta = "1.49.0"
 metrics = "0.24.6"
 # D34: no HTTP listener or push gateway of its own; `protobuf` for native histograms.
-metrics-exporter-prometheus = { version = "0.18.3", default-features = false, features = [
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false, features = [
   "protobuf",
 ] }
 mime = "0.3.18"
