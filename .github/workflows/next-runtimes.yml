@@ -43,7 +43,7 @@ jobs:
           save-if: false
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
+          tool: protoc@3.20.3 env.PROTOC_VERSION }}
       - run: just musl x86_64-unknown-linux-musl
       # The commit under test: containerd's main builds from source, CRI-O's last bundle of main is downloaded.
       - id: main

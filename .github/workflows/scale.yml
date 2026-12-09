@@ -38,7 +38,7 @@ jobs:
           just-version: "1.59.0"
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
-          tool: protoc@3.${{ env.PROTOC_VERSION }}
+          tool: protoc@3.20.3 env.PROTOC_VERSION }}
       - run: just musl x86_64-unknown-linux-musl
       # Each kind node runs systemd, kubelet and the runtime, which watch files: the defaults run out past a few nodes.
       - run: sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576

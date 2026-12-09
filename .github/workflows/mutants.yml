@@ -136,7 +136,7 @@ jobs:
           workspaces: . -> target/mutants/target
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
-          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
+          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }},cargo-nextest@${{ env.CARGO_NEXTEST_VERSION }},protoc@3.20.3 env.PROTOC_VERSION }}
       # The oracle the differential tests ask (D79): without it they skip, and no mutant of a port is seen. The binary is
       # static, and the mutated tree finds it by its absolute path.
       - run: just oracle-build
