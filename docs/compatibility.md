@@ -2,7 +2,7 @@
 
 What an operator writes, reads or runs beside other versions of speculaire, where each surface is defined, and what a release may change in it (D251, D259). Words have the meaning of [`ARCHITECTURE.md` § Vocabulary](../ARCHITECTURE.md#vocabulary).
 
-Releases stay `0.x`. A minor may break a surface below; its commit subject is marked `!` and the release notes say what to do. A patch never breaks one. An addition is not breaking, as an older reader skips what it does not know; a new label on an existing metric is the exception ([Metrics](#metrics)). A rename or a removal of a config key, a CLI flag or a metric goes through [Deprecation](#deprecation); every other surface changes outright, marked `!`.
+Releases stay `0.x`. A minor may break a surface below; its commit subject is marked `!` and the release notes say what to do. A patch never breaks one. An addition is not breaking, as an older reader skips what it does not know; a new label on an existing metric is the exception ([Metrics](#metrics)). A rename or a removal of a config key, a CLI flag or a metric goes through [Deprecation](#deprecation); every other surface changes outright, marked `!`. A runtime or Kubernetes minor that leaves [`docs/support.md`](support.md#how-the-lists-move) is no surface: it leaves in a minor, unmarked, and the release notes name it (D266).
 
 ## Config keys
 

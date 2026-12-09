@@ -1,5 +1,48 @@
 # Support
 
+Which speculaire releases get fixes, which upgrade to which, and which runtimes and Kubernetes each runs on (D40, D266). The README, `SECURITY.md`, `docs/operations.md` and the chart's `kubeVersion` point here and state no version of their own. Releases are the [GitHub releases](https://github.com/spnngl/speculaire/releases), the first 0.1.0 (D228).
+
+## Releases
+
+- **Fixes,** security fixes included, go to the latest minor release only, as a patch of it (D40, D251). What a release may change is in [`docs/compatibility.md`](compatibility.md).
+- **Upgrades** may skip minors: from 0.1.3 or later to any later release, reflectors (control-plane nodes) first, then the other nodes, one at a time (D263). [`docs/operations.md` § Upgrade and removal](operations.md#upgrade-and-removal) has the steps.
+- **From 0.1.0, 0.1.1 or 0.1.2,** upgrade every node to 0.1.3 first. Those releases refuse a config key they do not know, at start and at reload, so a key of the new release stops the nodes not yet upgraded (D241); and a later release reads only the node state 0.1.3 and later left (D262).
+- **Downgrades** are not supported: the older release discards the node state it cannot read (D262).
+
+## Runtimes
+
+Each patch release of a minor runs; the last column names the gaps of the minor, and of its patches before the one named. The e2e runs the newest patch of each minor (D63), and the agent refuses to start on a runtime older than the oldest minor here (D86). *The NRI gaps:* while the agent is down, the first container created in a pod that already runs starts ungated; under `enforce`, a creation a stalled agent does not answer starts ungated (D180, D198).
+
+| Runtime | Minor | Upstream support ends | Gaps |
+| --- | --- | --- | --- |
+| containerd | 2.3 | 2028-04-30, LTS | The gate identifies the image by its name annotation, checked by chain ID (D242); the NRI gaps before 2.3.8 (D254) |
+| containerd | 2.4 | 2027-05-16 | The NRI gaps before 2.4.3 (D254) |
+| CRI-O | 1.35 | 2027-02-28, with Kubernetes 1.35 | The NRI gaps (D243) |
+| CRI-O | 1.36 | 2027-06-28, with Kubernetes 1.36 | The NRI gaps (D243) |
+| CRI-O | 1.37 | 2027-10-28, with Kubernetes 1.37 | The NRI gaps (D243) |
+
+CRI-O closes the NRI gaps from 1.38 (D254). Gaps of a runtime rather than of a version are in [Known limits](#known-limits).
+
+## Kubernetes
+
+| Minor | Upstream support ends |
+| --- | --- |
+| 1.35 | 2027-02-28 |
+| 1.36 | 2027-06-28 |
+| 1.37 | 2027-10-28 |
+
+- **Runtimes:** each containerd minor above runs on each Kubernetes minor; CRI-O runs on its own minor only (D63).
+- **Distributions:** kubeadm layouts only: the agent reads the kubelet's client certificate and the cluster CA where kubeadm writes them (D16).
+- **The chart's `kubeVersion`** is the oldest minor above (D213, D266).
+- **Nodes:** Linux on x86_64 or aarch64 (D252).
+
+## How the lists move
+
+- **containerd:** each minor from 2.3 on that upstream supports. A new minor joins within one speculaire minor: at most one minor release ships after its `.0` without it (D266).
+- **CRI-O and Kubernetes:** the 3 newest Kubernetes minors kind ships, CRI-O at the same minor. A minor joins in the first speculaire minor release after kind ships its node image, and the oldest then leaves (D63, D266).
+- **Leaving:** a minor leaves in a minor release, never a patch: containerd's in the first after upstream ends its support (D40), CRI-O's and Kubernetes' when it leaves kind's 3 newest. That is no breaking change; the release notes name it (D266).
+- **What moves with a row:** the `justfile` pin and the e2e leg (D63), the agent's floor (D86) and the chart's `kubeVersion` (D213). A test reads both tables against the pins and the floors (`apps/speculaire/tests/docs.rs`).
+
 ## Known limits
 
 Each line is a limit a decision accepts; the decision says why. A change that adds or lifts one edits this list.

@@ -9,7 +9,7 @@ Spéculaire is one Rust binary for Linux Kubernetes nodes that run containerd or
 5. **Reflect.** Control-plane nodes run as *reflectors*: they hold the complete content→peer index and answer lookups.
 
 **Scope:**
-- containerd ≥ 2.3, with 2.4+ as the main target (D15), and CRI-O at the 3 newest Kubernetes minors kind ships, 1.35 to 1.37 today (D63, D40);
+- containerd from 2.3 (D15) and CRI-O at the minors [`docs/support.md`](docs/support.md) lists, and how they move (D63, D266);
 - kubeadm clusters (D16);
 - Linux x86_64 and aarch64, on nodes that run a kubelet.
 
@@ -154,4 +154,5 @@ A row marked (planned) has no path yet; drop the mark when it lands.
 - [`docs/operations.md`](docs/operations.md): turning on `enforce`, break glass, rejection reasons, alerts, upgrade and removal.
 - [`docs/compatibility.md`](docs/compatibility.md): each public surface, its source of truth, what a minor may add or break, and deprecation (D259).
 - [`REFERENCES.md`](REFERENCES.md): specs, upstream source and the research notes in `docs/research/`.
-- [`README.md`](README.md) and [`SECURITY.md`](SECURITY.md): for humans; vulnerability reporting and supported versions (D40).
+- [`docs/support.md`](docs/support.md): which releases get fixes and upgrade to which, the supported runtime and Kubernetes minors, and the known limits (D266).
+- [`README.md`](README.md) and [`SECURITY.md`](SECURITY.md): for humans; vulnerability reporting.
