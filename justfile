@@ -403,10 +403,11 @@ rapx *args="check -f -m":
     export PATH="$(dirname "$rustc"):$PATH"
     CARGO_TARGET_DIR=target/rapx RUSTC="$rustc" rustup run {{ rapx_nightly }} cargo rapx {{ args }}
 
-# `--locked` reads supply-chain/imports.lock, so it needs no network (D71).
+# Without `--locked`, cargo-vet fetches the imported sets and the publisher of each new version, and records in
+# supply-chain/imports.lock what it used: a trusted publisher's release passes with no commit (D265).
 # Each crate of Cargo.lock is audited by an imported set, published by a trusted publisher, or exempted (cargo-vet)
 vet:
-    cargo vet --locked
+    cargo vet
 
 # Run on a branch that fails `just vet` after a bump, then commit supply-chain/ (D71).
 # Exempts the crate versions no audit or trust covers, then drops what is no longer needed

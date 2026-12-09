@@ -331,7 +331,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (M2 step 00, arm64):** `just oracle` runs both tests in under 2 s once built.
 - **Revisit when:** containerd exports the host config parsers: drop the linkname.
 
-## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27)
+## D71: cargo-vet gates every crate version of `Cargo.lock` inside `required` (amends D27; amended by D265)
 
 - **Decision:**
   - `supply-chain/` holds cargo-vet's store. It imports the audit sets of mozilla, google, bytecode-alliance, zcash, isrg and embark-studios, trusts the nine crates.io publishers those sets already trust (dtolnay, cuviper, epage, kennykerr, BurntSushi, Amanieu, alexcrichton, seanmonstar, sunfishcode), and exempts the rest. Every crate is held to cargo-vet's default, `safe-to-deploy`.
@@ -1246,7 +1246,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-07, after #385's bump, the `dev` stage failed in 0.56 s, before any index update, with "could not find `cargo-hack` in registry `crates-io` with version `=0.6.47`", and the same for cargo-deny 0.22.3 and cargo-llvm-cov 0.9.4, published on 2026-12-03, 2026-12-03 and 2026-12-06; typos-cli 1.53.0, published on 2026-12-01, installed. With cargo 1.100.1 and a cached `cargo-hack` index file lacking 0.6.47 under an old ETag, `cargo install --locked just@1.59.0 cargo-hack@0.6.47` fails the same way, and `cargo install --locked cargo-hack@0.6.47 just@1.59.0` installs it. CI builds only the `build` and `profile` stages, on runners whose cache mounts start empty.
 - **Revisit when:** cargo updates the index for every crate of one `cargo install`.
 
-## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250; amended by D264)
+## D256: Renovate tracks every pin and moves `PREVIOUS`; pins.yml is gone (amends D239, D246, D250; amended by D264, D265)
 
 - **Decision:**
   - Renovate's hosted app runs on this repository from 2026-12-07, on `renovate.json5`: a pull request for each pin behind, and the rest on its Dependency Dashboard (#393). `pins.yml`, `build/pins.sh` and the `pins` issue are gone. Where D27, D29, D35, D57, D58, D59, D63, D70 and D120 say Renovate tracks, proposes or bumps a pin, Renovate does again.
@@ -1290,3 +1290,21 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-09, Renovate 45.24.6 run locally (`--platform=local --dry-run=extract`) extracts 118 `uses-with` dependencies, 14 of them protoc at `3.${{`, and the regex manager `protocolbuffers/protobuf` at `36.2` in the same 14 jobs. A lookup of `bench.yml` (`--dry-run=lookup`) proposed protoc `3.20.3`, #431, and `36.2` as a major before the change; after it, protoc is `disabled` and `protocolbuffers/protobuf` stays at `36.2`.
 - **Cost:** an action input with no `# renovate:` comment goes untracked.
 - **Revisit when:** a workflow passes an action a version with no `# renovate:` comment.
+
+## D265: Renovate automerges every update but majors and the toolchain; crates come weekly in one pull request; `just vet` reads live imports, and Darksonn, ctz and cpu are trusted (amends D71, D256)
+
+- **Decision:**
+  - **Automerge:** `renovate.json5` asks GitHub to merge, once the ruleset's checks pass (`required`, betterleaks, Conventional Commits), every digest, pin, patch and minor update: images, actions, tools, the oracle's Go modules and crates. A person merges majors, the shared preset's action majors included, the Rust toolchain with its build image (D57), and `PREVIOUS`, whose suite runs only on `main` (D239).
+  - **Crates:** the cargo manager's updates, `Cargo.lock` and `Cargo.toml`, come in one pull request, before 6 am on Monday, Paris time; a major gets its own.
+  - **`just vet`** runs `cargo vet` without `--locked`: it fetches the imported sets and the publisher of each new version, and writes to `supply-chain/imports.lock` what it used. A Renovate branch thus passes for a release of a trusted publisher without a commit to `supply-chain/`; a person commits the rewritten `imports.lock` when it shows up.
+  - **Trusts:** `safe-to-deploy` until 2027-11-11, as D71's: Darksonn (Alice Ryhl) for axum, bytes, loom, slab, tokio, tokio-macros, tokio-stream and tokio-util; ctz (Joe Birr-Pixton) for ring, rustls, rustls-native-certs, rustls-pki-types and rustls-webpki; cpu (Daniel McCarney) for rcgen, rustls-native-certs and rustls-webpki. mozilla and bytecode-alliance trust Darksonn and ctz already; no imported set trusts cpu, who publishes rustls-webpki's releases since 0.103.17.
+- **Because:**
+  - The user, on 2026-12-09: Renovate should merge patch and minor updates when the pipeline is green. The checks a pull request runs are the review those updates got by hand.
+  - D71's revisit fired (#428): seven commits by hand in three days renewed an exemption or recorded a publisher. Under `--locked`, cargo-vet never fetches a publisher (`src/storage.rs:271`, cargo-vet v0.10.3), so even a trusted publisher's release failed until someone recorded it.
+  - One weekly pull request for the crates runs `deps (deny)` once, not once per crate.
+- **Measured (2026-12-09, cargo-vet 0.10.3):** the trusts remove 13 exemptions. After `cargo update`, 37 crate versions move; `cargo vet --locked` fails on all 37 with or without the trusts, `cargo vet` on 25 without them and on 24 with them: rustls-webpki 0.103.17 (cpu) passes. The 24 left are crates of publishers nobody trusts here, or trusted for other crates only (h2 by seanmonstar, byteorder by BurntSushi).
+- **Cost:**
+  - An automerged update reaches `main`, `release.yml`'s tools included, with only CI as its review (`docs/security.md`). A crate update runs the code of its new versions in CI and on nodes after the next release, reviewed only through cargo-vet's audits and trusts.
+  - `just vet` needs the network, and an imported set that drops an audit fails a pull request that changed nothing.
+  - The weekly crates pull request still fails `deps (deny)` most weeks, on an exempted crate: someone runs `just vet-exempt` on its branch, which then merges itself.
+- **Revisit when:** an automerged update breaks `main` or a release, or the weekly crates pull request needs `just vet-exempt` four weeks running.
