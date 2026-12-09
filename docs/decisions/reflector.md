@@ -352,7 +352,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Cost:** a reflector at D33's load needs a memory limit above 384 MiB, not 256 MiB.
 - **Revisit when:** the reflector must fit 256 MiB, or rustls's buffered API stops keeping a read buffer per connection.
 
-## D219: `Hello` and `Peer` carry the zone, and the protocol stays version 2 (amends D2, D97, D105, D196)
+## D219: `Hello` and `Peer` carry the zone, and the protocol stays version 2 (amends D2, D97, D105, D196; amended by D261)
 
 - **Decision:**
   - **Wire:** `Hello` gains `zone` (field 4), the agent's zone, and a `Lookup` answer's `Peer` gains `zone` (field 3), the zone its holder's `Hello` said. An empty string is no zone. `PROTOCOL_VERSION` stays 2: both fields are additive, and no message gains a variant, which a version 2 reflector refuses as malformed (`crates/reflect/src/message.rs`, `Malformed::Empty`).

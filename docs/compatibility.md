@@ -143,7 +143,7 @@ These change in any release without `!`:
 
 ## Deprecation
 
-A config key, a CLI flag or a metric renamed or removed in 0.N keeps working under its old name until 0.N+2 may remove it (D251, D259). Each mechanism lands with its first rename.
+A config key, a CLI flag or a metric renamed or removed in 0.N keeps working under its old name until 0.N+2 may remove it (D251, D259). Each mechanism lands with its first rename. Tests parse the previous release's config and policy: a key or a policy field that leaves without an alias fails them, unless the change is marked `!` and edits their fixture (D261).
 
 - **Config key:** one `old → new` table in the config parser. The agent warns once per load, at startup and at each reload: `config key deprecated, use its new name`, with the fields `key` and `replacement`. `check-config` prints `deprecated: <old> is now <new>` and exits 0. A key set under both names is refused at load: two sources for one setting.
 - **CLI flag:** a clap alias; the command prints `warning: --<old> is deprecated, use --<new>` on stderr.
