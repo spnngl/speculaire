@@ -141,7 +141,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - **Rejected:** pure Rust without an oracle. Drift from containerd would stay silent until a user hit it.
 - **Revisit when:** an upstream Rust NRI crate ships its own runtime harness (D9). Then drop `nri-runtime`. Keep the other subcommands while we maintain the ports.
 
-## D35: Benchmarks against Spegel, with the tool Spegel publishes with (amended by D106, D114, D236, D246)
+## D35: Benchmarks against Spegel, with the tool Spegel publishes with (amended by D106, D114, D236, D246, D258)
 
 - **Decision:**
   - **Tool:** `spegel-org/benchmark` at a pinned release, tracked by Renovate, run with its `suite` command. It deploys DaemonSets of the static `ghcr.io/spegel-org/benchmark` images (v1 and v2 of 10 MB, 100 MB and 1 GB, each in 1 and 4 layers), reads each pod's pull duration from its events, then rolls v1 to v2, 20% of pods at a time. Like the oracle (D29), it is test tooling and never shipped.
@@ -932,7 +932,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** one job per pull request and four per push to `main`; the nightly run's 14 runner jobs. A pull request's containerd DaemonSet leg has 21 min against the unit's 18. A pull request no longer checks the chart on CRI-O: the auth-file mount and the `registries.conf.d` reload are checked only after merge. A chart change reaches e2e only when `chart_rev` moves.
 - **Revisit when:** the CRI-O DaemonSet leg fits 18 min again (then it comes back to pull requests), or the containerd one passes 21 min.
 
-## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194; amended by D228)
+## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194; amended by D228, D258)
 
 - **Decision:**
   - Users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts builds, signs and publishes; this repository publishes no chart. `docs/operations.md` § Install points there, and to the chart's README for its values.
@@ -998,7 +998,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a dispatched bench takes 35 minutes per job instead of 20.
 - **Revisit when:** the kind tier needs to resolve 5% (D35's bar): more samples per round need more workers, or a registry in the cluster in place of `ghcr.io`.
 
-## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213; amended by D239, D252)
+## D228: v0.1.0 is the first release: a `v` tag and a GitHub release here, the image and the chart tagged with its version (amends D194, D197, D213; amended by D239, D252, D258)
 
 - **Decision:**
   - **Release:** a release is an annotated `v<version>` tag on a commit of `main` plus a GitHub release with notes: what the version does, the runtimes it supports and its known limits. Nothing is built or published here (D194). v0.1.0, on the merge commit of this decision, is the first.
@@ -1267,3 +1267,17 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** on 2026-12-08, `just ci-streak` prints advisories, fuzz, load and scale 7 of 7, bench and e2e-nightly 6 of 7, rapx 3 of 3, and next-runtimes 0 of 3, not yet scheduled on `main`.
 - **Cost:** 3 weeks of green is a shorter record for the workflows that run least: a flake there shows less often.
 - **Revisit when:** a workflow runs on another period, monthly or hourly: the recipe knows only weekly and daily.
+
+
+## D258: Every Cost a user meets is a line of `docs/support.md` § Known limits; D35's results are its `Measured` lines (amends D35, D174, D213, D228)
+
+- **Decision:**
+  - **Known limits:** `docs/support.md` § Known limits lists, one line each with its decision, every Cost and accepted gap a user of a node or cluster meets. A change that adds, narrows or lifts one edits the list in the same change; a release's notes link the list instead of copying it (D228). A Cost only this repository's development meets stays in its decision alone.
+  - **D35:** the real-cluster tier's results are the `Measured` lines of D35, one per run, as every run so far wrote them; `bench/results/` is not created.
+  - **D213:** its revisit fired: since v0.1.0 spnngl/images tags the image with the release's version (D228), so nothing changes. It is revisited when spnngl/charts or spnngl/images stops publishing speculaire.
+  - **D228:** both its revisit conditions hold: releases attach their own artifacts (D252), and D35's real-cluster tier ran four times, from 2026-12-02 to 2026-12-05, the last from v0.1.3. Neither changes the release: the bar of D35 is read on the real cluster's run, and a miss is still explained in the notes. It is revisited when spnngl/images or spnngl/charts stops following the `v` tags.
+  - **D174:** its revisit named a `cache.bin` that D165 and D176 built in `/run/speculaire`, a tmpfs a boot empties: a cold node still starts with no verdict, and D174 stands. It is revisited when verdicts survive a reboot.
+- **Because:** the Cost lines were written for whoever changes the code, in 15 topic files; a user read none of them before deploying. One list, each line pointing to its reason, keeps a single source per limit.
+- **Measured:** on 2026-12-09, `main` held 87 Cost lines and 255 Revisit lines; the triage in this decision's pull request sorts each Cost into a known limit (30 lines in the list), an internal cost, or one superseded by a later decision, and opens #428 (cargo-vet renewals at Renovate's pace, D71's revisit) and #429 (e2e legs past 20 minutes, the revisits of D94, D130 and D225). No other Revisit had fired without a decision acting on it.
+- **Cost:** a limit written only in its decision stays unseen by users until someone adds its line.
+- **Revisit when:** the list passes about 60 lines, too long to read before a deploy: then split it per runtime.

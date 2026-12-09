@@ -310,7 +310,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Cost:** on CRI-O an image whose platform manifest the node holds in neither the artifact store nor the mirror's blob cache, as one pulled before the agent ran and since evicted, is unverifiable.
 - **Revisit when:** —
 
-## D174: A root listed and not yet discovered that the gate waits on is discovered at once, under `gate_miss` (amends D22, D146, D172)
+## D174: A root listed and not yet discovered that the gate waits on is discovered at once, under `gate_miss` (amends D22, D146, D172; amended by D258)
 
 - **Decision:**
   - An `Asked { by: Asking::GateMiss }` for a root a list named, whose discovery neither ran nor failed, with no discovery the engine asked for under way and no retry set, has the engine discover it at once, beside the listing's lanes. Its first verification counts `trigger="gate_miss"`. A root discovered, asking, or waiting on a retry goes on as it was.
