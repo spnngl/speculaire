@@ -38,7 +38,7 @@ jobs:
       CARGO_NEXTEST_VERSION: "0.9.152"
       # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "36.2"
+      PROTOC_VERSION: "37.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +77,7 @@ jobs:
       # renovate: datasource=crate depName=cargo-llvm-cov
       CARGO_LLVM_COV_VERSION: "0.9.4"
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "36.2"
+      PROTOC_VERSION: "37.0"
     steps:
       # The pull request's head, not the merge commit: the report's lines must be the head's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -159,7 +159,7 @@ jobs:
       CARGO_VET_VERSION: "0.10.3"
       # protoc: the protobuf exposition of `/metrics` compiles its .proto at build time (D34).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "36.2"
+      PROTOC_VERSION: "37.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,7 +221,7 @@ jobs:
     env:
       # protoc: the workspace builds the agent, which compiles its .proto at build time (D34).
       # renovate: datasource=github-releases depName=protocolbuffers/protobuf
-      PROTOC_VERSION: "36.2"
+      PROTOC_VERSION: "37.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
