@@ -54,7 +54,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target/careful
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-careful@${{ env.CARGO_CAREFUL_VERSION }},protoc@3.${{ env.PROTOC_VERSION }}
       - run: just careful address
@@ -81,7 +81,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target/shuttle
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
       - run: just shuttle
@@ -110,7 +110,7 @@ jobs:
       - run: rustup toolchain install
       - run: cargo install --locked kani-verifier@"$KANI_VERSION"
       - run: cargo kani setup
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: protoc@3.${{ env.PROTOC_VERSION }}
       - run: just kani
