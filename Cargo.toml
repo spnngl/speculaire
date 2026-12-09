@@ -115,7 +115,7 @@ serde-saphyr = { version = "2.2.0", default-features = false, features = [
   "deserialize",
 ] }
 # D8, D143: the trust root, without HTTP client (the TUF transport is ours) and on aws-lc-rs (D13).
-sigstore-trust-root = { version = "0.16.0", default-features = false, features = [
+sigstore-trust-root = { version = "0.18.0", default-features = false, features = [
   "aws-lc-rs",
 ] }
 sigstore-tuf = { version = "0.16.0", default-features = false, features = [
