@@ -663,11 +663,11 @@ version = "0.4.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.shuttle]]
-version = "0.9.10"
+version = "0.9.11"
 criteria = "safe-to-run"
 
 [[exemptions.shuttle-engine]]
-version = "0.1.8"
+version = "0.1.9"
 criteria = "safe-to-run"
 
 [[exemptions.shuttle-schedulers]]
@@ -675,7 +675,7 @@ version = "0.1.1"
 criteria = "safe-to-run"
 
 [[exemptions.shuttle-std]]
-version = "0.1.5"
+version = "0.1.6"
 criteria = "safe-to-run"
 
 [[exemptions.signal-hook-registry]]
