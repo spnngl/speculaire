@@ -70,10 +70,6 @@ criteria = "safe-to-deploy"
 version = "0.47.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.axum]]
-version = "0.8.9"
-criteria = "safe-to-deploy"
-
 [[exemptions.axum-core]]
 version = "0.5.6"
 criteria = "safe-to-deploy"
@@ -100,10 +96,6 @@ criteria = "safe-to-run"
 
 [[exemptions.bytemuck]]
 version = "1.25.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.bytes]]
-version = "1.12.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.cc]]
@@ -398,10 +390,6 @@ criteria = "safe-to-deploy"
 version = "0.4.35"
 criteria = "safe-to-deploy"
 
-[[exemptions.loom]]
-version = "0.7.3"
-criteria = "safe-to-deploy"
-
 [[exemptions.matchit]]
 version = "0.8.4"
 criteria = "safe-to-deploy"
@@ -590,17 +578,9 @@ criteria = "safe-to-deploy"
 version = "11.6.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.rcgen]]
-version = "0.14.12"
-criteria = "safe-to-deploy"
-
 [[exemptions.regex-lite]]
 version = "0.1.9"
 criteria = "safe-to-run"
-
-[[exemptions.ring]]
-version = "0.17.11"
-criteria = "safe-to-deploy"
 
 [[exemptions.roaring]]
 version = "0.12.0"
@@ -614,20 +594,8 @@ criteria = "safe-to-deploy"
 version = "4.1.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.rustls]]
-version = "0.23.48"
-criteria = "safe-to-deploy"
-
 [[exemptions.rustls-native-certs]]
 version = "0.8.5"
-criteria = "safe-to-deploy"
-
-[[exemptions.rustls-pki-types]]
-version = "1.16.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.rustls-webpki]]
-version = "0.103.10"
 criteria = "safe-to-deploy"
 
 [[exemptions.ryu-js]]
@@ -730,10 +698,6 @@ criteria = "safe-to-deploy"
 version = "0.3.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.slab]]
-version = "0.4.12"
-criteria = "safe-to-deploy"
-
 [[exemptions.smallvec]]
 version = "1.16.5"
 criteria = "safe-to-deploy"
@@ -782,24 +746,8 @@ criteria = "safe-to-deploy"
 version = "0.4.2"
 criteria = "safe-to-deploy"
 
-[[exemptions.tokio]]
-version = "1.54.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.tokio-macros]]
-version = "2.7.2"
-criteria = "safe-to-deploy"
-
 [[exemptions.tokio-rustls]]
 version = "0.26.6"
-criteria = "safe-to-deploy"
-
-[[exemptions.tokio-stream]]
-version = "0.1.19"
-criteria = "safe-to-deploy"
-
-[[exemptions.tokio-util]]
-version = "0.7.20"
 criteria = "safe-to-deploy"
 
 [[exemptions.toml_edit]]

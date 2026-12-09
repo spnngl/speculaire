@@ -49,6 +49,28 @@
             "enabled": false,
         },
         {
+            "description": "Digest, patch and minor updates merge themselves once the ruleset's checks pass, `required` (`just vet` included), betterleaks and Conventional Commits: GitHub merges, Renovate only asks (D265).",
+            "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+            "automerge": true,
+            "platformAutomerge": true,
+        },
+        {
+            "description": "A person merges majors, the shared preset's action majors included (D265).",
+            "matchUpdateTypes": ["major"],
+            "automerge": false,
+        },
+        {
+            "description": "Every crate of Cargo.lock and Cargo.toml in one pull request a week; a major gets its own (D265).",
+            "matchManagers": ["cargo"],
+            "groupName": "crates",
+            "schedule": ["before 6am on monday"],
+        },
+        {
+            "description": "`PREVIOUS` runs only on main's e2e pass (D239), which a pull request's checks do not cover: a person merges it.",
+            "matchDepNames": ["ghcr.io/spnngl/images/speculaire"],
+            "automerge": false,
+        },
+        {
             "description": "binfmt's tags name the QEMU release after `qemu-v`, which Docker versioning does not read.",
             "matchDepNames": ["docker.io/tonistiigi/binfmt"],
             "versioning": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$",
@@ -57,6 +79,7 @@
             "description": "The toolchain pin (the rust-toolchain manager's `rust`) and the build image's tag move together (D57).",
             "matchDepNames": ["rust", "docker.io/library/rust"],
             "groupName": "rust",
+            "automerge": false,
         },
         {
             "description": "Each runtime and node image pin of the justfile stays on its minor: e2e covers every supported minor, and a new minor changes the matrix by hand (D40, D63).",
