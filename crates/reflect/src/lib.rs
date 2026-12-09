@@ -24,7 +24,8 @@ pub use key::Key;
 pub use outbox::{PushError, Pushes};
 pub use seed::seeds;
 pub use server::{
-    LOOKUP_PEERS, Limits, Member, PROTOCOL_VERSION, Reflector, SNAPSHOT_CHUNK, Settings,
+    LOOKUP_PEERS, Limits, MIN_PROTOCOL_VERSION, Member, PROTOCOL_VERSION, Reflector,
+    SNAPSHOT_CHUNK, Settings,
 };
 pub use zone::{InvalidZone, Zone, Zones};
 

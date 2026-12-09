@@ -173,7 +173,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** its fourth run, on 2026-12-05, from v0.1.3 (`34ea0590`) and its released binary: the same nodes, sets and rounds. Speculaire over Spegel, geometric mean of the pooled p50 1.05, of p95 1.00. Create p50 within 3% of Spegel's, 100MB-4's 2.54 s against 2.92; update p50 0.14–0.73 s against 0.13–0.69 s, 100MB-4's 0.69 s against 0.50. CPU per set 0.25 / 0.15 / 0.68 / 0.54 s against Spegel's 0.23 / 0.29 / 0.42 / 0.47: the 100 MB sets cost 22–24% less than in the third run, a peer's blob now streamed to containerd as it arrives (D244), and still 1.15–1.6 times Spegel's. Peak `anon` 21.9 MiB against 14.9, `file` 5.9 against 31.6, down from 105.8 since nothing is staged; gate p99 324 ms. The bar is missed on p50 (updates of 10MB-1 1.09×, 10MB-4 1.08×, 100MB-4 1.36×), p95 (100MB-1 create 1.14×, 10MB-1 update 1.051×), CPU (10MB-1 by 0.02 s, the 100 MB sets) and memory.
 - **Revisit when:** `spegel-org/benchmark` stops being maintained; then fork it into `bench/`.
 
-## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251)
+## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251, D263)
 
 - **Decision:**
   - **Versions:** SemVer. Releases stay `0.x` until the gate ships `enforce`; in `0.x`, a breaking change bumps the minor. A breaking change is one that removes or renames a setting, a CLI command or flag, or a metric, or drops a protocol version or a containerd minor.
@@ -863,7 +863,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - The images `release.yml` pushed to `ghcr.io/spnngl/speculaire` stay there, signed.
 - **Revisit when:** spnngl/images stops building speculaire, or a release here needs its own artifacts, such as D27's packages and tarballs.
 
-## D197: Before each minor release, a kind suite runs the previous release's agents against the reflectors under test (amends D27, D40; amended by D228, D239)
+## D197: Before each minor release, a kind suite runs the previous release's agents against the reflectors under test (amends D27, D40; amended by D228, D239, D263)
 
 - **Decision:**
   - Once the first minor that speaks the reflector protocol is released, the e2e cluster runs that release's agents against the reflectors of the commit under test, on the IPv4 pass, before each minor release.
@@ -1101,7 +1101,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - D42's listener has no authentication: while on, anyone who reaches it can make the agent sample itself for up to two minutes at a time, and read its function names (`docs/security.md`).
 - **Revisit when:** a user needs heap, lock or wall-clock profiles, or the status listener gets authentication.
 
-## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228; amended by D256)
+## D239: The mixed-version suite runs on `main`, with the previous release's agent on one worker (amends D197, D228; amended by D256, D263)
 
 - **Decision:**
   - `e2e/tests/previous.rs` runs the agent of `e2e::node::PREVIOUS`, the image of spnngl/images for the latest release pinned by digest, on the second worker, beside the agents and reflectors under test. It checks that each of the two versions fetches from the other an image the other announced, nothing from upstream, that a prewarm the reflectors push reaches the previous agent, and that it runs with a table it does not know and warns about it (D241).

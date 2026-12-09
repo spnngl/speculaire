@@ -18,7 +18,8 @@ use speculaire_reflect::frame::{self, FrameError, Reader};
 use speculaire_reflect::proto::{self, agent_message, reflector_message};
 use speculaire_reflect::push::{LIST_CAP, PrewarmList};
 use speculaire_reflect::{
-    Limits, Member, PROTOCOL_VERSION, PushError, Pushes, Reflector, Settings, Zones, connect,
+    Limits, MIN_PROTOCOL_VERSION, Member, PROTOCOL_VERSION, PushError, Pushes, Reflector, Settings,
+    Zones, connect,
 };
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -336,26 +337,26 @@ async fn a_ping_gets_a_pong() {
 #[tokio::test]
 async fn a_hello_for_another_node_is_refused_and_counted() {
     let test = Test::start(settings()).await;
-    let mut agent = test.agent("a", "b", 1).await;
+    let mut agent = test.agent("a", "b", PROTOCOL_VERSION).await;
     assert_eq!(agent.refusal().await, proto::Reason::Identity);
     assert_eq!(test.rejected("identity"), "1");
 }
 
 #[tokio::test]
 async fn a_reflector_accepts_the_versions_of_its_range() {
-    let mut settings = settings();
-    settings.versions = 1..=2;
-    let test = Test::start(settings).await;
-    let mut speaks_one = test.agent("a", "a", 1).await;
-    speaks_one.snapshot(vec![digest(1)], 0).await;
-    let mut speaks_zero = test.agent("b", "b", 0).await;
-    assert_eq!(speaks_zero.refusal().await, proto::Reason::Version);
-    assert_eq!(test.rejected("version"), "1");
-    test.agent("c", "c", 1)
+    let test = Test::start(settings()).await;
+    let mut oldest = test.agent("a", "a", MIN_PROTOCOL_VERSION).await;
+    oldest.snapshot(vec![digest(1)], 0).await;
+    let mut older = test.agent("b", "b", MIN_PROTOCOL_VERSION - 1).await;
+    assert_eq!(older.refusal().await, proto::Reason::Version);
+    let mut newer = test.agent("c", "c", PROTOCOL_VERSION + 1).await;
+    assert_eq!(newer.refusal().await, proto::Reason::Version);
+    assert_eq!(test.rejected("version"), "2");
+    test.agent("d", "d", PROTOCOL_VERSION)
         .await
         .wait_lookup(&digest(1), &["a"])
         .await;
-    speaks_one.wait_lookup(&digest(1), &[]).await;
+    oldest.wait_lookup(&digest(1), &[]).await;
 }
 
 /// The image `registry.example/image-{n}`.
@@ -378,7 +379,7 @@ async fn a_lookup_sent_while_the_list_cap_of_images_waits_is_answered_and_each_i
 {
     let test = Test::start(settings()).await;
     let pushes = test.reflector.pushes();
-    let mut agent = test.agent("a", "a", 2).await;
+    let mut agent = test.agent("a", "a", PROTOCOL_VERSION).await;
     prewarm(&pushes, "a", &image(0)).await;
     for n in 1..LIST_CAP {
         pushes.prewarm("a", &image(n)).unwrap();
@@ -407,30 +408,12 @@ async fn a_lookup_sent_while_the_list_cap_of_images_waits_is_answered_and_each_i
 }
 
 #[tokio::test]
-async fn an_agent_of_protocol_version_one_receives_no_push() {
-    let test = Test::start(settings()).await;
-    let pushes = test.reflector.pushes();
-    let mut speaks_one = test.agent("a", "a", 1).await;
-    speaks_one.snapshot(vec![digest(1)], 0).await;
-    // Its `Hello` is taken: another agent finds what it announced.
-    test.agent("b", "b", 2)
-        .await
-        .wait_lookup(&digest(1), &["a"])
-        .await;
-    assert_eq!(pushes.prewarm("a", &image(0)), Err(PushError::NoStream));
-    let list = Arc::new(PrewarmList::default());
-    assert_eq!(pushes.list("a", &list), Err(PushError::NoStream));
-    // The next frame it reads is the answer to its lookup.
-    assert_eq!(speaks_one.lookup(&digest(1)).await, Vec::<String>::new());
-}
-
-#[tokio::test]
 async fn a_lookup_returns_up_to_eight_holders_and_never_the_one_asking() {
     let test = Test::start(settings()).await;
     let nodes: Vec<String> = (0..10).map(|n| format!("node-{n}")).collect();
     let mut agents = Vec::new();
     for node in &nodes {
-        let mut agent = test.agent(node, node, 1).await;
+        let mut agent = test.agent(node, node, PROTOCOL_VERSION).await;
         agent.snapshot(vec![digest(1)], 0).await;
         agents.push(agent);
     }
@@ -459,9 +442,9 @@ async fn a_lookup_returns_up_to_eight_holders_and_never_the_one_asking() {
 #[tokio::test]
 async fn lookups_are_answered_in_order_between_announcements_with_their_number() {
     let test = Test::start(settings()).await;
-    let mut a = test.agent("a", "a", 1).await;
+    let mut a = test.agent("a", "a", PROTOCOL_VERSION).await;
     a.snapshot(vec![digest(1)], 0).await;
-    let mut b = test.agent("b", "b", 1).await;
+    let mut b = test.agent("b", "b", PROTOCOL_VERSION).await;
     b.snapshot(vec![digest(2)], 0).await;
     for (id, digest) in [(7, digest(2)), (3, digest(9))] {
         a.send(agent_message::Message::Lookup(proto::LookupRequest {
@@ -485,9 +468,9 @@ async fn lookups_are_answered_in_order_between_announcements_with_their_number()
 #[tokio::test]
 async fn the_end_of_a_connection_withdraws_what_it_announced() {
     let test = Test::start(settings()).await;
-    let mut a = test.agent("a", "a", 1).await;
+    let mut a = test.agent("a", "a", PROTOCOL_VERSION).await;
     a.snapshot(vec![digest(1), digest(2)], 0).await;
-    let mut b = test.agent("b", "b", 1).await;
+    let mut b = test.agent("b", "b", PROTOCOL_VERSION).await;
     b.wait_lookup(&digest(2), &["a"]).await;
     assert_eq!(test.metric("speculaire_reflector_agents"), "2");
     drop(a);
@@ -504,8 +487,8 @@ async fn the_end_of_a_connection_withdraws_what_it_announced() {
 #[tokio::test]
 async fn deltas_apply_in_sequence_and_a_gap_gets_a_resync() {
     let test = Test::start(settings()).await;
-    let mut a = test.agent("a", "a", 1).await;
-    let mut b = test.agent("b", "b", 1).await;
+    let mut a = test.agent("a", "a", PROTOCOL_VERSION).await;
+    let mut b = test.agent("b", "b", PROTOCOL_VERSION).await;
     a.snapshot(vec![digest(1)], 5).await;
     a.delta(5, vec![digest(2)], vec![digest(1)]).await;
     b.wait_lookup(&digest(2), &["a"]).await;
@@ -534,8 +517,8 @@ async fn deltas_apply_in_sequence_and_a_gap_gets_a_resync() {
 #[tokio::test]
 async fn a_snapshot_in_chunks_counts_from_its_last() {
     let test = Test::start(settings()).await;
-    let mut a = test.agent("a", "a", 1).await;
-    let mut b = test.agent("b", "b", 1).await;
+    let mut a = test.agent("a", "a", PROTOCOL_VERSION).await;
+    let mut b = test.agent("b", "b", PROTOCOL_VERSION).await;
     a.send(agent_message::Message::Snapshot(proto::Snapshot {
         digests: vec![digest(1)],
         last: false,
@@ -557,21 +540,21 @@ async fn each_limit_refuses_the_connection_and_counts() {
     };
     let test = Test::start(settings).await;
 
-    let mut large = test.agent("a", "a", 1).await;
+    let mut large = test.agent("a", "a", PROTOCOL_VERSION).await;
     large.snapshot(digests(0..20), 0).await;
     let refused = large.refused().await;
     assert_eq!(refused.reason(), proto::Reason::Size);
     assert!(refused.message.contains("node \"a\""), "{refused:?}");
     // The length alone refuses a frame: its body never arrives.
-    let mut announced = test.agent("e", "e", 1).await;
+    let mut announced = test.agent("e", "e", PROTOCOL_VERSION).await;
     announced.tls.write_all(&[0, 0, 4, 1]).await.unwrap();
     assert_eq!(announced.refusal().await, proto::Reason::Size);
     assert_eq!(test.rejected("size"), "2");
 
-    let mut many = test.agent("b", "b", 1).await;
+    let mut many = test.agent("b", "b", PROTOCOL_VERSION).await;
     many.snapshot(digests(0..4), 0).await;
     assert_eq!(many.refusal().await, proto::Reason::Digests);
-    let mut grows = test.agent("c", "c", 1).await;
+    let mut grows = test.agent("c", "c", PROTOCOL_VERSION).await;
     // At the limit, and still open: a gap gets its `Resync`.
     grows.snapshot(digests(0..3), 0).await;
     grows.delta(5, vec![], vec![]).await;
@@ -590,7 +573,7 @@ async fn each_limit_refuses_the_connection_and_counts() {
     let mut named = test.connection("d").await;
     named
         .send(agent_message::Message::Hello(proto::Hello {
-            protocol_version: 1,
+            protocol_version: PROTOCOL_VERSION,
             node: "d".to_owned(),
             peer_address: "node-d:7484".to_owned(),
             zone: String::new(),
@@ -623,10 +606,10 @@ async fn an_announcement_must_start_with_one_hello() {
         .send(agent_message::Message::Snapshot(proto::Snapshot::default()))
         .await;
     assert_eq!(agent.refusal().await, proto::Reason::Malformed);
-    let mut twice = test.agent("b", "b", 1).await;
+    let mut twice = test.agent("b", "b", PROTOCOL_VERSION).await;
     twice
         .send(agent_message::Message::Hello(proto::Hello {
-            protocol_version: 1,
+            protocol_version: PROTOCOL_VERSION,
             node: "b".to_owned(),
             peer_address: address_of("b").to_string(),
             zone: String::new(),
@@ -651,7 +634,7 @@ async fn a_lookup_names_the_zone_of_each_holder() {
     a.snapshot(vec![digest(1)], 0).await;
     let mut b = test.zoned("b", "").await;
     b.snapshot(vec![digest(1)], 0).await;
-    let mut asking = test.agent("c", "c", 1).await;
+    let mut asking = test.agent("c", "c", PROTOCOL_VERSION).await;
     asking.wait_lookup(&digest(1), &["a", "b"]).await;
     let mut zones: Vec<(String, String)> = asking
         .answer(&digest(1))
@@ -692,11 +675,11 @@ async fn a_change_of_zones_changes_the_next_answer_and_no_connection() {
 #[tokio::test]
 async fn a_later_connection_of_a_node_takes_its_entry_over() {
     let test = Test::start(settings()).await;
-    let mut first = test.agent("a", "a", 1).await;
+    let mut first = test.agent("a", "a", PROTOCOL_VERSION).await;
     first.snapshot(vec![digest(1)], 0).await;
-    let mut b = test.agent("b", "b", 1).await;
+    let mut b = test.agent("b", "b", PROTOCOL_VERSION).await;
     b.wait_lookup(&digest(1), &["a"]).await;
-    let mut second = test.agent("a", "a", 1).await;
+    let mut second = test.agent("a", "a", PROTOCOL_VERSION).await;
     second.snapshot(vec![digest(2)], 0).await;
     b.wait_lookup(&digest(2), &["a"]).await;
     b.wait_lookup(&digest(1), &[]).await;
@@ -725,7 +708,7 @@ async fn a_handshake_that_never_ends_delays_no_other_and_times_out() {
 #[tokio::test(start_paused = true)]
 async fn a_connection_silent_for_forty_seconds_is_closed() {
     let test = Test::start(settings()).await;
-    let mut agent = test.agent("a", "a", 1).await;
+    let mut agent = test.agent("a", "a", PROTOCOL_VERSION).await;
     agent.snapshot(vec![digest(1)], 0).await;
     let start = tokio::time::Instant::now();
     // With the clock paused, it jumps to the reflector's deadline once both sides wait.
@@ -752,9 +735,9 @@ async fn an_agent_may_wait_before_its_first_frame() {
 #[tokio::test]
 async fn stopping_refuses_every_connection_and_waits_for_them() {
     let test = Test::start(settings()).await;
-    let mut a = test.agent("a", "a", 1).await;
+    let mut a = test.agent("a", "a", PROTOCOL_VERSION).await;
     a.snapshot(vec![digest(1)], 0).await;
-    test.agent("b", "b", 1)
+    test.agent("b", "b", PROTOCOL_VERSION)
         .await
         .wait_lookup(&digest(1), &["a"])
         .await;
