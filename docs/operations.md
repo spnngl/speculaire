@@ -49,6 +49,41 @@ On CRI-O every pull of a mirrored registry goes through the agent, which fetches
 3. Pick a toleration annotation for the static control-plane pods. Set it in the runtime's validator section, and add that annotation, set to `"true"`, to each static pod manifest. Without it, a stopped agent keeps the control plane from restarting (`containerd/nri` `plugins/default-validator/default-validator.go:53-65`). With the chart, use the key of its `gate.tolerateAnnotation`, which it puts on its own pods, so a rebooted node starts the agent first (D44). Other pods, the CNI's included, need no annotation: they start once the agent is ready (D209).
    - containerd: `tolerate_missing_plugins_annotation` under `[plugins.'io.containerd.nri.v1.nri'.default_validator]`.
    - CRI-O: `nri_validator_tolerate_missing_plugins_annotation` under `[crio.nri.default_validator]`, in a file of `/etc/crio/crio.conf.d/`.
+
+   Any pod that carries the annotation starts ungated while the agent is down, so limit who may set it. The chart ships a ValidatingAdmissionPolicy that allows it only in the release namespace and `admissionPolicy.namespaces`, `kube-system` by default (D260). Under the unit, apply your own, such as this one, which allows it only in `kube-system`, where the static pods' mirror pods live; replace the key with yours:
+
+   ```yaml
+   apiVersion: admissionregistration.k8s.io/v1
+   kind: ValidatingAdmissionPolicy
+   metadata:
+     name: speculaire-tolerate-annotation
+   spec:
+     failurePolicy: Fail
+     matchConstraints:
+       namespaceSelector:
+         matchExpressions:
+           - {key: kubernetes.io/metadata.name, operator: NotIn, values: [kube-system]}
+       resourceRules:
+         - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+     variables:
+       - name: old
+         expression: "request.operation == 'UPDATE' ? oldObject.metadata.?annotations[?'speculaire.spnngl.github.io/tolerate-missing-plugins'] : optional.none()"
+       - name: value
+         expression: "object.metadata.?annotations[?'speculaire.spnngl.github.io/tolerate-missing-plugins']"
+     validations:
+       # An update that keeps the value passes: a pod admitted before the policy can still lose its finalizers.
+       - expression: "!variables.value.hasValue() || (variables.old.hasValue() && variables.old.value() == variables.value.value())"
+         message: only pods in kube-system may set the tolerate annotation
+         reason: Forbidden
+   ---
+   apiVersion: admissionregistration.k8s.io/v1
+   kind: ValidatingAdmissionPolicyBinding
+   metadata:
+     name: speculaire-tolerate-annotation
+   spec:
+     policyName: speculaire-tolerate-annotation
+     validationActions: [Deny]
+   ```
 4. On every node, `speculaire check-config` exits 0; in CI, `speculaire check-config --no-node` checks the files without a node (D248). It exits 1, with the startup refusals below and each file that lacks what `configure` makes, when a `hosts.toml` lacks the mirror entry, so `configure` has not run there or an edit removed it (D55, D82), or when a certificate is missing, expires within 30 days or is not for `mirror.address`. On CRI-O it exits 1 when a later drop-in overrides speculaire's entry for a registry, or the admin changed their entry since `configure`; run `configure` again (D66).
 5. Turn on fail-closed in the same section, then restart the runtime (D64):
    - containerd: `enable = true` and `required_plugins = ["speculaire"]`, then `systemctl restart containerd`.

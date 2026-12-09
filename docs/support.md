@@ -10,6 +10,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **Agent down, containerd before 2.3.8 or 2.4.3, CRI-O before 1.38:** the first container created in a pod that already runs starts ungated, and under `enforce` a creation a stalled agent does not answer starts ungated (D180, D198, D243, D254).
 - **Under `enforce`:** an agent that stalls or crashes mid-call rejects that creation, and the kubelet retries it. A change of `gate.mode` registers with NRI again: creations in that moment pass ungated, as at any agent restart (D198).
 - **The agent's own pods** start ungated on their node: whoever publishes a chart version picks the image every node runs (D213).
+- **The tolerate annotation:** under the unit, or with the chart's `admissionPolicy.enabled: false`, any pod may set it, and starts ungated while the agent is down. The chart's policy allows it only in the release namespace and `admissionPolicy.namespaces`; installing the chart needs the right to create cluster-scoped admission policies (D260).
 - **A tightened policy** applies once images are verified again, normally within seconds (D21).
 - **CRI-O:** every name of an image chooses its policies, so CRI-O can reject what containerd allows (D65, D179).
 - **CRI-O:** an image whose platform manifest is in neither the artifact store nor the blob cache, as one pulled before the agent ran and since evicted, is `Unverifiable` (D172).
