@@ -173,7 +173,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** its fourth run, on 2026-12-05, from v0.1.3 (`34ea0590`) and its released binary: the same nodes, sets and rounds. Speculaire over Spegel, geometric mean of the pooled p50 1.05, of p95 1.00. Create p50 within 3% of Spegel's, 100MB-4's 2.54 s against 2.92; update p50 0.14–0.73 s against 0.13–0.69 s, 100MB-4's 0.69 s against 0.50. CPU per set 0.25 / 0.15 / 0.68 / 0.54 s against Spegel's 0.23 / 0.29 / 0.42 / 0.47: the 100 MB sets cost 22–24% less than in the third run, a peer's blob now streamed to containerd as it arrives (D244), and still 1.15–1.6 times Spegel's. Peak `anon` 21.9 MiB against 14.9, `file` 5.9 against 31.6, down from 105.8 since nothing is staged; gate p99 324 ms. The bar is missed on p50 (updates of 10MB-1 1.09×, 10MB-4 1.08×, 100MB-4 1.36×), p95 (100MB-1 create 1.14×, 10MB-1 update 1.051×), CPU (10MB-1 by 0.02 s, the 100 MB sets) and memory.
 - **Revisit when:** `spegel-org/benchmark` stops being maintained; then fork it into `bench/`.
 
-## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251, D263)
+## D40: SemVer, fixes for the latest minor only (amended by D63, D197, D212, D247, D251, D263, D266)
 
 - **Decision:**
   - **Versions:** SemVer. Releases stay `0.x` until the gate ships `enforce`; in `0.x`, a breaking change bumps the minor. A breaking change is one that removes or renames a setting, a CLI command or flag, or a metric, or drops a protocol version or a containerd minor.
@@ -273,7 +273,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `e2e/` and `oracle/` stay at the top level.
 - **Because:** the user asked for libraries and binaries apart. A library holds code a fuzz target, a test or another binary can reuse; a binary-only crate cannot be linked by them.
 
-## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249)
+## D63: e2e covers containerd and CRI-O on the 3 newest Kubernetes minors kind ships (amends D27, D40, D59; amended by D94, D113, D120, D130, D193, D208, D246, D249, D266)
 
 - **Decision:**
   - **Runtimes:** containerd and CRI-O. cri-dockerd has no NRI, so the gate cannot run there.
@@ -932,7 +932,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** one job per pull request and four per push to `main`; the nightly run's 14 runner jobs. A pull request's containerd DaemonSet leg has 21 min against the unit's 18. A pull request no longer checks the chart on CRI-O: the auth-file mount and the `registries.conf.d` reload are checked only after merge. A chart change reaches e2e only when `chart_rev` moves.
 - **Revisit when:** the CRI-O DaemonSet leg fits 18 min again (then it comes back to pull requests), or the containerd one passes 21 min.
 
-## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194; amended by D228, D258)
+## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194; amended by D228, D258, D266)
 
 - **Decision:**
   - Users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts builds, signs and publishes; this repository publishes no chart. `docs/operations.md` § Install points there, and to the chart's README for its values.
@@ -1189,7 +1189,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a weekly workflow reaches 7 runs in 7 weeks, and a new scheduled workflow, as `pins.yml` (D246) or `next-runtimes.yml` (D249), holds the streak until it has run 7 times.
 - **Revisit when:** Renovate's app covers this repository: Renovate then opens the pull request that moves `PREVIOUS`, and the step by hand of D228 and D239 goes.
 
-## D251: 0.x until the user calls 1.0; additions are not breaking, a deprecated name lasts two minors (amends D40)
+## D251: 0.x until the user calls 1.0; additions are not breaking, a deprecated name lasts two minors (amends D40; amended by D266)
 
 - **Decision:**
   - **Versions** (replaces D40's trigger, "until the gate ships `enforce`"): releases stay `0.x` with no trigger; 1.0 is the user's call, taken in a later decision. In `0.x` a breaking change bumps the minor and its commit subject is marked `!`; a patch release never breaks.
@@ -1308,3 +1308,20 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - `just vet` needs the network, and an imported set that drops an audit fails a pull request that changed nothing.
   - The weekly crates pull request still fails `deps (deny)` most weeks, on an exempted crate: someone runs `just vet-exempt` on its branch, which then merges itself.
 - **Revisit when:** an automerged update breaks `main` or a release, or the weekly crates pull request needs `just vet-exempt` four weeks running.
+
+
+## D266: `docs/support.md` holds the support policy: fixes, upgrades, and the runtime and Kubernetes minors, each of which leaves in an unmarked minor release (amends D15, D40, D63, D213, D251)
+
+- **Decision:**
+  - **One source:** `docs/support.md` says which releases get fixes and which upgrade to which (D40, D262, D263), and lists the runtime and Kubernetes minors with their upstream end of support and their gaps. The README, `SECURITY.md`, `ARCHITECTURE.md`, `docs/operations.md` and the chart's README point there and name no version of their own.
+  - **containerd:** each minor from 2.3 on that upstream supports (D15, D40). A new minor joins within one speculaire minor: at most one minor release ships after its `.0` without it.
+  - **CRI-O and Kubernetes:** the 3 newest Kubernetes minors kind ships, CRI-O at the same minor (D63). A minor joins in the first minor release after kind ships its node image.
+  - **Leaving** (replaces D40's and D63's "breaking"): a minor leaves in a minor release, never a patch, unmarked by `!`, and the release notes name it. containerd's leaves in the first minor release after its upstream end of support, CRI-O's and Kubernetes' when it leaves kind's 3 newest. Its row, its `justfile` pin and e2e leg (D63), the agent's floor (D86) and the chart's `kubeVersion` move together.
+  - **The chart** (amends D213): `kubeVersion` is the oldest Kubernetes minor of `docs/support.md`, 1.35 from chart 0.7.0. The chart keeps its own SemVer; Renovate bumps its minor with speculaire's minor and its patch with speculaire's patch (spnngl/charts' `renovate.json5`).
+  - **Tested:** `apps/speculaire/tests/docs.rs` reads both tables against the `justfile`'s pins and the oldest runtime minor against `MINIMUM` of `speculaire_runtime::containerd` and `::crio`.
+- **Because:**
+  - The policy was spread over D15, D40, D63 and D213, the README, `SECURITY.md` and the chart, and had drifted: chart 0.6.0 accepted Kubernetes 1.33 and 1.34, which D63 does not test and on which CRI-O at that minor is below the agent's floor (D86).
+  - The user (plan v0.2, answer 8): dropping a minor upstream no longer supports is not breaking. A cluster on such a minor already runs unsupported software; marking the release `!` would tell users of supported minors to read for a change that is not theirs. A Kubernetes or CRI-O minor leaves kind's 3 newest when kind ships the next minor, about two months before upstream ends it (a minor every 4 months, each supported 14), so the same rule holds there.
+  - Upstream ends: containerd `RELEASES.md:144-145` at v2.4.3 (2.3 LTS to 2028-04-30, 2.4 to 2027-05-16); Kubernetes `data/releases/schedule.yaml` of kubernetes/website at `81c1bdff7c` (1.35 to 2027-02-28, 1.36 to 2027-06-28, 1.37 to 2027-10-28); CRI-O follows Kubernetes (`README.md:54-59` at v1.37.5).
+- **Cost:** a cluster on a minor that has left gets no warning from a release but its notes; the agent still refuses a runtime below its floor (D86). A Kubernetes minor below `kubeVersion` cannot install the chart.
+- **Revisit when:** kind stops shipping a Kubernetes minor upstream still supports, or 1.0 (D251).

@@ -1,5 +1,6 @@
-//! The examples of the user docs, run through `speculaire check-config --no-node` (D30, D142), and the CLI table of
-//! `docs/compatibility.md`, read against the help clap prints (D259).
+//! The examples of the user docs, run through `speculaire check-config --no-node` (D30, D142), the CLI table of
+//! `docs/compatibility.md`, read against the help clap prints (D259), and the tables of `docs/support.md`, read
+//! against the `justfile`'s pins and the agent's runtime floors (D266).
 #![expect(
     clippy::unwrap_used,
     reason = "the helpers of a test fail it by panicking"
@@ -21,6 +22,60 @@ fn read(doc: &str) -> String {
         .join("../..")
         .join(doc);
     std::fs::read_to_string(&path).unwrap()
+}
+
+/// The text of the `## ` section of `doc` named `heading`, up to the next one.
+fn section<'a>(doc: &'a str, heading: &str) -> Option<&'a str> {
+    doc.split("\n## ").find(|s| {
+        s.strip_prefix(heading)
+            .is_some_and(|rest| rest.starts_with('\n'))
+    })
+}
+
+/// The rows of the tables in `section`, each a list of its trimmed cells; the header and delimiter rows are left out.
+fn rows(section: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    // The rank of the line in its table: the header is 1, the delimiter 2.
+    let mut rank = 0;
+    for line in section.lines() {
+        let Some(row) = line.strip_prefix('|') else {
+            rank = 0;
+            continue;
+        };
+        rank += 1;
+        if rank <= 2 {
+            continue;
+        }
+        rows.push(
+            row.trim_end_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_owned())
+                .collect(),
+        );
+    }
+    rows
+}
+
+/// The major and minor of `version`, such as `2.3` or `1.35.8`.
+fn minor(version: &str) -> (u32, u32) {
+    let mut parts = version.split('.').map(|part| part.parse().unwrap());
+    (parts.next().unwrap(), parts.next().unwrap())
+}
+
+/// The minors the `justfile` pins a release of, by the pin's name: `containerd_2_3 := "2.3.8"` is 2.3 for
+/// `containerd_`. Each pin is a release of the minor its name says, which Renovate keeps (D63).
+fn pinned(prefix: &str) -> BTreeSet<(u32, u32)> {
+    read("justfile")
+        .lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once(" := ")?;
+            let named = minor(&name.strip_prefix(prefix)?.replace('_', "."));
+            let release = value.trim_matches('"').trim_start_matches('v');
+            let release = release.split('@').next().unwrap();
+            assert_eq!(minor(release), named, "{line}: a pin of another minor");
+            Some(named)
+        })
+        .collect()
 }
 
 /// The fenced blocks of `doc`, a path from the repository's root, in order.
@@ -119,10 +174,7 @@ type Surface = BTreeMap<String, BTreeSet<String>>;
 #[test]
 fn the_cli_table_names_every_subcommand_flag_and_argument_clap_has() {
     let doc = read("docs/compatibility.md");
-    let section = doc
-        .split("\n## ")
-        .find(|s| s.starts_with("CLI\n"))
-        .expect("docs/compatibility.md has a CLI section");
+    let section = section(&doc, "CLI").expect("docs/compatibility.md has a CLI section");
     let mut table = Surface::new();
     for row in section.lines().filter(|l| l.starts_with("| `")) {
         // `\|` is a pipe inside a cell.
@@ -160,6 +212,55 @@ fn the_cli_table_names_every_subcommand_flag_and_argument_clap_has() {
         }
     }
     assert_eq!(table, clap, "docs/compatibility.md § CLI against clap");
+}
+
+/// Each runtime minor the table names has its pin, and the oldest is the floor the agent refuses below (D86).
+#[test]
+fn the_runtime_table_names_the_minors_the_justfile_pins_from_the_agents_floor() {
+    let doc = read("docs/support.md");
+    let rows = rows(section(&doc, "Runtimes").expect("docs/support.md has a Runtimes section"));
+    let mut runtimes = 0;
+    for (runtime, pin, floor) in [
+        (
+            "containerd",
+            "containerd_",
+            speculaire_runtime::containerd::MINIMUM,
+        ),
+        ("CRI-O", "crio_", speculaire_runtime::crio::MINIMUM),
+    ] {
+        let minors: BTreeSet<(u32, u32)> = rows
+            .iter()
+            .filter(|row| row[0] == runtime)
+            .map(|row| minor(&row[1]))
+            .collect();
+        runtimes += minors.len();
+        assert_eq!(
+            minors,
+            pinned(pin),
+            "docs/support.md § Runtimes, {runtime}, against the justfile"
+        );
+        assert_eq!(
+            minors.first(),
+            Some(&minor(&floor.to_string())),
+            "the oldest {runtime} of docs/support.md against the agent's floor"
+        );
+    }
+    assert_eq!(runtimes, rows.len(), "a row of another runtime: {rows:?}");
+}
+
+#[test]
+fn the_kubernetes_table_names_the_minors_the_justfile_pins_a_node_image_of() {
+    let doc = read("docs/support.md");
+    let minors: BTreeSet<(u32, u32)> =
+        rows(section(&doc, "Kubernetes").expect("docs/support.md has a Kubernetes section"))
+            .iter()
+            .map(|row| minor(&row[0]))
+            .collect();
+    assert_eq!(
+        minors,
+        pinned("node_"),
+        "docs/support.md § Kubernetes against the justfile"
+    );
 }
 
 /// `speculaire <args> -h`: the help clap prints from its command tree, hidden subcommands left out.

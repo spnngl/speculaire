@@ -18,4 +18,5 @@ As D247 in [`docs/decisions/build.md`](docs/decisions/build.md) sets them:
 
 ## Supported versions
 
-Which versions of speculaire, and of the runtimes and Kubernetes, get fixes: [`docs/support.md`](docs/support.md). Only the latest minor release gets fixes, security fixes included (D40). What a release may change, a fix included, is in [`docs/compatibility.md`](docs/compatibility.md). Releases are the [GitHub releases](https://github.com/spnngl/speculaire/releases), the first 0.1.0 (D228).
+Which releases get fixes, security fixes included, and on which runtimes and Kubernetes: [`docs/support.md`](docs/support.md).
+What a release may change, a fix included: [`docs/compatibility.md`](docs/compatibility.md).

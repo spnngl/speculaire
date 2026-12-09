@@ -17,7 +17,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 ## Requirements
 
 - Linux on x86_64 or aarch64
-- containerd 2.3 or later, where 2.4 or later is recommended because 2.3 has a known identity gap in the gate; or CRI-O 1.35 or later
+- containerd or CRI-O, and Kubernetes, at a minor [`docs/support.md`](docs/support.md#runtimes) lists, with what each lacks
 - a kubeadm cluster
 - systemd, or Kubernetes through the [Helm chart](docs/operations.md#install)
 
@@ -28,7 +28,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - [`docs/policy.md`](docs/policy.md): the policy file, with an example of each kind of signer.
 - [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, alerts, upgrades.
 - [`docs/security.md`](docs/security.md): what it trusts, and the risks it accepts.
-- [`docs/support.md`](docs/support.md): the known limits.
+- [`docs/support.md`](docs/support.md): which versions get fixes and upgrade to which, the supported runtimes and Kubernetes, and the known limits.
 - [`docs/compatibility.md`](docs/compatibility.md): what a release may change, and how a name is deprecated.
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason.
 - [`SECURITY.md`](SECURITY.md): reporting a vulnerability.
