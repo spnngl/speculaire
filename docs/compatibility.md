@@ -57,10 +57,11 @@ Source: this table, which `apps/speculaire/tests/docs.rs` reads against the help
 
 ## Reflector protocol
 
-Source: [`crates/reflect/proto/speculaire/reflect/v1/reflect.proto`](../crates/reflect/proto/speculaire/reflect/v1/reflect.proto): mutual TLS with node identities, ALPN `speculaire-reflect/1`, length-prefixed frames. An agent's `Hello` names its protocol version; a reflector speaks version 2 and accepts 1 (D2, D184).
+Source: [`crates/reflect/proto/speculaire/reflect/v1/reflect.proto`](../crates/reflect/proto/speculaire/reflect/v1/reflect.proto): mutual TLS with node identities, ALPN `speculaire-reflect/1`, length-prefixed frames. An agent's `Hello` names its protocol version; a reflector speaks version 2 and accepts every version from the floor, 2, to its own (D263). Every release from 0.1.0 on speaks 2, so an upgrade may skip minors; reflectors still upgrade first.
 
-- **Added:** a field or a message that the other side skips, or a protocol version that the reflector accepts beside the previous one.
-- **Breaking:** a protocol version no longer accepted, the ALPN changed, a field's number or type changed.
+- **Added:** a field or a message that the other side skips, or a protocol version above the floor.
+- **Breaking:** the floor raised, the ALPN changed, a field's number or type changed.
+- **Checked:** `crates/reflect` reads each message of the latest release's `reflect.proto` with this one's, and the other way round. `e2e/tests/previous.rs` runs the latest release's agent beside the one under test (D239); once that release is past 0.2.0, the suite also runs the oldest release a skip upgrade starts from.
 
 ## Peer API
 
@@ -76,7 +77,7 @@ Source: this table, from [`crates/mirror/src/peer.rs`](../crates/mirror/src/peer
 | any, while stopping or with `peer.max_uploads` blob bodies under way | 503 (D24, D177) |
 
 - **Added:** a route, or a header that a client may ignore.
-- **Breaking:** a route or an answer changed. A node of the previous minor fetches from one of this minor, and the other way round.
+- **Breaking:** a route removed, or a route or an answer changed. A node of any release from 0.1.0 on fetches from one of this minor, and the other way round (D263).
 
 ## Node state
 

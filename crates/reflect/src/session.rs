@@ -6,7 +6,7 @@ use crate::index::{Index, Refused, Stream};
 use crate::message::{Announcement, Delta, Hello, Snapshot};
 use crate::metrics::Reason;
 use crate::outbox::{Outbox, Streams};
-use crate::server::{PUSH_VERSION, Settings};
+use crate::server::Settings;
 
 /// Why a stream ends early.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,8 +44,8 @@ struct Open {
     next: Option<u64>,
     /// Whether a snapshot has ended.
     synced: bool,
-    /// What the reflector sends unasked, when the agent's protocol version takes it (D184).
-    outbox: Option<Arc<Outbox>>,
+    /// What the reflector sends unasked: every protocol version from the floor on takes it (D184, D263).
+    outbox: Arc<Outbox>,
 }
 
 impl Session {
@@ -69,9 +69,9 @@ impl Session {
         &self.peer
     }
 
-    /// What the reflector sends the agent unasked: from its `Hello` on, when its protocol version takes pushes.
+    /// What the reflector sends the agent unasked, from its `Hello` on.
     pub(crate) fn outbox(&self) -> Option<&Outbox> {
-        self.open.as_ref()?.outbox.as_deref()
+        self.open.as_ref().map(|open| &*open.outbox)
     }
 
     /// Takes in one message.
@@ -114,8 +114,7 @@ impl Session {
             stream: self.index.join(&self.peer, hello.peer, hello.zone.clone()),
             next: None,
             synced: false,
-            outbox: (hello.version >= PUSH_VERSION)
-                .then(|| self.streams.open(&self.peer, hello.zone.clone())),
+            outbox: self.streams.open(&self.peer, hello.zone.clone()),
         })
     }
 }
@@ -169,9 +168,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         if let Some(open) = &self.open {
             self.index.leave(&open.stream);
-            if let Some(outbox) = &open.outbox {
-                self.streams.close(&self.peer, outbox);
-            }
+            self.streams.close(&self.peer, &open.outbox);
         }
     }
 }
@@ -184,5 +181,45 @@ fn rejection(why: Refused, limit: usize) -> Rejection {
     match why {
         Refused::Superseded => Rejection::Superseded,
         Refused::Limit => refused(Reason::Digests, &format!("more than {limit} digests")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use super::*;
+    use crate::server::{PROTOCOL_VERSION, accepted};
+
+    /// Node `a`'s `Hello` of `version`, on a reflector that speaks `speaks`.
+    fn hello(speaks: u32, version: u32) -> Result<Option<Reply>, Rejection> {
+        let mut settings = Settings::new(Vec::new());
+        settings.versions = accepted(speaks);
+        let mut session = Session::new(
+            Arc::default(),
+            Arc::new(settings),
+            Arc::default(),
+            Arc::from("a"),
+        );
+        session.handle(Announcement::Hello(Hello {
+            version,
+            node: "a".to_owned(),
+            peer: SocketAddr::from(([10, 0, 0, 1], 7481)),
+            zone: None,
+        }))
+    }
+
+    #[test]
+    fn a_reflector_of_a_later_protocol_version_accepts_version_2_and_refuses_1() {
+        for speaks in PROTOCOL_VERSION..=PROTOCOL_VERSION + 2 {
+            assert_eq!(hello(speaks, 2), Ok(None), "speaking {speaks}");
+            assert!(
+                matches!(
+                    hello(speaks, 1),
+                    Err(Rejection::Refused(Reason::Version, _))
+                ),
+                "speaking {speaks}"
+            );
+        }
     }
 }

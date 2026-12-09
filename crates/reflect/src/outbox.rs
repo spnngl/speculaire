@@ -17,7 +17,7 @@ pub(crate) type Zones = HashMap<Option<Zone>, Vec<Arc<str>>>;
 /// Why a push was not queued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PushError {
-    /// The node has no stream that takes pushes: none, or one whose `Hello` says protocol version 1 (D184).
+    /// The node has no stream to this reflector: every accepted protocol version takes pushes (D184, D263).
     #[error("the node has no stream that takes pushes")]
     NoStream,
     /// The stream already waits to send [`LIST_CAP`] other images.

@@ -10,7 +10,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - A reflector outage degrades to *fall through*, never to a failed pull.
 - **Revisit when:** we need clusters without a stable control plane, or multi-cluster sharing (`docs/proposals/federation.md`).
 
-## D2: Reflector topology and protocol (amended by D33, D51, D97, D98, D105, D184, D196, D219)
+## D2: Reflector topology and protocol (amended by D33, D51, D97, D98, D105, D184, D196, D219, D263)
 
 - **Decision:**
   - **Placement:** reflectors are the agents on the control-plane nodes, with `role = "reflector"`. Every agent knows one URL, `reflector.url`: a load balancer in front of the control-plane nodes. It must be L4 TCP passthrough, because mTLS ends at the reflector.
@@ -209,7 +209,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Dropping a `Prewarm` would leave the node cold with no sign of it; a caller told `Full` knows what was not queued.
 - **Revisit when:** a reflector pushes anything else, or an outbox's writes show in D33's lookup p99.
 
-## D184: Only a member pushes, to an agent of protocol version 2 (amends D2, D97; amended by D188)
+## D184: Only a member pushes, to an agent of protocol version 2 (amends D2, D97; amended by D188, D263)
 
 - **Decision:**
   - **Version:** protocol version 2 takes `Prewarm` and `PrewarmList`. A reflector sends them only on a stream whose `Hello` says 2 or later, and still accepts version 1 (D2).
@@ -352,7 +352,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Cost:** a reflector at D33's load needs a memory limit above 384 MiB, not 256 MiB.
 - **Revisit when:** the reflector must fit 256 MiB, or rustls's buffered API stops keeping a read buffer per connection.
 
-## D219: `Hello` and `Peer` carry the zone, and the protocol stays version 2 (amends D2, D97, D105, D196; amended by D261)
+## D219: `Hello` and `Peer` carry the zone, and the protocol stays version 2 (amends D2, D97, D105, D196; amended by D261, D263)
 
 - **Decision:**
   - **Wire:** `Hello` gains `zone` (field 4), the agent's zone, and a `Lookup` answer's `Peer` gains `zone` (field 3), the zone its holder's `Hello` said. An empty string is no zone. `PROTOCOL_VERSION` stays 2: both fields are additive, and no message gains a variant, which a version 2 reflector refuses as malformed (`crates/reflect/src/message.rs`, `Malformed::Empty`).
@@ -446,3 +446,19 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Main's run 46774197459 failed the test on three CRI-O legs: `west`'s seed pulled from upstream, then `east`'s, sent the image in the same tick, fetched the layer across zones from it. Locally (CRI-O 1.37, aarch64) the old test failed once in 6 runs, the seed's `speculaire_peer_fetch_bytes_total{zone="other"}` going up by the layer's 1 MiB.
   - Keeping a seed off the other zones would cost an upstream pull to save one copy across zones; the zone keeps every later copy.
 - **Revisit when:** an operator needs one upstream pull per zone, such as to fill a registry cache in each zone.
+
+## D263: A reflector accepts every protocol version from a floor, 2, so an upgrade may skip minors (amends D2, D40, D184, D197, D219, D239)
+
+- **Decision:**
+  - **Floor:** `MIN_PROTOCOL_VERSION` is 2, the version every release from 0.1.0 to 0.1.3 speaks. A reflector accepts every version from the floor to its own `PROTOCOL_VERSION` (`crates/reflect/src/server.rs`, `accepted`) and refuses the others with `REASON_VERSION`. Version 1 was never released: refusing it breaks no one, and every accepted version takes pushes, so the reflector no longer checks the version before it opens a stream's outbox (D184).
+  - **Changes:** the protocol changes by new messages and new fields only. A new protocol version keeps the floor; raising it is breaking (D40, D251), as `docs/compatibility.md` says.
+  - **Upgrades:** an upgrade may skip minors, reflectors first, then agents (D40). An agent of any release from 0.1.0 on talks to the reflectors and peers of every later one.
+  - **Fixtures:** one `reflect.proto` per accepted protocol version, not per release, each the latest release's that speaks it: `crates/reflect/tests/fixtures/previous.proto`, v0.1.3's, for version 2. `message::tests` reads each message an agent and a reflector send from the fixture with this version's messages, and the other way round. A release whose `reflect.proto` changed since the previous one refreshes the fixture after it.
+  - **Mixed versions:** `e2e/tests/previous.rs` keeps running the latest release's agent beside the one under test (D239). Once `PREVIOUS` is past 0.2.0, the suite also runs the oldest release a skip upgrade starts from; it is built then.
+- **Because:**
+  - The user chose upgrades that skip minors, with a protocol floor at version 2 and new fields only, reflectors first (2026-12-06).
+  - D2's window, a reflector's own version and the previous one, would refuse an agent two versions behind, so each minor that raised the version would be a stop on the way.
+  - A new field or message passes an older reader: prost skips unknown fields (D219), an agent ignores a message it does not know, and a reflector refuses one as malformed only from an agent newer than itself, which reflectors first rules out.
+  - Messages of one protocol version differ only by fields added since, which one fixture per version covers; a fixture per release would grow with every release.
+- **Cost:** every message and field stays in the protocol while the floor holds: dropping one is a breaking release.
+- **Revisit when:** a change cannot be additive, which raises the floor.

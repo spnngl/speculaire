@@ -1,5 +1,5 @@
-//! Generates the reflector API's messages from `proto/` (D2, D105), and those of the API before zones from
-//! `tests/fixtures/` into `$OUT_DIR/previous/`, for the tests that read this version's messages with them (D219).
+//! Generates the reflector API's messages from `proto/` (D2, D105), and those of the latest release from
+//! `tests/fixtures/` into `$OUT_DIR/previous/`, for the tests that read this version's messages with them (D219, D263).
 
 use std::io;
 use std::path::PathBuf;

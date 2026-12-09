@@ -31,8 +31,8 @@ use crate::zone::{Zone, Zones};
 /// The protocol version this reflector speaks (D97, D184).
 pub const PROTOCOL_VERSION: u32 = 2;
 
-/// The first protocol version whose agents take pushes (D184).
-pub(crate) const PUSH_VERSION: u32 = 2;
+/// The oldest protocol version a reflector accepts, v0.1.0's; raising it is breaking (D263).
+pub const MIN_PROTOCOL_VERSION: u32 = 2;
 
 /// How many holders a `Lookup` returns at most (D97).
 pub const LOOKUP_PEERS: usize = 8;
@@ -58,7 +58,7 @@ pub struct Member {
 pub struct Settings {
     /// What `Members` answers.
     pub members: Vec<Member>,
-    /// The protocol versions an agent may speak: this one and the previous (D2).
+    /// The protocol versions an agent may speak: from [`MIN_PROTOCOL_VERSION`] to this reflector's (D263).
     pub versions: RangeInclusive<u32>,
     /// What one agent may make the reflector hold.
     pub limits: Limits,
@@ -72,12 +72,18 @@ impl Settings {
     pub fn new(members: Vec<Member>) -> Self {
         Self {
             members,
-            versions: PROTOCOL_VERSION.saturating_sub(1).max(1)..=PROTOCOL_VERSION,
+            versions: accepted(PROTOCOL_VERSION),
             limits: Limits::default(),
             // A receiver keeps the last value its dropped sender sent.
             zones: watch::channel(Zones::default()).1,
         }
     }
+}
+
+/// The protocol versions a reflector speaking `version` accepts: every one from the floor up, so agents may skip
+/// minors (D263).
+pub(crate) const fn accepted(version: u32) -> RangeInclusive<u32> {
+    MIN_PROTOCOL_VERSION..=version
 }
 
 /// What one agent may make the reflector hold (D97).

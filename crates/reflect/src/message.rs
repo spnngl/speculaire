@@ -202,7 +202,7 @@ mod tests {
 
     use super::*;
 
-    /// The messages of `reflect.proto` before zones, as an agent or a reflector still on it reads them (D219).
+    /// The messages of the latest release's `reflect.proto`, as its agents and reflectors read them (D219, D263).
     #[expect(
         dead_code,
         unreachable_pub,
@@ -281,36 +281,107 @@ mod tests {
         assert_eq!(refused.reason(), Reason::Malformed);
     }
 
+    /// Each message an agent and a reflector send, built from module `$m`: every field the latest release knows is
+    /// set, and a field added since keeps its default.
+    macro_rules! sent {
+        ($m:ident) => {{
+            use $m::agent_message::Message as A;
+            use $m::reflector_message::Message as R;
+            let digests = || vec![DIGEST.to_owned()];
+            let agent = [
+                A::Hello($m::Hello {
+                    protocol_version: 2,
+                    node: "a".to_owned(),
+                    peer_address: "10.0.0.1:7481".to_owned(),
+                    zone: "eu-west-1a".to_owned(),
+                    ..Default::default()
+                }),
+                A::Snapshot($m::Snapshot {
+                    digests: digests(),
+                    last: true,
+                    seq: 3,
+                    ..Default::default()
+                }),
+                A::Delta($m::Delta {
+                    seq: 3,
+                    added: digests(),
+                    removed: digests(),
+                    ..Default::default()
+                }),
+                A::Lookup($m::LookupRequest {
+                    digest: DIGEST.to_owned(),
+                    id: 7,
+                    ..Default::default()
+                }),
+                A::Members($m::MembersRequest::default()),
+                A::Ping($m::Ping::default()),
+            ]
+            .map(|message| $m::AgentMessage {
+                message: Some(message),
+            });
+            let reflector = [
+                R::Resync($m::Resync::default()),
+                R::Prewarm($m::Prewarm {
+                    image: "registry.example/image:1".to_owned(),
+                    ..Default::default()
+                }),
+                R::Lookup($m::LookupResponse {
+                    peers: vec![$m::Peer {
+                        node: "b".to_owned(),
+                        address: "10.0.0.2:7481".to_owned(),
+                        zone: "eu-west-1b".to_owned(),
+                        ..Default::default()
+                    }],
+                    id: 7,
+                    ..Default::default()
+                }),
+                R::Members($m::MembersResponse {
+                    members: vec![$m::Member {
+                        node: "control-plane".to_owned(),
+                        address: "10.0.0.3:7483".to_owned(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                R::Pong($m::Pong::default()),
+                R::Refused($m::Refused {
+                    reason: $m::Reason::Version.into(),
+                    message: "protocol version 1 is not in 2..=2".to_owned(),
+                    ..Default::default()
+                }),
+                R::PrewarmList($m::PrewarmList {
+                    images: vec!["registry.example/image:1".to_owned()],
+                    ..Default::default()
+                }),
+            ]
+            .map(|message| $m::ReflectorMessage {
+                message: Some(message),
+            });
+            (agent, reflector)
+        }};
+    }
+
+    /// `sent` encoded, as `R` decodes it.
+    fn read<R: prost::Message + Default>(sent: &impl prost::Message) -> R {
+        R::decode(sent.encode_to_vec().as_slice()).unwrap()
+    }
+
     #[test]
-    fn the_api_before_zones_reads_a_hello_and_a_lookup_answer_with_zones() {
-        let sent = proto::Hello {
-            protocol_version: 2,
-            node: "a".to_owned(),
-            peer_address: "10.0.0.1:7481".to_owned(),
-            zone: "eu-west-1a".to_owned(),
-        };
-        let read = previous::Hello::decode(sent.encode_to_vec().as_slice()).unwrap();
-        assert_eq!(
-            (read.protocol_version, read.node, read.peer_address),
-            (sent.protocol_version, sent.node, sent.peer_address)
-        );
-        let sent = proto::LookupResponse {
-            peers: vec![proto::Peer {
-                node: "b".to_owned(),
-                address: "10.0.0.2:7481".to_owned(),
-                zone: "eu-west-1b".to_owned(),
-            }],
-            id: 7,
-        };
-        let read = previous::LookupResponse::decode(sent.encode_to_vec().as_slice()).unwrap();
-        assert_eq!(read.id, 7);
-        assert_eq!(
-            read.peers,
-            [previous::Peer {
-                node: "b".to_owned(),
-                address: "10.0.0.2:7481".to_owned(),
-            }]
-        );
+    #[expect(
+        clippy::needless_update,
+        reason = "`sent!` builds both versions' messages with one literal, which leaves a field added since at its default"
+    )]
+    fn the_latest_release_and_this_one_read_each_others_messages() {
+        let (previous_agent, previous_reflector) = sent!(previous);
+        let (agent, reflector) = sent!(proto);
+        for (previous, current) in previous_agent.iter().zip(&agent) {
+            assert_eq!(&read::<proto::AgentMessage>(previous), current);
+            assert_eq!(&read::<previous::AgentMessage>(current), previous);
+        }
+        for (previous, current) in previous_reflector.iter().zip(&reflector) {
+            assert_eq!(&read::<proto::ReflectorMessage>(previous), current);
+            assert_eq!(&read::<previous::ReflectorMessage>(current), previous);
+        }
     }
 
     #[test]
