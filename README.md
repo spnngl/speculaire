@@ -2,7 +2,7 @@
 
 A peer-to-peer container image mirror and supply-chain gate for the CRI runtimes containerd and CRI-O, written in Rust.
 
-> **Status:** 0.1.3, a fix release of the first minor, 0.1. Releases stay `0.x`, where a minor may remove or rename a setting, a command or a metric (D40): try it in `audit` on a cluster you can rebuild first.
+> **Status:** releases, on the [GitHub releases](https://github.com/spnngl/speculaire/releases) page, stay `0.x`, where a minor may rename or remove a setting, a CLI flag or a metric after two minors of warnings (D251): try it in `audit` on a cluster you can rebuild first.
 
 ## What it does
 
@@ -28,6 +28,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - [`docs/policy.md`](docs/policy.md): the policy file, with an example of each kind of signer.
 - [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, alerts, upgrades.
 - [`docs/security.md`](docs/security.md): what it trusts, and the risks it accepts.
+- [`docs/support.md`](docs/support.md): the known limits.
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason.
 - [`SECURITY.md`](SECURITY.md): reporting a vulnerability.
 
