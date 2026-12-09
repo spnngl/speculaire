@@ -507,7 +507,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Because:** the agent cannot see CRI-O's environment or command line (D80), so `Context::root()` never set them; their code and differential cases checked paths no node takes.
 - **Revisit when:** a setting names CRI-O's `registries_conf_dir` or one of the variables.
 
-## D244: On containerd too, a peer's blob streams to the runtime as it arrives, and the runtime refuses a wrong one (amends D52, D102, D205)
+## D244: On containerd too, a peer's blob streams to the runtime as it arrives, and the runtime refuses a wrong one (amends D52, D102, D205; amended by D267)
 
 - **Decision:**
   - **Stream (containerd):** a `GET` without `Range` of a blob the node lacks is answered `200`, with the size the first peer gave as `Content-Length`, as soon as a peer answers, as in D205. Its body is the peer's, chunk by chunk as the fetcher reads it, resumed with `Range` from the next holder as in D102, and hashed as it goes. The last chunk waits until the whole matches its digest; a mismatch, or a body no holder is left to finish, fails before it, so hyper resets the connection and the body never ends whole. A mismatch denies every peer that sent part of it (D52), and D205's memo sends the blob upstream for 60 s.
@@ -525,3 +525,20 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - `just profile peer`, 30 pulls of 64 MiB through a peer on loopback (arm64, Docker), p50 before → after: first byte 0.8 → 0.8 ms, last byte 71.6 → 60.7 ms, p90 77.5 → 61.7 ms; the puller's perf samples fell 27%, the holder's stayed.
   - Expected on D35's real-cluster tier, not run: a peer-served 100 MB update near Spegel's p50, the blob's fetch overlapping containerd's write; page cache near Spegel's, with no staging file; CPU per 100 MB set lower by the staging write and read, leaving TLS both ways and one SHA-256 more than Spegel.
 - **Revisit when:** a runtime the agent supports keeps a blob without checking its digest.
+
+
+## D267: On containerd, a peer's wrong blob fails each pull of it until the garbage collector aborts its ingest (amends D244)
+
+- **Decision:**
+  - **Accepted:** the agent does nothing about the ingest a wrong blob leaves in containerd. Each pull of the blob on the node fails with the same wrong digest until containerd's next garbage collection aborts the ingest, about a second after the failed pull; kubelet's first back-off, 10 s, outlasts it, so a pod sees one failed pull, as D244 said.
+  - **Test:** after a failed pull on containerd, `e2e/tests/fetch.rs`'s `a_peer_that_serves_a_corrupted_blob_is_denied_with_a_warning_and_an_audit_event` waits until `ctr -n k8s.io content active` lists no ingest of the layer, at most 10 s, then pulls again, as kubelet's back-off does. CRI-O's path is unchanged.
+  - **Upstream:** the fix is containerd's: a digest mismatch at `Commit` could discard the ingest.
+- **Because:**
+  - The user's decision of 2026-12-09. The test failed now and then on containerd 2.4, B's retry failing with its first pull's wrong digest 84 ms later (run 47809250945, unit mode) and 0.72 s later (run 47879572904, DaemonSet mode). D244 said the retry starts over; it does not while containerd keeps the ingest. At v2.4.3:
+  - The mirror fails the body before its last chunk; containerd resumes at its offset with `Range` (`core/remotes/docker/httpreadseeker.go:86-103`), the mirror answers 404 (D205's memo), and upstream sends the tail (`core/remotes/docker/fetcher.go:346-363`). The ingest holds the whole size, `Commit` fails (`core/content/helpers.go:247-252`), and the local store keeps the ingest (`plugins/content/local/writer.go:134-136`).
+  - The ingest's ref is the digest's (`layer-sha256:<hex>`, `core/remotes/handlers.go:80-113`), so the next pull opens it at its full size and commits it without a request (`core/remotes/handlers.go:162-168`): the mirror sees nothing to answer.
+  - The pull's lease is deleted when the transfer ends, not synchronously (`core/transfer/local/transfer.go:137-168`), and the next collection, at least 245 ms later (`plugins/gc/scheduler.go:334-350`), aborts an ingest no lease holds (`core/metadata/gc.go:712-718`, `core/metadata/content.go:929-959`).
+  - The agent aborting the ingest itself (`Content.ListStatuses`, then `Content.Abort` once the pull releases it) still races a retry that starts first, and is code against a containerd bug. A different answer to the resume (`200`, `416`, `5xx`, a refusal per client) changes nothing: any error sends containerd to the next host, and a complete ingest makes no request.
+- **Cost:** a peer's wrong blob fails each pull of it on a containerd node until containerd's next garbage collection, about a second; a second pod pulling the same image on the node within that window fails too. CRI-O keeps no partial blob (D67).
+- **Measured:** the test 5 times on kind, arm64, containerd 2.4.3, unit mode: each first pull failed with `unexpected commit digest`, `ctr content active` listed the layer's ingest until 65–243 ms after it, and each retry then came from C.
+- **Revisit when:** containerd discards an ingest whose digest mismatches at `Commit`, or kubelet's first image back-off falls under a second.
