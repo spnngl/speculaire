@@ -129,10 +129,10 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The list matches dedens' unit where the two agree (`docs/research/ci-dedens.md:64`).
 - **Revisit when:** a host keeps a file the agent reads under another owner; then add `CAP_DAC_READ_SEARCH` only.
 
-## D55: The admin runs `configure`; the agent refuses to start without it (amends D32; amended by D82, D85, D212, D252, D262)
+## D55: The admin runs `configure`; the agent refuses to start without it (amends D32; amended by D82, D85, D212, D252, D262, D269)
 
 - **Decision:**
-  - Installing the package neither runs `speculaire configure` nor edits containerd's config. The admin runs `configure` once per node (`docs/operations.md` § Install).
+  - Installing the package neither runs `speculaire configure` nor edits containerd's config. The admin runs `configure` once per node (`docs/install.md` § systemd unit).
   - At startup, the agent stops with an error naming `speculaire configure` when the mirror certificates in `/var/lib/speculaire/mirror/` (D14) are missing.
   - `speculaire check-config` also exits 1 when a `hosts.toml` that `configure` would edit lacks the speculaire entry (D56), and names the file.
   - `configure` writes each certificate and key to a temporary file in the same directory, sets its mode (0600 for keys), then renames it into place.
@@ -469,7 +469,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
 - **Decision:**
   - **Uninstall:** a `pre-delete` hook. A `DaemonSet` per component, `<component>-unconfigure`, on the nodes of that component, with the agent's image, mounts, tolerations and tolerate annotation, runs `unconfigure` in its init container, then `speculaire sleep`. A pod runs `speculaire wait-daemonset` on both, as a hook ServiceAccount whose Role may `get` them and `list` the namespace's pods. Both subcommands are hidden. Hook weights: the account, its Role and RoleBinding -1, the `DaemonSet`s 0, the pod 1; delete policy `before-hook-creation,hook-succeeded`.
   - **The wait** (`speculaire_agent::hook`) asks the API server every second, through `speculaire-registry`'s client with the pod's token and CA, and prints each change. It exits 1 at the first init container that exited non-zero, as `<DaemonSet>: <node>: <container> failed: <its message>`, or after `--timeout` (240 s) naming each pod not ready and why. The pod's `helm.sh/hook-output-log-policy: hook-failed` makes Helm 4 print that log. The parser of the API's answers has a fuzz target, `kube_status`.
-  - **`required_plugins` (D84):** `unconfigure` refuses on that node, the wait fails at once naming the node and the key, and Helm stops before deleting anything: the release stays `deployed` and the agents run on. The nodes whose `unconfigure` succeeded pull without the mirror until the key is gone and the uninstall runs again, or until the agents restart and their `configure` puts the mirror back (`docs/operations.md` § Upgrade and removal).
+  - **`required_plugins` (D84):** `unconfigure` refuses on that node, the wait fails at once naming the node and the key, and Helm stops before deleting anything: the release stays `deployed` and the agents run on. The nodes whose `unconfigure` succeeded pull without the mirror until the key is gone and the uninstall runs again, or until the agents restart and their `configure` puts the mirror back (`docs/install.md` § Removal).
   - **Upgrade (D40):** the chart does not order its two `DaemonSet`s, each `RollingUpdate` with `maxUnavailable: 1` and `maxSurge: 0`. A protocol change takes two commands: `reflector.image.tag=<new>` rolls the reflectors alone, then `image.tag=<new>` with `reflector.image.tag=null` rolls the agents.
   - **Admin's commands (D55):** with the chart, the init container runs `configure` and the hook `unconfigure`; the admin runs neither.
   - **e2e:** `e2e/tests/lifecycle.rs`, `DaemonSet` mode on both runtimes, checks the three in order, then installs again, from `SPECULAIRE_E2E_CHART` (D210), with the release's values. `e2e::validator::Required` holds the validator section it shares with `reboot.rs`.

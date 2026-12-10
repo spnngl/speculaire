@@ -1,5 +1,6 @@
-//! `docs/operations.md` followed as written on the control-plane node, from a fresh install: § Install, § Before turning
-//! on `enforce`, then § Break glass steps 1 to 3, each checked for the result the document states.
+//! `docs/install.md` § systemd unit then `docs/operations.md` followed as written on the control-plane node, from a fresh
+//! install: § systemd unit, § Before turning on `enforce`, then § Break glass steps 1 to 3, each checked for the result
+//! the document states.
 //!
 //! The control-plane node holds the static pods that the toleration annotation is for. Copying the binary and the unit
 //! back stands for installing them from the release's assets; the agent's config stays.
@@ -262,7 +263,7 @@ fn the_operations_guide_from_install_to_break_glass_gives_each_stated_result() {
     let restore = Restore::keep(&node);
 
     install(&node);
-    lap("§ Install");
+    lap("§ systemd unit");
     before_enforce(&node);
     lap("§ Before turning on enforce");
     break_glass(&node);
@@ -271,7 +272,7 @@ fn the_operations_guide_from_install_to_break_glass_gives_each_stated_result() {
     lap("restored");
 }
 
-/// § Install, from a node without the binary, the unit or `configure`'s entries.
+/// `docs/install.md` § systemd unit, from a node without the binary, the unit or `configure`'s entries.
 fn install(node: &Node) {
     // The agent's state is kept for the later suites, and its config too.
     node.cluster.scrape(&node.name).unwrap();

@@ -151,7 +151,9 @@ A row marked (planned) has no path yet; drop the mark when it lands.
 - [`docs/metrics.md`](docs/metrics.md): every exported metric, with its labels (D34).
 - [`docs/configuration.md`](docs/configuration.md): the settings by task, with three complete configs; `packaging/config.toml` stays the reference (D248).
 - [`docs/policy.md`](docs/policy.md): the policy file's format, an example per kind of authority, and `check-config`'s errors.
-- [`docs/operations.md`](docs/operations.md): turning on `enforce`, break glass, rejection reasons, alerts, upgrade and removal.
+- [`docs/quickstart.md`](docs/quickstart.md): the chart on kind, from nothing to an unsigned image refused; e2e runs it as written (D269).
+- [`docs/install.md`](docs/install.md): the chart and the systemd unit per runtime, upgrade and removal.
+- [`docs/operations.md`](docs/operations.md): turning on `enforce`, break glass, rejection reasons, alerts.
 - [`docs/compatibility.md`](docs/compatibility.md): each public surface, its source of truth, what a minor may add or break, and deprecation (D259).
 - [`REFERENCES.md`](REFERENCES.md): specs, upstream source and the research notes in `docs/research/`.
 - [`docs/support.md`](docs/support.md): which releases get fixes and upgrade to which, the supported runtime and Kubernetes minors, and the known limits (D266).
