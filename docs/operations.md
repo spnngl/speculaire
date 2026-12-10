@@ -1,6 +1,6 @@
 # Operations
 
-For admins running speculaire on a node, once [`install.md`](install.md) has installed it. Every setting is listed with its default in `packaging/config.toml` (D30), explained by task in `docs/configuration.md`, the policy file in `docs/policy.md`, and every metric in `docs/metrics.md` (D34). Each rejection reason and each alert is listed here; a change that adds one updates this file.
+For admins running speculaire on a node, once [`install.md`](install.md) has installed it. Every setting is listed with its default in `packaging/config.toml` (D30), explained by task in `docs/configuration.md`, the policy file in `docs/policy.md`, and every metric in `docs/metrics.md` (D34). Each rejection reason and each alert is listed here; a change that adds one updates this file. To go from a symptom to its cause, start at [`troubleshooting.md`](troubleshooting.md).
 
 ## Ports and limits
 

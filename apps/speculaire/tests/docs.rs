@@ -1,13 +1,14 @@
 //! The examples of the user docs, run through `speculaire check-config --no-node` (D30, D142), the CLI table of
 //! `docs/compatibility.md`, read against the help clap prints (D259), and the tables of `docs/support.md`, read
-//! against the `justfile`'s pins and the agent's runtime floors (D266).
+//! against the `justfile`'s pins and the agent's runtime floors (D266). The relative links of `docs/` and the
+//! `README.md` resolve, and `docs/troubleshooting.md` reaches each reason of `docs/operations.md`.
 #![expect(
     clippy::unwrap_used,
     reason = "the helpers of a test fail it by panicking"
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A fenced block of a Markdown file: its info string (`toml`, `yaml`, `text`) and its text.
@@ -101,6 +102,148 @@ fn blocks(doc: &str) -> Vec<Block> {
     }
     assert!(open.is_none(), "{doc}: a fenced block is not closed");
     blocks
+}
+
+/// The lines of `markdown` outside its fenced blocks.
+fn unfenced(markdown: &str) -> Vec<&str> {
+    let mut fenced = false;
+    markdown
+        .lines()
+        .filter(|line| {
+            if line.trim_start().starts_with("```") {
+                fenced = !fenced;
+                return false;
+            }
+            !fenced
+        })
+        .collect()
+}
+
+/// The targets of the inline links of `markdown`: `target` of each `[text](target)` outside code.
+fn links(markdown: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    for line in unfenced(markdown) {
+        // The odd pieces between backticks are code spans; a double backtick opens and closes an empty piece.
+        let prose: String = line.split('`').step_by(2).collect();
+        for rest in prose.split("](").skip(1) {
+            targets.extend(rest.split([')', ' ']).next().map(str::to_owned));
+        }
+    }
+    targets
+}
+
+/// The anchor GitHub gives a heading: its text lowercased, without punctuation, spaces as `-`.
+fn slug(heading: &str) -> String {
+    heading
+        .trim_start_matches('#')
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+
+/// The anchors of the headings of `markdown`; GitHub adds `-1`, `-2` to a heading's anchor taken above.
+fn anchors(markdown: &str) -> BTreeSet<String> {
+    let mut taken = BTreeMap::<String, usize>::new();
+    let mut anchors = BTreeSet::new();
+    for line in unfenced(markdown)
+        .into_iter()
+        .filter(|line| line.starts_with('#'))
+    {
+        let slug = slug(line);
+        let n = taken.entry(slug.clone()).or_default();
+        anchors.insert(if *n == 0 { slug } else { format!("{slug}-{n}") });
+        *n += 1;
+    }
+    anchors
+}
+
+/// The Markdown files under `dir`, a path from the repository's root.
+fn markdown_under(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(markdown_under(&path));
+        } else if path.extension().is_some_and(|e| e == "md") {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn every_relative_link_of_the_docs_resolves() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = markdown_under(&root.join("docs"));
+    files.push(root.join("README.md"));
+    let mut broken = Vec::new();
+    for file in &files {
+        let markdown = std::fs::read_to_string(file).unwrap();
+        for target in links(&markdown) {
+            if target.contains("://") || target.starts_with("mailto:") {
+                continue;
+            }
+            let (path, anchor) = target.split_once('#').unwrap_or((&target, ""));
+            let linked = if path.is_empty() {
+                file.clone()
+            } else {
+                file.parent().unwrap().join(path)
+            };
+            let resolves = linked.exists()
+                && (anchor.is_empty()
+                    || linked.extension().is_none_or(|e| e != "md")
+                    || anchors(&std::fs::read_to_string(&linked).unwrap()).contains(anchor));
+            if !resolves {
+                broken.push(format!(
+                    "{}: {target}",
+                    file.strip_prefix(&root).unwrap().display()
+                ));
+            }
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "links that resolve to nothing:\n{}",
+        broken.join("\n")
+    );
+}
+
+/// A reason is reachable when the guide quotes it, or a symptom's section links the section of `docs/operations.md`
+/// that lists it.
+#[test]
+fn the_troubleshooting_guide_reaches_every_reason_of_the_operations_guide() {
+    let guide = read("docs/troubleshooting.md");
+    let operations = read("docs/operations.md");
+    let linked: Vec<&str> = guide
+        .split("\n## ")
+        .skip(1)
+        .flat_map(links)
+        .filter_map(|target| {
+            let anchor = target.strip_prefix("operations.md#")?.to_owned();
+            operations
+                .split("\n## ")
+                .skip(1)
+                .find(|s| slug(s.lines().next().unwrap()) == anchor)
+        })
+        .collect();
+    for heading in [
+        "Startup refusals",
+        "Rejection reasons",
+        "Reflector refusals",
+    ] {
+        let section = section(&operations, heading).expect("docs/operations.md lists its reasons");
+        for row in rows(section) {
+            let reason = &row[0];
+            assert!(
+                guide.contains(reason.as_str())
+                    || linked.iter().any(|s| s.contains(reason.as_str())),
+                "docs/operations.md § {heading}: no symptom of docs/troubleshooting.md reaches {reason}"
+            );
+        }
+    }
 }
 
 /// `speculaire check-config --no-node` on `config`, written to a file in `dir`: its exit code and stderr.
