@@ -970,7 +970,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Two clean `cargo auditable` builds of the aarch64 binary give the same SHA-256 (D27).
 - **Revisit when:** a memory-safety advisory hits a crate or C library the agent runs, or the workspace allows `unsafe_code`.
 
-## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208; amended by D226)
+## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208; amended by D226, D271)
 
 - **Decision:**
   - **Zones:** `e2e/tests/zones.rs` labels the nodes `topology.kubernetes.io/zone` with `kubectl label` while the agents run: the reflectors' nodes `west`, the second worker `east` or none. Each labelled agent then reloads with `zone = ""` and again with `"auto"`, which reads its `Node` at once (D223), instead of waiting up to 66 s for its next read. A guard removes every label, puts each node's config back and has each agent read again, pass or fail; each test first checks that no node has a label.
@@ -1352,3 +1352,14 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (2026-12-10, Docker Desktop arm64):** the suite passes in 56 s on containerd 2.4 and 55 s on CRI-O 1.37, Kubernetes 1.37, the reinstall of the leg's release included. With `mode = "audits"` in the values file, the agents' init containers fail, the page's `helm install --wait` gives up after Helm's 5 minutes, and the suite fails naming it, then gives the cluster its release back. In CI (run 48542680905), the suite took 57 s and the pull request's containerd DaemonSet leg 22:00, against 21:25 and 21:34 for the two pull requests before it and 20:49 to 23:09 on `main`: the legs were already over D225's 21 minutes, inside the job's 30.
 - **Cost:** the suite pulls `busybox:1.37` from Docker Hub, the page's image, on every DaemonSet leg. A page edit that adds or moves a block needs a test edit.
 - **Revisit when:** a DaemonSet leg nears its job's 30 minutes, Docker Hub limits the runners' pulls, or the quickstart needs a block the leg's cluster cannot run.
+
+
+## D271: The pull requests' DaemonSet leg leaves out the prewarm and verify suites too (amends D225)
+
+- **Decision:** the pull requests' DaemonSet leg runs with `SPECULAIRE_E2E_SKIP="zones prewarm verify"`. `main`'s DaemonSet legs and the nightly's run every suite, and the pull requests' unit legs run all three.
+- **Because:**
+  - The leg passed D225's 21 minutes once the quickstart suite came (D269). Of its suites, `prewarm` and `verify` are the slowest after `gate`, whose NRI plugin in the chart's pod is what the leg is for.
+  - The pull requests' unit legs run both suites on the same containerd; the chart's pods change how the agents are started and stopped, which `gate`, `pod`, `limits` and `outage` still reach on the leg.
+- **Measured:** suites on the containerd DaemonSet leg of x86_64 (runs 48533843966, 48542680905, 48558256336 on pull requests, 48565506445 on `main`): `prewarm` 141–145 s, `gate` 131–143 s, `verify` 114–123 s, `configmap` 103–114 s, `outage` 92–111 s, `artifacts` 72–106 s; the leg took 21:24, 22:00 and 21:24 on the pull requests. Leaving out `prewarm` and `verify` saves about 4.3 minutes, for about 17 to 17.7. The pull requests' unit legs took 13.9–17.4 min, inside their 18.
+- **Cost:** a prewarm or verify bug that only the chart's pods show reaches `main` before CI sees it.
+- **Revisit when:** the leg passes 21 minutes again, or a change to the chart touches the prewarm or the trust roots the verify suite reads.
