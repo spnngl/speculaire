@@ -134,7 +134,7 @@ The gate's other `unverifiable` reasons come from reading the image identity on 
 
 ## High memory or disk
 
-The agent exports no process metrics (D34): read its memory from `systemctl status speculaire` or `kubectl top pod`. Memory that grows while none of the gauges below does has no readable cause yet ([#464](https://github.com/spnngl/speculaire/issues/464)).
+Read the agent's memory from `systemctl status speculaire` or `kubectl top pod` (D34), then the gauges below. `speculaire_allocator_committed_bytes` tells the heap from the rest: it counts the pages the allocator gave the heap, resident or not: about 21 MiB at start against 7 MiB of anonymous memory. Resident memory that grows while it holds is not the heap (D273).
 
 | Check | Cause | Fix |
 |---|---|---|
@@ -143,3 +143,6 @@ The agent exports no process metrics (D34): read its memory from `systemctl stat
 | The image filesystem fills with prewarmed images | `prewarm.images` pins its images on containerd (D191); prewarm pulls stop above `prewarm.max_disk_percent` (D188) | Shorten `prewarm.images`; `crictl images --pinned` lists the pins |
 | `speculaire_verdicts` high | One verdict per image and policy set is held in memory (D151) | Remove unused images |
 | On a reflector, `speculaire_reflector_pairs` high | The index holds one entry per digest and node (D33) | Prune images on the nodes; `digests` refusals cap a node at 100k |
+| `speculaire_relay_known_digests` high, on CRI-O | The relay remembers each digest it served below a manifest, a few hundred bytes each, and forgets them all at 200 000 (D66) | None: it is bounded |
+| `speculaire_allocator_committed_bytes` grows while every gauge above holds | The heap grows with no gauge, or the allocator keeps what was freed | Open an issue with the gauges' history; `just valgrind` profiles the heap of a local agent (D116) |
+| The resident memory grows while `speculaire_allocator_committed_bytes` holds | Thread stacks, as blocking file reads add threads, or memory the C libraries allocate | Open an issue with both |

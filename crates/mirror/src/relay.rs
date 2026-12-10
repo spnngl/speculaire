@@ -42,13 +42,20 @@ use crate::serve::{insert_blob, manifest_response, media_type};
 const KNOWN_LIMIT: usize = 200_000;
 
 /// The names under which each digest was served: a blob or a manifest is served only for a name that a manifest
-/// served earlier pointed it out for (D66).
-#[derive(Default)]
+/// served earlier pointed it out for (D66). `speculaire_relay_known_digests` counts the digests (D273).
 struct Known {
     names: Mutex<HashMap<Digest, HashSet<String>>>,
+    digests: ::metrics::Gauge,
 }
 
 impl Known {
+    fn new() -> Self {
+        Self {
+            names: Mutex::default(),
+            digests: ::metrics::gauge!(metrics::RELAY_KNOWN),
+        }
+    }
+
     fn insert(&self, digest: &Digest, name: &str) {
         let mut names = self
             .names
@@ -58,10 +65,12 @@ impl Known {
             // Pulls in flight fail and are retried, which re-teaches the names: bounded memory over exactness.
             names.clear();
         }
-        let names = names.entry(digest.clone()).or_default();
-        if !names.contains(name) {
-            names.insert(name.to_owned());
+        let held = names.entry(digest.clone()).or_default();
+        if !held.contains(name) {
+            held.insert(name.to_owned());
         }
+        self.digests
+            .set(u32::try_from(names.len()).unwrap_or(u32::MAX));
     }
 
     fn has(&self, digest: &Digest, name: &str) -> bool {
@@ -100,7 +109,7 @@ impl Relay {
             fetcher,
             client: Client::new(),
             registries,
-            known: Known::default(),
+            known: Known::new(),
             listed: Listed::follow(images),
             over: Arc::new(Notify::new()),
         }

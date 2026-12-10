@@ -34,7 +34,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Native Alpine builds avoid cross-toolchain drift for C dependencies (rs-coding `musl.md`). dedens rejected QEMU, cross and zigbuild for the same reason (`docs/research/ci-dedens.md` §3).
 - **Revisit when:** —
 
-## D34: Metrics are a fixed catalog, with native histograms over protobuf (amends D13; amended by D50, D61, D109, D116, D182, D186, D188, D222, D259)
+## D34: Metrics are a fixed catalog, with native histograms over protobuf (amends D13; amended by D50, D61, D109, D116, D182, D186, D188, D222, D259, D273)
 
 - **Decision:**
   - **Catalog:** `docs/metrics.md` lists every metric with its type, labels and meaning. A test renders `/metrics` after the e2e suite and fails if a metric is missing from the catalog, or listed there but never emitted.
@@ -188,7 +188,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - One maintained line matches the project's size; backports would double CI.
 - **Revisit when:** a user needs a longer-lived line; then add an LTS branch with its own CI.
 
-## D46: musl binaries use mimalloc, always (amends D13; amended by D203, D217)
+## D46: musl binaries use mimalloc, always (amends D13; amended by D203, D217, D273)
 
 - **Decision:** the musl build of `speculaire` uses plain mimalloc, without the `mimalloc` crate's `secure` feature (D217; `MI_SECURE=4` before), as its `#[global_allocator]`, through a `[target.'cfg(target_env = "musl")'.dependencies]` entry. Tool builds (Miri, fuzz, mutants) and non-musl builds keep the system allocator. The build image sets `SOURCE_DATE_EPOCH=0`.
 - **Because:**
@@ -578,7 +578,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a one-second sample misses a peak shorter than a second, and a sampler per node runs through each set.
 - **Revisit when:** the agent pins page cache the kernel cannot reclaim, such as by locking or mapping blobs.
 
-## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232, D233)
+## D116: Metrics and spans say where a pull spends its time; profiles run in a glibc image on frame pointers (amends D13, D34, D37, D57, D104; amended by D230, D232, D233, D273)
 
 - **Decision:**
   - **Metrics** (catalog in `docs/metrics.md`, D34):
@@ -1366,8 +1366,6 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a prewarm or verify bug that only the chart's pods show reaches `main` before CI sees it.
 - **Revisit when:** the leg passes 21 minutes again, or a change to the chart touches the prewarm or the trust roots the verify suite reads.
 
-
-
 ## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271)
 
 - **Decision:**
@@ -1381,3 +1379,13 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** `main` runs 48602306850, 48631633536, 48653921193 and pull request runs 48602709216, 48607532385, 48647659254, 48659906052, each suite's time from its `Running` line to the next. Legs, minutes, then without the dual-stack pass and the suites above, median in brackets: `main`'s unit 18.0–23.7 (20.3), 11.2–15.3 (12.6), the dual-stack pass 3.8–5.5 of it; `main`'s DaemonSet 21.0–26.1 (23.9), 15.3–18.0 (16.6); the pull requests' unit 14.0–17.9 (15.5), 11.0–14.6 (12.3); their DaemonSet 17.6–19.2 (19.0), 17.4–18.9 (18.7). Suites, seconds, containerd then CRI-O: `prewarm` 136–148 on every leg; `zones` 44–67; on the unit `relay` 12–15 then 76–124 and `verify` 51–64 then 66–100; on the DaemonSet `relay` 14–18 then 223–256 and `verify` 113–125.
 - **Cost:** a prewarm, zone or IPv6 bug reaches `main` and waits for the nightly. The nightly's unit legs take what `main`'s took, up to 30 min once (run 48597106787, a slow arm64 runner), against the job's 30.
 - **Revisit when:** a leg passes its budget again, the pull requests' DaemonSet leg passing 19.5 min first, or a nightly unit leg reaches its job's timeout.
+
+## D273: The agent exports the memory its allocator holds, and the relay's digests (amends D34, D46, D116)
+
+- **Decision:** on musl, each scrape reads mimalloc's committed bytes into `speculaire_allocator_committed_bytes`, from `mi_stats_get_json` through the `mimalloc` crate's `extended` feature, which adds Rust bindings and no C. The relay's `speculaire_relay_known_digests` counts the digests it remembers serving (D66). There is no heap profile.
+- **Because:**
+  - Resident memory that grows while every gauge holds had no readable cause (#464). The committed bytes follow the heap: the pages mimalloc gave it, live blocks and freed ones it keeps, resident or not, 21.5 MiB at start against 7.4 MiB of anonymous memory. Resident memory that grows while they hold is thread stacks or the C libraries' allocations. Only the process knows them, as with D116's task gauges.
+  - The relay's map was the largest structure without a gauge: up to 200 000 digests with their names, tens of MiB.
+  - A heap profile needs a profiling allocator. mimalloc has none; jemalloc's would replace D46's allocator, and a counting `GlobalAlloc` wrapper needs `unsafe` and costs each allocation on the hot path (D107). Building mimalloc with `MI_STAT` changes D46's build. `just valgrind` profiles the heap of a local agent (D116).
+- **Cost:** the live heap stays unread, as mimalloc's release builds count no allocation (3.3.2 `include/mimalloc/types.h:81-86`); a glibc build, which runs only in tests and tools, has no allocator gauge.
+- **Revisit when:** an issue shows memory that neither gauge nor `just valgrind` explains, or mimalloc gains a sampling heap profile.

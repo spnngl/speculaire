@@ -13,7 +13,7 @@ use metrics_exporter_prometheus::PrometheusHandle;
 
 use crate::config::Debugging;
 use crate::profile;
-use crate::telemetry::Runtime;
+use crate::telemetry::Sampled;
 
 /// The content type of the protobuf exposition, as the exporter's own listener sends it
 /// (`metrics-exporter-prometheus` 0.18.3 `src/protobuf.rs:18-19`).
@@ -28,7 +28,7 @@ pub struct Status {
     nri: AtomicBool,
     pprof: AtomicBool,
     metrics: PrometheusHandle,
-    runtime: Runtime,
+    sampled: Sampled,
 }
 
 impl Status {
@@ -43,7 +43,7 @@ impl Status {
             nri: AtomicBool::new(false),
             pprof: AtomicBool::new(false),
             metrics,
-            runtime: Runtime::new(),
+            sampled: Sampled::new(),
         }
     }
 
@@ -126,7 +126,7 @@ async fn readyz(State(status): State<Arc<Status>>) -> StatusCode {
 /// Protobuf when `Accept` names it, text otherwise; native histograms exist only in protobuf (D34).
 async fn metrics(State(status): State<Arc<Status>>, headers: HeaderMap) -> Response {
     status
-        .runtime
+        .sampled
         .sample(&tokio::runtime::Handle::current().metrics());
     let handle = status.metrics.clone();
     let rendered = if wants_protobuf(&headers) {
