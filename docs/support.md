@@ -66,6 +66,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 
 - **An image reachable only through a pod's pull secret** is `Unverifiable`: the agent reads the node's registry config, never pull secrets (D17).
 - **A registry whose token server needs the endpoint's headers** fails to authenticate through the mirror, and the runtime pulls it from upstream, without peers (D218).
+- **containerd's `config_path`:** a list of directories, containerd's default when the key is unset, stops the agent while CRI pulls through the transfer service, which reads the list as one directory and so sends no pull to the mirror: set it to `/etc/containerd/certs.d` (D270).
 - **containerd's `--root` flag** is invisible to the agent: such a node serves peers from containerd's content service only (D110).
 - **containerd:** a peer's wrong blob fails each pull of it on the node until containerd's next garbage collection, about a second; the kubelet's retry, 10 s later, goes upstream or to other peers (D244, D267).
 - **CRI-O:** the agent relays every pull from a mirrored registry; while it is down, CRI-O pulls from upstream (D66).

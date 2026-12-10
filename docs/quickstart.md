@@ -6,7 +6,7 @@ e2e runs this page as written (`e2e/tests/quickstart.rs`): an edit here fails it
 
 ## 1. Create a cluster
 
-A control plane, which runs the reflector, and two workers, which pull from each other. The patch keeps the layers containerd unpacks, which a node serves its peers, and points containerd at the directory where the mirror entry goes; the agent refuses to start without the first, and no pull reaches it without the second:
+A control plane, which runs the reflector, and two workers, which pull from each other. The patch keeps the layers containerd unpacks, which a node serves its peers, and points containerd at the directory where the mirror entry goes; the agent refuses to start without either (D270):
 
 ```sh
 kind create cluster --name speculaire --config - <<'EOF'

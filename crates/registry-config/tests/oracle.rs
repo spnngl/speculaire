@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use speculaire_oracle_harness::Oracle;
 use speculaire_registry_config::Headers;
-use speculaire_registry_config::containerd::config::{self, Auth, RawRegistry};
+use speculaire_registry_config::containerd::config::{self, Auth, Pull, RawRegistry};
 use speculaire_registry_config::containerd::hosts::{self, DialTimeout, HostConfig, RegistryHost};
 
 /// A self-signed certificate and its key: files that Go's TLS code loads.
@@ -1068,6 +1068,7 @@ fn our_config(root: &Path, entry: &str) -> Value {
         },
         "plugins": {
             "discard_unpacked_layers": plugins.discard_unpacked_layers,
+            "transfer": plugins.pull == Pull::Transfer,
             "snapshotter": snapshotters.images,
             "default_runtime_name": snapshotters.default_runtime,
             "runtime_snapshotters": snapshotters.handlers.into_iter().filter(|(_, s)| !s.is_empty()).map(|(h, s)| (h, Value::String(s))).collect::<serde_json::Map<_, _>>(),
@@ -1425,6 +1426,46 @@ fn config_cases(root: &Path) -> Vec<(String, ConfigCase)> {
         (
             "discard in both",
             format!("version = 2\n[plugins.{cri}.containerd]\ndiscard_unpacked_layers = true\n[plugins.{cri}.containerd.runtimes.runc]\nx = 1\n[plugins.\"io.containerd.cri.v1.images\"]\ndiscard_unpacked_layers = false\n"),
+        ),
+        (
+            "local pull",
+            "version = 3\n[plugins.\"io.containerd.cri.v1.images\"]\nuse_local_image_pull = true\n".to_owned(),
+        ),
+        (
+            "local pull, other case",
+            "version = 3\n[plugins.\"io.containerd.cri.v1.images\"]\nUse_Local_Image_Pull = true\n".to_owned(),
+        ),
+        (
+            "snapshot annotations in the images plugin",
+            "version = 3\n[plugins.\"io.containerd.cri.v1.images\"]\ndisable_snapshot_annotations = false\n".to_owned(),
+        ),
+        (
+            "snapshot annotations in the CRI plugin with runtimes",
+            format!("version = 2\n[plugins.{cri}.containerd]\ndisable_snapshot_annotations = false\n[plugins.{cri}.containerd.runtimes.runc]\nx = 1\n"),
+        ),
+        (
+            "snapshot annotations in the CRI plugin without runtimes",
+            format!("version = 2\n[plugins.{cri}.containerd]\ndisable_snapshot_annotations = false\n"),
+        ),
+        (
+            "downloads in the images plugin",
+            "version = 3\n[plugins.\"io.containerd.cri.v1.images\"]\nmax_concurrent_downloads = 3\n".to_owned(),
+        ),
+        (
+            "downloads in the CRI plugin",
+            format!("version = 2\n[plugins.{cri}]\nmax_concurrent_downloads = 5\n"),
+        ),
+        (
+            "downloads are not a number",
+            "version = 3\n[plugins.\"io.containerd.cri.v1.images\"]\nmax_concurrent_downloads = \"5\"\n".to_owned(),
+        ),
+        (
+            "sync fs in the CRI plugin of version 1",
+            "version = 1\n[plugins.cri]\nimage_pull_with_sync_fs = true\n".to_owned(),
+        ),
+        (
+            "registry configs without auth",
+            "version = 3\n[plugins.\"io.containerd.cri.v1.images\".registry.configs.\"a.io\".tls]\ninsecure_skip_verify = true\n".to_owned(),
         ),
         (
             "discard is not a boolean",
