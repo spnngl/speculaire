@@ -184,9 +184,10 @@ jobs:
       - if: matrix.recipe == 'deny'
         run: just vet
 
-  # The suites on a kind cluster per leg of D63's matrix (e2e.yml), with the binary this run built (D27). Pull requests
-  # keep the newest containerd and the newest CRI-O (D113); main adds the dual-stack pass (D190) and the suite of the
-  # previous release's agent (D239).
+  # The suites on a kind cluster per leg of D63's matrix (e2e.yml), with the binary this run built (D27), in the IPv4
+  # pass. Pull requests keep the newest containerd and the newest CRI-O (D113); main adds the suite of the previous
+  # release's agent (D239). The prewarm and zones suites and the dual-stack pass run nightly (e2e-nightly.yml), to keep
+  # each leg under 18 minutes (D272).
   e2e:
     needs: musl
     permissions:
@@ -194,13 +195,13 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       install: unit
-      skip: ${{ github.event_name == 'pull_request' && 'previous' || '' }}
+      skip: ${{ github.event_name == 'pull_request' && 'previous prewarm zones' || 'prewarm zones' }}
       exclude: ${{ github.event_name == 'pull_request' && '[{"leg":{"newest":false}}]' || '[]' }}
-      dual: ${{ github.event_name != 'pull_request' }}
 
   # The same suites with the agents as the chart's pods (D208): the newest containerd on x86_64 for pull requests, the
-  # newest containerd and CRI-O on both architectures on main. e2e-nightly.yml runs every leg. Pull requests leave out
-  # the zones, prewarm and verify suites, which the unit legs run, to keep the leg under 21 minutes (D225, D271).
+  # newest containerd and CRI-O on both architectures on main. e2e-nightly.yml runs every leg and every suite. The
+  # zones, prewarm, verify and relay suites run nightly, the unit legs running verify and relay, to keep each leg under
+  # 21 minutes (D272).
   e2e-daemonset:
     needs: musl
     permissions:
@@ -208,7 +209,7 @@ jobs:
     uses: ./.github/workflows/e2e.yml
     with:
       install: daemonset
-      skip: ${{ github.event_name == 'pull_request' && 'zones prewarm verify' || '' }}
+      skip: zones prewarm verify relay
       exclude: ${{ github.event_name == 'pull_request' && '[{"leg":{"newest":false}},{"leg":{"runtime":"crio"}},{"platform":{"os":"ubuntu-26.04-arm"}}]' || '[{"leg":{"newest":false}}]' }}
 
   # The Go test oracle (D29): built, vetted and tested in the pinned Go image, then the Rust differential tests that ask
