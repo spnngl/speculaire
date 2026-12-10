@@ -43,6 +43,8 @@ pub const TRUST_ROOT_EXPIRY: &str = "speculaire_trust_root_expiry_timestamp_seco
 pub const RUNTIME_ALIVE_TASKS: &str = "speculaire_runtime_alive_tasks";
 /// `speculaire_runtime_global_queue_depth`: tasks waiting in the async runtime's global queue.
 pub const RUNTIME_GLOBAL_QUEUE_DEPTH: &str = "speculaire_runtime_global_queue_depth";
+/// `speculaire_allocator_committed_bytes`: the memory mimalloc committed, on musl builds (D46, D273).
+pub const ALLOCATOR_COMMITTED: &str = "speculaire_allocator_committed_bytes";
 
 /// How often the recorder drains histogram samples; the exporter's own listener uses the same period.
 pub const UPKEEP_PERIOD: Duration = Duration::from_secs(5);
@@ -191,29 +193,64 @@ fn describe() {
         RUNTIME_GLOBAL_QUEUE_DEPTH,
         "Tasks waiting in the async runtime's global queue"
     );
+    describe_gauge!(
+        ALLOCATOR_COMMITTED,
+        metrics::Unit::Bytes,
+        "Memory the allocator committed to its heaps, resident or not"
+    );
 }
 
-/// The async runtime's gauges, read at each scrape: node-exporter sees the process, not its tasks (D34).
-pub(crate) struct Runtime {
+/// The gauges read at each scrape from inside the process, where node-exporter cannot see: the async runtime's tasks,
+/// and on musl the allocator's memory (D34, D273).
+pub(crate) struct Sampled {
     alive: Gauge,
     queued: Gauge,
+    #[cfg(target_env = "musl")]
+    committed: Gauge,
 }
 
-impl Runtime {
-    /// Registers both gauges.
+impl Sampled {
+    /// Registers every gauge.
     pub(crate) fn new() -> Self {
         Self {
             alive: gauge!(RUNTIME_ALIVE_TASKS),
             queued: gauge!(RUNTIME_GLOBAL_QUEUE_DEPTH),
+            #[cfg(target_env = "musl")]
+            committed: gauge!(ALLOCATOR_COMMITTED),
         }
     }
 
-    /// Reads both gauges from `runtime`.
+    /// Reads the runtime's gauges from `runtime`, and the allocator's from mimalloc.
     pub(crate) fn sample(&self, runtime: &tokio::runtime::RuntimeMetrics) {
         let value = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
         self.alive.set(value(runtime.num_alive_tasks()));
         self.queued.set(value(runtime.global_queue_depth()));
+        #[cfg(target_env = "musl")]
+        if let Some(bytes) = committed() {
+            self.committed.set(bytes);
+        }
     }
+}
+
+/// The bytes mimalloc has committed, which only the process knows: the pages it gave its heaps, with live blocks and
+/// freed ones it keeps, counted on Linux from their first use whether or not they are resident (mimalloc 3.3.2
+/// `src/arena.c:268-272`); not the memory C libraries take from musl's allocator, nor thread stacks. A release build
+/// counts no live heap apart (`include/mimalloc/types.h:81-86`, `MI_STAT` 0); its committed bytes are an atomic counter
+/// (`src/stats.c:544-556`).
+#[cfg(target_env = "musl")]
+fn committed() -> Option<f64> {
+    /// The part of `mi_stats_get_json` read here (`src/stats.c:728-762`).
+    #[derive(serde::Deserialize)]
+    struct Stats {
+        process: Process,
+    }
+    #[derive(serde::Deserialize)]
+    struct Process {
+        commit_current: f64,
+    }
+    let json = mimalloc::MiMalloc::stats_json().ok()?;
+    let stats: Stats = serde_json::from_slice(json.to_bytes()).ok()?;
+    Some(stats.process.commit_current)
 }
 
 #[cfg(test)]

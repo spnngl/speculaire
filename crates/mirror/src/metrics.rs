@@ -36,6 +36,8 @@ pub const BODY: &str = "speculaire_mirror_body_seconds";
 pub const CACHE_BYTES: &str = "speculaire_blob_cache_bytes";
 /// `speculaire_blob_cache_evictions_total`: blobs evicted above `blob_cache.max_size` (D67).
 pub const CACHE_EVICTIONS: &str = "speculaire_blob_cache_evictions_total";
+/// `speculaire_relay_known_digests`: digests the relay remembers serving below a manifest (D66, D273).
+pub const RELAY_KNOWN: &str = "speculaire_relay_known_digests";
 
 /// `speculaire_peer_uploads_total`: requests from other agents, by `result` (D24).
 pub const UPLOADS: &str = "speculaire_peer_uploads_total";
@@ -655,6 +657,10 @@ pub fn describe_relay() {
     describe_counter!(
         CACHE_EVICTIONS,
         "Blobs evicted from the blob cache above blob_cache.max_size"
+    );
+    describe_gauge!(
+        RELAY_KNOWN,
+        "Digests the relay remembers serving below a manifest, each with the names it served them under"
     );
 }
 

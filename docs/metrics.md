@@ -10,6 +10,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 | `speculaire_mirror_bytes_total` | counter | `source` = `local`\|`peer`\|`upstream` | both | Blob bytes served to the runtime (D100); `upstream` stays 0 on containerd (D66) |
 | `speculaire_blob_cache_bytes` | gauge | — | CRI-O | Size of the *blob cache* (D67) |
 | `speculaire_blob_cache_evictions_total` | counter | — | CRI-O | Blobs evicted from the *blob cache* above `blob_cache.max_size` (D67) |
+| `speculaire_relay_known_digests` | gauge | — | CRI-O | Digests the relay remembers serving below a manifest, each with the repositories it served them for (D66); cleared at 200 000, a few hundred bytes each (D273) |
 | `speculaire_mirror_first_byte_seconds` | histogram | `kind`; `source` = `local`\|`peer`\|`upstream`\|`fall_through` | both | Time from request to the response head: of an answer, by where its bytes come from, or of a 404, 429 or 502 (`fall_through`, errors and refusals included). On containerd, `peer` ends at the first peer's head, the body streaming after it (D244) |
 | `speculaire_mirror_body_seconds` | histogram | `kind`; `source` = `local`\|`peer`\|`upstream` | both | Time from request to the last byte of a body sent whole; a body cut off is not recorded |
 
@@ -87,6 +88,7 @@ Every metric speculaire exports; a new one is listed in the change that builds i
 | `speculaire_build_info` | gauge | `version`, `runtime` = `containerd`\|`cri-o`, `runtime_version`, `nri_version` | both | 1 for the versions in use, from NRI's first `Configure`; a series a later `Configure` replaced is 0 (D68, D168); `nri_version` stays empty when NRI gives none and infers none, as on CRI-O 1.35 and 1.36 |
 | `speculaire_runtime_alive_tasks` | gauge | — | both | Tasks alive in the agent's async runtime, read at each scrape |
 | `speculaire_runtime_global_queue_depth` | gauge | — | both | Tasks waiting in the async runtime's global queue, read at each scrape: above zero for long, the workers cannot keep up |
+| `speculaire_allocator_committed_bytes` | gauge | — | both | Memory mimalloc committed to the heap, read at each scrape: its live blocks and the freed ones it keeps, resident or not; not thread stacks nor what C libraries allocate. Released builds only, whose allocator is mimalloc (D46, D273) |
 | `speculaire_config_reload_failures_total` | counter | — | both | Reloads rejected, of the agent's config or of the node's registry config, which the previous one then serves, and registry config reloads that left a credential, certificate or key file out, once per reload, and reads of the kubelet certificate or the cluster CA that failed, once per file (D30, D91, D92, D95, D154) |
 
-Memory, CPU and file descriptors come from node-exporter and systemd (D34); the async runtime's tasks, which they cannot see, come from the agent.
+Memory, CPU and file descriptors come from node-exporter and systemd (D34); the async runtime's tasks and the allocator's memory, which they cannot see, come from the agent (D116, D273).

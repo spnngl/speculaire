@@ -716,6 +716,7 @@ async fn the_head_of_a_tag_is_asked_as_a_head_and_keeps_nothing() {
 
 #[tokio::test]
 async fn a_blob_is_served_only_below_a_manifest_the_relay_served_and_is_fetched_once() {
+    let (handle, _guard) = crate::fetch::tests::recorder();
     let node = Node::new().await;
     let image = Image::new(&node.registry, &[300_000, 2000]);
     let relay = node.relay(1 << 30);
@@ -732,6 +733,8 @@ async fn a_blob_is_served_only_below_a_manifest_the_relay_served_and_is_fetched_
     )
     .await
     .unwrap();
+    // The manifest, its config and its 2 layers (D273).
+    crate::fetch::tests::assert_counted(&handle, &["speculaire_relay_known_digests 4"]);
     // A blob that no manifest points to is not served, though it exists upstream.
     node.registry
         .put("/v2/app/web/blobs/sha256:other", Reply::ok("x"));

@@ -476,6 +476,17 @@ fn the_agent_turns_huge_pages_off_unless_mimalloc_allow_thp_is_set() {
     assert!(huge_pages(&agent.child.id().to_string()));
 }
 
+/// D273: on musl, where mimalloc is the allocator (D46), each scrape reads the memory it committed: at least a
+/// megabyte, where the agent's start alone commits about 20.
+#[cfg(target_env = "musl")]
+#[test]
+fn each_scrape_reads_the_memory_the_allocator_holds() {
+    let agent = Agent::start("");
+    let line = metric(&agent, "speculaire_allocator_committed_bytes").unwrap();
+    let committed: f64 = line.rsplit_once(' ').unwrap().1.parse().unwrap();
+    assert!(committed >= 1024.0 * 1024.0, "{line}");
+}
+
 const LOADED: &str = r#"speculaire_cache_loads_total{result="loaded"}"#;
 const DISCARDED: &str = r#"speculaire_cache_loads_total{result="discarded"}"#;
 
