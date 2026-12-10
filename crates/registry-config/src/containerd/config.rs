@@ -40,7 +40,7 @@ const IMAGES_PLUGIN: &str = "io.containerd.cri.v1.images";
 const NRI_PLUGIN: &str = "io.containerd.nri.v1.nri";
 const RUNTIME_PLUGIN: &str = "io.containerd.cri.v1.runtime";
 /// `config_path` when the config sets neither it nor `mirrors` (`plugins/cri/images/plugin.go:76`).
-const DEFAULT_CONFIG_PATH: &str = "/etc/containerd/certs.d:/etc/docker/certs.d";
+pub const DEFAULT_CONFIG_PATH: &str = "/etc/containerd/certs.d:/etc/docker/certs.d";
 
 /// The credentials of one registry (`AuthConfig`): the first that is set is used, in this order.
 #[derive(Clone, Debug, Deserialize)]
@@ -206,7 +206,8 @@ impl TryFrom<RawRegistry> for Registry {
             } else {
                 &raw.config_path
             };
-            // Go's `filepath.SplitList`, of a list that is not empty.
+            // Go's `filepath.SplitList`, of a list that is not empty, as the local pull reads it; the transfer service
+            // takes the whole list as one directory, which the preflight refuses (D270).
             Hosts::ConfigPath(list.split(':').map(PathBuf::from).collect())
         } else if raw.config_path.is_empty() {
             Hosts::Mirrors(raw.mirrors)
@@ -320,7 +321,15 @@ fn fold_images(images: &mut Table) {
     const AUTH: &[&str] = &["username", "password", "auth", "identitytoken"];
     fold_value_fields(
         images,
-        &["registry", "discard_unpacked_layers", "snapshotter"],
+        &[
+            "registry",
+            "discard_unpacked_layers",
+            "snapshotter",
+            "use_local_image_pull",
+            "disable_snapshot_annotations",
+            "max_concurrent_downloads",
+            "image_pull_with_sync_fs",
+        ],
     );
     let Some(registry) = value_table_at(images, "registry") else {
         return;
@@ -345,8 +354,13 @@ fn fold_images(images: &mut Table) {
     }
 }
 
-/// The image service's plugin section, of which only `registry`, `discard_unpacked_layers` and `snapshotter` are read.
+/// The image service's plugin section, of which only `registry`, `discard_unpacked_layers`, `snapshotter` and the keys
+/// that choose how CRI pulls are read.
 #[derive(Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "containerd's keys, deserialized as they are written"
+)]
 struct Images {
     #[serde(default)]
     registry: RawRegistry,
@@ -354,6 +368,14 @@ struct Images {
     discard_unpacked_layers: bool,
     #[serde(default = "default_snapshotter")]
     snapshotter: String,
+    #[serde(default)]
+    use_local_image_pull: bool,
+    #[serde(default = "annotations_disabled")]
+    disable_snapshot_annotations: bool,
+    #[serde(default = "default_downloads")]
+    max_concurrent_downloads: i64,
+    #[serde(default)]
+    image_pull_with_sync_fs: bool,
 }
 
 impl Default for Images {
@@ -362,8 +384,39 @@ impl Default for Images {
             registry: RawRegistry::default(),
             discard_unpacked_layers: false,
             snapshotter: default_snapshotter(),
+            use_local_image_pull: false,
+            disable_snapshot_annotations: annotations_disabled(),
+            max_concurrent_downloads: default_downloads(),
+            image_pull_with_sync_fs: false,
         }
     }
+}
+
+impl Images {
+    /// How CRI pulls: `CheckLocalImagePullConfigs` falls back to the local pull on a setting the transfer service
+    /// lacks (v2.4.3 `internal/cri/config/config.go:548-616`, the same at v2.3.7).
+    fn pull(&self) -> Pull {
+        let registry = &self.registry;
+        let local = self.use_local_image_pull
+            || !self.disable_snapshot_annotations
+            || self.discard_unpacked_layers
+            || !registry.mirrors.is_empty()
+            || !registry.configs.is_empty()
+            || !registry.auths.is_empty()
+            || self.max_concurrent_downloads != default_downloads()
+            || self.image_pull_with_sync_fs;
+        if local { Pull::Local } else { Pull::Transfer }
+    }
+}
+
+/// The image service's `disable_snapshot_annotations` on Linux (v2.4.3 `internal/cri/config/config_unix.go:33`).
+const fn annotations_disabled() -> bool {
+    true
+}
+
+/// The image service's `max_concurrent_downloads` (v2.4.3 `internal/cri/config/config_unix.go:34`).
+const fn default_downloads() -> i64 {
+    3
 }
 
 /// The snapshotter containerd's image service defaults to on Linux (v2.3.7 `defaults/defaults_linux.go:32`).
@@ -402,6 +455,18 @@ pub struct Nri {
     pub request_timeout: RequestTimeout,
 }
 
+/// How the CRI image service pulls an image, which decides how it reads `config_path` (D270).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pull {
+    /// Through the transfer service, CRI's default: `config_path` is one directory (v2.4.3
+    /// `internal/cri/server/images/image_pull.go:332`).
+    #[default]
+    Transfer,
+    /// `client.Pull`, under `use_local_image_pull` or a setting the transfer service lacks: `config_path` is a list of
+    /// directories (v2.4.3 `internal/cri/server/images/image_pull.go:514`).
+    Local,
+}
+
 /// What the agent reads of containerd's plugin sections besides the registry (D15, D54, D86); the default is what
 /// containerd runs on without a config file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -409,6 +474,8 @@ pub struct Plugins {
     /// `discard_unpacked_layers` of the image service: containerd drops the layers it has unpacked, so the node
     /// cannot serve them.
     pub discard_unpacked_layers: bool,
+    /// How the image service pulls.
+    pub pull: Pull,
     /// The NRI plugin.
     pub nri: Nri,
 }
@@ -570,6 +637,7 @@ pub fn load_plugins(path: &Path) -> Result<Plugins, LoadError> {
     let nri = from_value::<RawNri>(Value::Table(nri)).map_err(LoadError::Nri)?;
     Ok(Plugins {
         discard_unpacked_layers: images.discard_unpacked_layers,
+        pull: images.pull(),
         nri: Nri {
             disable: nri.disable,
             disable_connections: nri.disable_connections,
@@ -708,8 +776,8 @@ fn validate(merged: &Merged) -> Result<(), LoadError> {
 }
 
 /// What containerd's migrations make of a file's plugin sections, for the agent: version 1 plugin names become URIs,
-/// and before version 4 the image service's section takes `registry` from the CRI plugin's, and the runtime service's
-/// takes `[containerd]`.
+/// and before version 4 the image service's section takes `registry`, `max_concurrent_downloads` and
+/// `image_pull_with_sync_fs` from the CRI plugin's, and the runtime service's takes `[containerd]`.
 fn migrate(file: &mut File) -> Result<(), ParseError> {
     if file.version >= CONFIG_VERSION {
         return Ok(());
@@ -740,7 +808,14 @@ fn migrate(file: &mut File) -> Result<(), ParseError> {
             "is not a table",
         ));
     };
-    let registry = cri.get("registry").cloned();
+    let top: Vec<_> = [
+        "registry",
+        "max_concurrent_downloads",
+        "image_pull_with_sync_fs",
+    ]
+    .into_iter()
+    .filter_map(|key| Some((key, cri.get(key)?.clone())))
+    .collect();
     let carried = carried(cri)?;
     let containerd = match cri.get("containerd") {
         Some(Value::Table(containerd)) => Some(containerd.clone()),
@@ -757,10 +832,7 @@ fn migrate(file: &mut File) -> Result<(), ParseError> {
             ));
         }
     }
-    if let Some(registry) = registry {
-        images.insert("registry".to_owned(), registry);
-    }
-    for (key, value) in carried {
+    for (key, value) in top.into_iter().chain(carried) {
         images.insert(key.to_owned(), value);
     }
     file.plugins
@@ -798,8 +870,8 @@ fn migrate_runtime(plugins: &mut Table, carried: Table) {
 }
 
 /// What `migrateConfig` (`plugins/cri/images/plugin.go`, v2.4.3) takes from `[containerd]` of the CRI plugin:
-/// `discard_unpacked_layers` and `snapshotter`, those set, only when that table has `runtimes`. It asserts that
-/// `containerd`, `runtimes` and each runtime are tables.
+/// `discard_unpacked_layers`, `disable_snapshot_annotations` and `snapshotter`, those set, only when that table has
+/// `runtimes`. It asserts that `containerd`, `runtimes` and each runtime are tables.
 fn carried(cri: &Table) -> Result<Vec<(&'static str, Value)>, ParseError> {
     let key = format!("plugins.{CRI_PLUGIN:?}");
     let Some(containerd) = cri.get("containerd") else {
@@ -826,10 +898,14 @@ fn carried(cri: &Table) -> Result<Vec<(&'static str, Value)>, ParseError> {
             "is not a table",
         ));
     }
-    Ok(["discard_unpacked_layers", "snapshotter"]
-        .into_iter()
-        .filter_map(|key| Some((key, containerd.get(key)?.clone())))
-        .collect())
+    Ok([
+        "discard_unpacked_layers",
+        "disable_snapshot_annotations",
+        "snapshotter",
+    ]
+    .into_iter()
+    .filter_map(|key| Some((key, containerd.get(key)?.clone())))
+    .collect())
 }
 
 /// `v1MigratePluginName` (`config.go:162`).

@@ -884,7 +884,7 @@ fn the_gate_takes_the_annotation_path_below_containerd_2_4_and_warns_of_its_gap(
     ] {
         let mut answers = Answers::containerd(version);
         answers.nri_version = nri_version.to_owned();
-        let agent = Agent::spawn_on(Node::new(answers, None), "", &[]);
+        let agent = Agent::spawn_on(Node::new(answers, Some(CERTS_D)), "", &[]);
         wait_until(|| get(agent.port, "/readyz", "").is_some_and(|r| r.status == 200));
         let text = agent.get("/metrics", "").text();
         let paths: Vec<&str> = text
@@ -904,10 +904,12 @@ fn the_gate_takes_the_annotation_path_below_containerd_2_4_and_warns_of_its_gap(
 
 const IMAGES: &str = "[plugins.'io.containerd.cri.v1.images']";
 const NRI: &str = "[plugins.'io.containerd.nri.v1.nri']";
+/// A config that sets `config_path` to one directory, which a 2.3 without exports needs (D270).
+const CERTS_D: &str = "version = 3\n[plugins.'io.containerd.cri.v1.images'.registry]\nconfig_path = '/etc/containerd/certs.d'\n";
 
 #[test]
 fn preflight_refuses_a_containerd_older_than_2_3_and_names_its_version() {
-    let node = Node::new(Answers::containerd("v2.2.9"), None);
+    let node = Node::new(Answers::containerd("v2.2.9"), Some(CERTS_D));
     let (code, stderr) = refused(&node, &certificates());
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
@@ -972,8 +974,16 @@ fn a_containerd_2_3_has_its_settings_read_from_the_config_file() {
         stderr.contains("`discard_unpacked_layers = true`"),
         "{stderr}"
     );
-    // Its config says nothing of it: the agent starts.
-    let agent = Agent::spawn_on(Node::new(answers, Some("version = 3\n")), "", &[]);
+    // Its config sets no `config_path`, so containerd's default list, which the transfer service reads as one
+    // directory (D270).
+    let (code, stderr) = refused(
+        &Node::new(answers.clone(), Some("version = 3\n")),
+        &certificates(),
+    );
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("is the list"), "{stderr}");
+    // Its config says nothing of discarding: the agent starts.
+    let agent = Agent::spawn_on(Node::new(answers, Some(CERTS_D)), "", &[]);
     wait_until(|| get(agent.port, "/readyz", "").is_some_and(|r| r.status == 200));
 }
 

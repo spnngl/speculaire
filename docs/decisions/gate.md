@@ -36,7 +36,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Because:** CRI silently bypasses it through the local-pull fallback, through imports, and through `IfNotPresent` when the image is cached. The gate covers all of these cases.
 - **Revisit when:** users want unsigned images rejected before download.
 
-## D15: containerd 2.3 minimum, 2.4+ main target (amended by D65, D81, D86, D167, D169, D170, D242, D266)
+## D15: containerd 2.3 minimum, 2.4+ main target (amended by D65, D81, D86, D167, D169, D170, D242, D266, D270)
 
 - **Decision:**
   - containerd 2.3 is the minimum. 2.4+ is the main target, and new features land there first.
@@ -147,7 +147,7 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Cost:** a pod-spec name matched by no policy can still be held to a policy through another name of the same image, so CRI-O can reject what containerd allows.
 - **Revisit when:** CRI-O fills `Container.image` or passes `user_specified_image`, or gains a pin that does not edit its configuration.
 
-## D86: One preflight stops the agent and fails `check-config` on a node where it would mirror or gate wrongly (amends D15, D54, D64; amended by D90)
+## D86: One preflight stops the agent and fails `check-config` on a node where it would mirror or gate wrongly (amends D15, D54, D64; amended by D90, D270)
 
 - **Decision:**
   - **One function:** `speculaire_configure::preflight` returns every problem of the node, each naming the file or socket and what to set. `speculaire agent` runs it before it opens a listener and exits 1 with `N problems on this node keep the agent from starting (<runtime>):` and one line each, as `<file or socket>: <message>`. `speculaire check-config` prints the same lines, plus what D82 and D83 check (`hosts.toml` entries, the CRI-O drop-in's text), each once, and exits 1 with their count. Both stop (D54): no flag skips preflight, as none turns the gate off.
@@ -472,3 +472,18 @@ The NRI enforcement point. Index: `docs/decisions/README.md`.
 - **Measured:** on 2026-12-09, `SPECULAIRE_E2E_INSTALL=daemonset just e2e-up containerd 2.4`, Kubernetes 1.37, arm64: the admission suite fails on the chart before (a pod with the annotation admitted in `default`) and passes on 0.6.0, whose pods all start under the policy; the lifecycle suite passes, the uninstall hook's pods included, and so do the gate and reboot suites. By hand: a pod admitted before the policy takes a label and loses the annotation, and is refused another value; the policy `docs/operations.md` shows type-checks clean, refuses the annotation in `speculaire` and admits it in `kube-system`.
 - **Cost:** installing the chart needs the right to create cluster-scoped admission policies; a namespace that must set the annotation, another release's, takes a value. `docs/support.md` § Known limits lists it.
 - **Revisit when:** NRI offers a validator that trusts only a pod's namespace, or a CRI runtime exempts a plugin's own pod (D44).
+
+
+## D270: The preflight refuses a `config_path` list while CRI pulls through the transfer service (amends D15, D86)
+
+- **Decision:**
+  - **Refusal:** the preflight, and so the agent's start and `check-config`, refuses a `config_path` of the image service that is a list, holding `:`, while CRI pulls through the transfer service. The problem names the key and the list, and says to set it to `/etc/containerd/certs.d`. An unset key is containerd's default list `/etc/containerd/certs.d:/etc/docker/certs.d` (v2.3.7 `plugins/cri/images/plugin.go:69-71`), so a node whose config sets no `config_path`, or that has no config file, is refused too.
+  - **Sources (amends D15):** on 2.4 the list is the exported `registry_config_path`; on 2.3 it is the config file's, or the default. On both, how CRI pulls comes from the config file: the transfer service, unless `use_local_image_pull = true` or a setting the transfer service lacks makes containerd fall back to the local pull (`CheckLocalImagePullConfigs`, v2.4.3 `internal/cri/config/config.go:548-616`): `disable_snapshot_annotations = false`, `discard_unpacked_layers = true`, `mirrors`, `configs` or `auths` in the registry, `max_concurrent_downloads` other than 3, `image_pull_with_sync_fs = true`. containerd 2.4 exports none of these but `discard_unpacked_layers`. `containerd::config::Plugins::pull` holds the answer, and the Go oracle checks it against a port of that function (D29).
+  - **Reading:** `containerd::config` still splits the list into roots, as the local pull does (`internal/cri/server/images/image_pull.go:497-503` at v2.3.7), for `configure`.
+- **Because:**
+  - The transfer service hands the list whole to `config.HostDirFromRoot` as one directory (v2.3.7 `image_pull.go:316`, `core/transfer/registry/registry.go:127-128`, the same at v2.4.3 `image_pull.go:332`), which does not exist, so containerd reads no `hosts.toml` and no pull goes through the mirror, while the agent started and `configure` wrote the mirror entry: the quickstart found it on kind, whose containerd config sets no `config_path` (v0.2 step 07).
+  - Refusing at start is D86's rule: a node where the agent would mirror wrongly fails loudly. Documenting it only would leave a node that loses the mirror silently. Setting the key needs a containerd restart, as `discard_unpacked_layers` does, so the user sets both.
+  - The upstream bug is reported as a draft; once containerd splits the list in the transfer service, the refusal can follow its release.
+- **Measured:** `crates/runtime/src/containerd/settings/tests.rs` fails before the change on a 2.4 node exporting the default list and on a 2.3 node without a config file, and passes after; the oracle agrees on the pull of each new config case.
+- **Cost:** a node that keeps containerd's default `config_path` must set it before the agent starts. `docs/support.md` § Known limits lists it.
+- **Revisit when:** a containerd release splits `config_path` in the transfer service, or exports how CRI pulls.

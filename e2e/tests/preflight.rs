@@ -1,4 +1,4 @@
-//! The agent's preflight on the nodes' real runtimes (D15, D41, D54, D55, D86).
+//! The agent's preflight on the nodes' real runtimes (D15, D41, D54, D55, D86, D270).
 //!
 //! The agents run already, so these start a second `speculaire agent` on a worker, with a config of its own, and expect
 //! it to stop before it opens a listener.
@@ -106,6 +106,30 @@ fn containerd_with_nri_off_in_its_config_is_refused_naming_the_key() {
     assert!(
         stderr.contains(
             "/tmp/nri-off.toml: `disable = true` in [plugins.'io.containerd.nri.v1.nri']"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+#[ignore = "needs a kind cluster: just e2e <runtime> <version>"]
+fn containerd_2_3_without_config_path_is_refused_naming_the_key() {
+    let cluster = Cluster::from_env();
+    // 2.4 exports the `config_path` it runs with, which the nodes set; 2.3 has the agent read the file (D270).
+    if cluster.runtime() != Runtime::Containerd || !cluster.release().starts_with("2.3.") {
+        return;
+    }
+    let node = cluster.first_worker();
+    put(&cluster, &node, "no-config-path", "version = 2\n");
+    let stderr = refused(
+        &cluster,
+        &node,
+        "agent-no-config-path",
+        "[metrics]\naddress = \"127.0.0.1:7499\"\n[runtime]\ncontainerd_config = \"/tmp/no-config-path.toml\"\n",
+    );
+    assert!(
+        stderr.contains(
+            "/tmp/no-config-path.toml: `config_path` of [plugins.'io.containerd.cri.v1.images'.registry] is the list \"/etc/containerd/certs.d:/etc/docker/certs.d\""
         ),
         "{stderr}"
     );

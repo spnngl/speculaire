@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use secrecy::ExposeSecret;
-use speculaire_registry_config::containerd::config::{self, Hosts, LoadError, RegistryError};
+use speculaire_registry_config::containerd::config::{self, Hosts, LoadError, Pull, RegistryError};
 use speculaire_registry_config::containerd::hosts::{self, Capabilities, DialTimeout};
 
 const NODE_CONFIGS: [&str; 3] = [
@@ -38,6 +38,47 @@ fn e2e_node_configs_load() {
         );
         assert!(registry.configs.is_empty());
         assert!(registry.headers.is_empty());
+    }
+}
+
+#[test]
+fn cri_pulls_through_the_transfer_service_unless_a_setting_it_lacks_is_set() {
+    let images = "version = 3\n[plugins.'io.containerd.cri.v1.images']\n";
+    let cri = "version = 2\n[plugins.'io.containerd.grpc.v1.cri']\n";
+    let runtimes = "\n[plugins.'io.containerd.grpc.v1.cri'.containerd.runtimes.runc]\n";
+    let pull = |text: &str| {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        config::load_plugins(&write(dir.path(), "config.toml", text))
+            .expect("a config")
+            .pull
+    };
+    for text in [
+        "version = 3\n".to_owned(),
+        format!("{images}max_concurrent_downloads = 3\ndisable_snapshot_annotations = true\n"),
+        format!(
+            "{cri}[plugins.'io.containerd.grpc.v1.cri'.containerd]\ndisable_snapshot_annotations = false\n"
+        ),
+    ] {
+        assert_eq!(pull(&text), Pull::Transfer, "{text}");
+    }
+    for text in [
+        format!("{images}use_local_image_pull = true\n"),
+        format!("{images}disable_snapshot_annotations = false\n"),
+        format!("{images}discard_unpacked_layers = true\n"),
+        format!("{images}max_concurrent_downloads = 5\n"),
+        format!("{images}image_pull_with_sync_fs = true\n"),
+        format!(
+            "{images}[plugins.'io.containerd.cri.v1.images'.registry.mirrors.'a.io']\nendpoint = []\n"
+        ),
+        format!("{images}[plugins.'io.containerd.cri.v1.images'.registry.configs.'a.io']\n"),
+        format!("{images}[plugins.'io.containerd.cri.v1.images'.registry.auths.'https://a.io']\n"),
+        format!("{cri}max_concurrent_downloads = 5\n"),
+        format!("{cri}image_pull_with_sync_fs = true\n"),
+        format!(
+            "{cri}[plugins.'io.containerd.grpc.v1.cri'.containerd]\ndisable_snapshot_annotations = false{runtimes}"
+        ),
+    ] {
+        assert_eq!(pull(&text), Pull::Local, "{text}");
     }
 }
 

@@ -1,9 +1,9 @@
-//! containerd's settings as the agent depends on them (D15, D41, D54, D86).
+//! containerd's settings as the agent depends on them (D15, D41, D54, D86, D270).
 
 use std::time::Duration;
 
 use speculaire_registry_config::containerd::config::{
-    self as containerd_config, Hosts, Nri, Plugins,
+    self as containerd_config, DEFAULT_CONFIG_PATH, Hosts, Nri, Plugins, Pull,
 };
 
 use super::{Containerd, config_missing, image_exports};
@@ -85,7 +85,8 @@ impl Settings for Containerd {
                 Ok(Some(exports)) => {
                     images(exports.discard_unpacked_layers, &at_config, &mut problems);
                     registry_path(
-                        exports.registry_config_path.is_empty(),
+                        &exports.registry_config_path,
+                        plugins.pull,
                         &at_config,
                         &mut problems,
                     );
@@ -101,18 +102,26 @@ impl Settings for Containerd {
             }
         } else if release.is_some() {
             images(plugins.discard_unpacked_layers, &at_config, &mut problems);
-            match containerd_config::load(&config) {
-                Ok(registry) => registry_path(
-                    matches!(registry.hosts, Hosts::Mirrors(_)),
-                    &at_config,
-                    &mut problems,
-                ),
-                Err(containerd_config::LoadError::Read { .. }) => {}
-                Err(e) => problems.push(at_config(format!(
-                    "the registry section is invalid: {}",
-                    chain(&e)
-                ))),
-            }
+            let path = match containerd_config::load(&config) {
+                Ok(registry) => match registry.hosts {
+                    Hosts::ConfigPath(roots) => roots
+                        .iter()
+                        .map(|root| root.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(":"),
+                    Hosts::Mirrors(_) => String::new(),
+                },
+                // The config file is missing: containerd runs on its defaults.
+                Err(containerd_config::LoadError::Read { .. }) => DEFAULT_CONFIG_PATH.to_owned(),
+                Err(e) => {
+                    problems.push(at_config(format!(
+                        "the registry section is invalid: {}",
+                        chain(&e)
+                    )));
+                    return problems;
+                }
+            };
+            registry_path(&path, plugins.pull, &at_config, &mut problems);
         }
         problems
     }
@@ -126,11 +135,22 @@ fn images(discard: bool, at_config: &dyn Fn(String) -> Problem, problems: &mut V
     }
 }
 
-fn registry_path(unset: bool, at_config: &dyn Fn(String) -> Problem, problems: &mut Vec<Problem>) {
-    if unset {
+/// `config_path` as the image service runs with it, empty when `mirrors` replaces it.
+fn registry_path(
+    path: &str,
+    pull: Pull,
+    at_config: &dyn Fn(String) -> Problem,
+    problems: &mut Vec<Problem>,
+) {
+    if path.is_empty() {
         problems.push(at_config(
             "`config_path` is not set in [plugins.'io.containerd.cri.v1.images'.registry] (the deprecated `mirrors` is in use, or the key is empty): containerd reads no hosts.toml, so no pull goes through the mirror; set it to \"/etc/containerd/certs.d\" and restart containerd".to_owned(),
         ));
+    } else if pull == Pull::Transfer && path.contains(':') {
+        // The transfer service takes the list as one directory (D270).
+        problems.push(at_config(format!(
+            "`config_path` of [plugins.'io.containerd.cri.v1.images'.registry] is the list {path:?} (containerd's default when the key is unset), and CRI pulls through the transfer service, which reads it as one directory: containerd reads no hosts.toml, so no pull goes through the mirror; set it to \"/etc/containerd/certs.d\" and restart containerd"
+        )));
     }
 }
 

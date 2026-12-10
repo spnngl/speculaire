@@ -144,9 +144,6 @@ fn containerd_2_3_has_its_image_settings_read_from_the_config_file() {
             "{text}: {problems:?}"
         );
     }
-    // Without a config file, containerd runs on its defaults: config_path set, nothing discarded.
-    std::fs::remove_file(node.containerd_config()).unwrap();
-    assert_eq!(node.preflight(), Vec::<String>::new());
     // An invalid registry section is named; so is a config that is no TOML.
     put(
         &node.containerd_config(),
@@ -167,6 +164,51 @@ fn containerd_2_3_has_its_image_settings_read_from_the_config_file() {
             "cannot read containerd's config"
         ]
     ));
+}
+
+/// The problem of a `config_path` list under the transfer service, which reads it as one directory (D270).
+const LIST: &[&str] = &[
+    "/etc/containerd/config.toml",
+    "`config_path`",
+    "transfer service",
+    "set it to \"/etc/containerd/certs.d\"",
+];
+
+#[test]
+fn a_config_path_list_is_refused_where_cri_pulls_through_the_transfer_service() {
+    let node = configured();
+    let list = "/etc/containerd/certs.d:/etc/docker/certs.d";
+    // 2.4 exports the list; the config file says how CRI pulls.
+    exports(&node, false, list);
+    let problems = node.preflight();
+    assert!(has(&problems, LIST), "{problems:?}");
+    assert!(has(&problems, &[list]), "{problems:?}");
+    let local =
+        "version = 3\n[plugins.'io.containerd.cri.v1.images']\nuse_local_image_pull = true\n";
+    put(&node.containerd_config(), local);
+    assert_eq!(node.preflight(), Vec::<String>::new());
+    // A setting the transfer service lacks falls back to the local pull, which splits the list.
+    put(
+        &node.containerd_config(),
+        "version = 2\n[plugins.'io.containerd.grpc.v1.cri']\nmax_concurrent_downloads = 5\n",
+    );
+    assert_eq!(node.preflight(), Vec::<String>::new());
+    exports(&node, false, "/etc/containerd/certs.d");
+    std::fs::remove_file(node.containerd_config()).unwrap();
+    assert_eq!(node.preflight(), Vec::<String>::new());
+
+    // 2.3: without a config file, or without `config_path` in it, containerd defaults to the list.
+    node.version("containerd", "v2.3.7");
+    assert!(has(&node.preflight(), LIST));
+    put(&node.containerd_config(), "version = 2\n");
+    assert!(has(&node.preflight(), LIST));
+    put(
+        &node.containerd_config(),
+        "version = 3\n[plugins.'io.containerd.cri.v1.images'.registry]\nconfig_path = '/a:/b'\n",
+    );
+    assert!(has(&node.preflight(), &["\"/a:/b\""]));
+    put(&node.containerd_config(), local);
+    assert_eq!(node.preflight(), Vec::<String>::new());
 }
 
 #[test]

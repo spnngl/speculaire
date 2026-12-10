@@ -61,9 +61,11 @@ type Registry struct {
 
 // Plugins is what the agent reads of the plugin sections besides the registry.
 type Plugins struct {
-	DiscardUnpackedLayers bool   `json:"discard_unpacked_layers"`
-	Snapshotter           string `json:"snapshotter"`
-	DefaultRuntimeName    string `json:"default_runtime_name"`
+	DiscardUnpackedLayers bool `json:"discard_unpacked_layers"`
+	// Transfer tells whether CRI pulls through the transfer service.
+	Transfer           bool   `json:"transfer"`
+	Snapshotter        string `json:"snapshotter"`
+	DefaultRuntimeName string `json:"default_runtime_name"`
 	// RuntimeSnapshotters is the snapshotter of each runtime handler that names one.
 	RuntimeSnapshotters map[string]string `json:"runtime_snapshotters"`
 	NRI                 NRI               `json:"nri"`
@@ -86,8 +88,20 @@ type ConfigAnswer struct {
 
 // criImages is the part of the CRI image config the oracle reads besides the registry.
 type criImages struct {
-	DiscardUnpackedLayers bool   `json:"discardUnpackedLayers"`
-	Snapshotter           string `json:"snapshotter"`
+	DiscardUnpackedLayers      bool   `json:"discardUnpackedLayers"`
+	Snapshotter                string `json:"snapshotter"`
+	UseLocalImagePull          bool   `json:"useLocalImagePull"`
+	DisableSnapshotAnnotations bool   `json:"disableSnapshotAnnotations"`
+	MaxConcurrentDownloads     int    `json:"maxConcurrentDownloads"`
+	ImagePullWithSyncFs        bool   `json:"imagePullWithSyncFs"`
+}
+
+// transfer is `CheckLocalImagePullConfigs` on Linux (containerd v2.4.3 internal/cri/config/config.go:548-616), which
+// the oracle cannot import from containerd's internal packages: whether CRI pulls through the transfer service.
+func transfer(i criImages, r *Registry) bool {
+	return !i.UseLocalImagePull && i.DisableSnapshotAnnotations && !i.DiscardUnpackedLayers &&
+		len(r.Mirrors) == 0 && len(r.Configs) == 0 && len(r.Auths) == 0 &&
+		i.MaxConcurrentDownloads == 3 && !i.ImagePullWithSyncFs
 }
 
 // criRuntime is the part of the CRI runtime config the oracle reads, through its JSON tags.
@@ -289,6 +303,7 @@ func pluginsOf(images, nri, runtime any, config *srvconfig.Config) *Plugins {
 	}
 	return &Plugins{
 		DiscardUnpackedLayers: i.DiscardUnpackedLayers,
+		Transfer:              transfer(i, registryOf(images)),
 		Snapshotter:           i.Snapshotter,
 		DefaultRuntimeName:    r.Containerd.DefaultRuntimeName,
 		RuntimeSnapshotters:   handlers,

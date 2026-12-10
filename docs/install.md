@@ -7,7 +7,7 @@ Spéculaire runs on each node of a kubeadm cluster, as the Helm chart's pods or 
 Before either install, on every node:
 
 - **NRI** is on and accepts plugins: the agent refuses to start otherwise ([`operations.md` § Startup refusals](operations.md#startup-refusals)).
-- **containerd:** `discard_unpacked_layers = false`, which keeps the layers a node serves its peers; the agent refuses to start without it (D86). `config_path` names one directory, such as `/etc/containerd/certs.d`, where `configure` writes the mirror entry.
+- **containerd:** `discard_unpacked_layers = false`, which keeps the layers a node serves its peers; the agent refuses to start without it (D86). `config_path` names one directory, such as `/etc/containerd/certs.d`, where `configure` writes the mirror entry. Unset, it is the list `/etc/containerd/certs.d:/etc/docker/certs.d`, which CRI's default pull, through the transfer service, reads as one directory: the agent refuses it unless CRI pulls locally, as under `use_local_image_pull = true` (D270).
 - **CRI-O, with the chart:** `auto_reload_registries = true` under `[crio.image]`, in a file of `/etc/crio/crio.conf.d/`, then a restart of CRI-O: the chart's pods cannot run `systemctl reload crio`, and `configure` exits 1 naming the key without it (D201).
 
 ## Helm chart
