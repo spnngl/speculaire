@@ -28,6 +28,7 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - [`docs/configuration.md`](docs/configuration.md): the settings each task needs, with examples.
 - [`docs/policy.md`](docs/policy.md): the policy file, with an example of each kind of signer.
 - [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, rejection reasons, alerts.
+- [`docs/troubleshooting.md`](docs/troubleshooting.md): from a symptom to its cause and fix.
 - [`docs/security.md`](docs/security.md): what it trusts, and the risks it accepts.
 - [`docs/compatibility.md`](docs/compatibility.md): what a release may change, and how a name is deprecated.
 - [`docs/support.md`](docs/support.md): which versions get fixes and upgrade to which, the supported runtimes and Kubernetes, and the known limits.
