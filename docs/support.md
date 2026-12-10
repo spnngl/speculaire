@@ -5,7 +5,7 @@ Which speculaire releases get fixes, which upgrade to which, and which runtimes 
 ## Releases
 
 - **Fixes,** security fixes included, go to the latest minor release only, as a patch of it (D40, D251). What a release may change is in [`docs/compatibility.md`](compatibility.md).
-- **Upgrades** may skip minors: from 0.1.3 or later to any later release, reflectors (control-plane nodes) first, then the other nodes, one at a time (D263). [`docs/operations.md` § Upgrade and removal](operations.md#upgrade-and-removal) has the steps.
+- **Upgrades** may skip minors: from 0.1.3 or later to any later release, reflectors (control-plane nodes) first, then the other nodes, one at a time (D263). [`docs/install.md` § Upgrade](install.md#upgrade) has the steps.
 - **From 0.1.0, 0.1.1 or 0.1.2,** upgrade every node to 0.1.3 first. Those releases refuse a config key they do not know, at start and at reload, so a key of the new release stops the nodes not yet upgraded (D241); and a later release reads only the node state 0.1.3 and later left (D262).
 - **Downgrades** are not supported: the older release discards the node state it cannot read (D262).
 

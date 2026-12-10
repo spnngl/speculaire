@@ -297,6 +297,35 @@ impl Cluster {
             .args(args))
     }
 
+    /// Installs [`RELEASE`] from `chart` with `values`, the YAML of `helm get values`, and waits until every node's agent
+    /// is ready: the release `just e2e-up` installed, again, for the later suites.
+    ///
+    /// # Errors
+    ///
+    /// When the values cannot be written, `helm` fails, or an agent is not ready within 120 s.
+    pub fn install_release(&self, chart: &str, values: &str) -> Result<(), Failure> {
+        let file =
+            std::env::temp_dir().join(format!("speculaire-e2e-values-{}.yaml", std::process::id()));
+        let shown = file.display().to_string();
+        std::fs::write(&file, values).map_err(|e| fail(&shown, &e))?;
+        let installed = self.helm(&[
+            "install",
+            RELEASE,
+            chart,
+            "--wait",
+            "--timeout",
+            "5m",
+            "--values",
+            &shown,
+        ]);
+        std::fs::remove_file(&file).map_err(|e| fail(&shown, &e))?;
+        installed?;
+        for node in self.nodes()? {
+            self.wait_ready(&node.name)?;
+        }
+        Ok(())
+    }
+
     /// Deletes `pod`, and waits until it has gone if `wait`.
     fn delete_pod(&self, pod: &Pod, wait: bool) -> Result<(), Failure> {
         self.kubectl(&[

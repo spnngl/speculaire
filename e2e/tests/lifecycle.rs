@@ -62,7 +62,9 @@ fn the_chart_upgrades_one_component_and_uninstalls_to_the_node_before_it() {
     lap("uninstall refused");
     uninstall(&cluster, &nodes);
     lap("uninstall");
-    install(&cluster, &chart, &values, &nodes);
+    cluster.install_release(&chart, &values).unwrap();
+    let all = pods(&cluster, "agent").len() + pods(&cluster, "reflector").len();
+    assert_eq!(all, nodes.len(), "one pod per node");
     lap("install");
 }
 
@@ -210,32 +212,6 @@ fn uninstall(cluster: &Cluster, nodes: &[String]) {
         cluster
             .exec(node, &["crictl", "rmi", &image.reference])
             .unwrap();
-    }
-}
-
-/// Criterion 1, second half: an install with `just e2e-up`'s values brings every pod ready, one per node.
-fn install(cluster: &Cluster, chart: &str, values: &str, nodes: &[String]) {
-    let file = std::env::temp_dir().join(format!(
-        "speculaire-e2e-lifecycle-{}.yaml",
-        std::process::id()
-    ));
-    std::fs::write(&file, values).unwrap();
-    let installed = cluster.helm(&[
-        "install",
-        RELEASE,
-        chart,
-        "--wait",
-        "--timeout",
-        "5m",
-        "--values",
-        file.to_str().unwrap(),
-    ]);
-    std::fs::remove_file(&file).unwrap();
-    installed.unwrap();
-    let all = pods(cluster, "agent").len() + pods(cluster, "reflector").len();
-    assert_eq!(all, nodes.len(), "one pod per node");
-    for node in nodes {
-        cluster.wait_ready(node).unwrap();
     }
 }
 

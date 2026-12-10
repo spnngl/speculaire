@@ -1,0 +1,18 @@
+# The chart's values of docs/quickstart.md: the gate in `audit` with audit events on, the agents' peers through the
+# reflector on the control-plane node. Replace REFLECTOR_IP with that node's InternalIP; the quickstart's `sed` does.
+config:
+  # The agent's config.toml: keys left out take the defaults of packaging/config.toml.
+  toml: |
+    [gate]
+    mode = "audit"
+
+    [gate.exempt]
+    # The cluster's own pods, speculaire's included, start whatever the policy says.
+    namespaces = ["kube-system", "local-path-storage"]
+
+    [reflector]
+    url = "https://REFLECTOR_IP:7483"
+    members = [{ node = "speculaire-control-plane", address = "REFLECTOR_IP:7483" }]
+
+    [audit]
+    enabled = true

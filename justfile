@@ -785,7 +785,7 @@ e2e-up runtime version kubernetes="": e2e-tools
             docker exec "$node" sed -i 's/^#role = "agent"$/role = "reflector"/' /etc/speculaire/config.toml
             docker exec "$node" grep -q '^role = "reflector"$' /etc/speculaire/config.toml
         fi
-        # The admin's step of docs/operations.md § Install (D55): the mirror's certificates and the runtime's entries
+        # The admin's step of docs/install.md § systemd unit (D55): the mirror's certificates and the runtime's entries
         # come before the agent, whose preflight looks for them. The chart's init container takes it.
         if [[ "$install" == unit ]]; then
             docker cp packaging/speculaire.service "$node:/usr/lib/systemd/system/speculaire.service"

@@ -908,7 +908,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -935,7 +935,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 ## D213: Users install the chart spnngl/charts publishes, which pins spnngl/images's image by digest (amends D194; amended by D228, D258, D266)
 
 - **Decision:**
-  - Users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts builds, signs and publishes; this repository publishes no chart. `docs/operations.md` § Install points there, and to the chart's README for its values.
+  - Users install `oci://ghcr.io/spnngl/charts/speculaire`, which spnngl/charts builds, signs and publishes; this repository publishes no chart. `docs/install.md` § Helm chart points there, and to the chart's README for its values.
   - The chart's `image.repository` is `ghcr.io/spnngl/images/speculaire`. An empty `image.tag` runs `appVersion`, pinned by the digest in the `artifacthub.io/images` annotation of the chart's `Chart.yaml` (`templates/_helpers.tpl`, `speculaire.image`).
   - A new image reaches users through two hand-merged Renovate pull requests. spnngl/images moves its pinned commit of this repository's `main` weekly and tags the image with the commit's first 8 characters; spnngl/charts then moves `appVersion`, the tag and the digest together, and publishes a chart version. Nothing here bumps either; after speculaire's first release the tag is its version (spnngl/images's `containers/speculaire/AGENTS.md`).
   - spnngl/images's `containers/speculaire/policy.yaml` (D199) is the policy users check the chart's image with.
@@ -1218,7 +1218,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
     - `build`: `just musl` at the tag, on the amd64 and arm64 runners as `ci` (D58); the binary must print the tag's version.
     - `publish`, on a tag push once both pass, alone with `contents: write`, `id-token: write` and `attestations: write`: `speculaire-<version>-<target>` for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, `speculaire.service` and `SHA256SUMS`, each attested by `actions/attest-build-provenance`, on a draft release (`gh release create --draft --verify-tag`). The maintainer writes the notes and publishes it.
   - **Binary:** `just musl` builds as spnngl/images does, `cargo auditable rustc ... -- -C strip=debuginfo`: the symbol table stays. A release binary is then the image's `/usr/bin/speculaire` byte for byte. `just release-check <version>` downloads the assets, checks `SHA256SUMS` and each file's provenance, and compares each binary with the image's of its platform.
-  - **Install:** the unit installs from these assets (`docs/operations.md` § Install); removal is `speculaire unconfigure`, then deleting the binary and the unit by hand.
+  - **Install:** the unit installs from these assets (`docs/install.md` § systemd unit); removal is `speculaire unconfigure`, then deleting the binary and the unit by hand.
   - **Dropped:** D27's reproducible double build, nfpm deb and rpm, tarballs and image of the release, and D32's removal scripts. The dependency list `cargo auditable` embeds is the binary's SBOM; none ships beside it.
   - `image.yml` stays the development image (D194). The image users run stays spnngl/images's, and the chart spnngl/charts's.
 - **Because:**
@@ -1336,3 +1336,19 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured (2026-12-10, Docker Desktop arm64, containerd 2.4):** `just e2e-up` logs in to the private upstream and pushes to it; the `upstreams`, `relay` and `artifacts` suites pass, the private upstream's tests and the relay's own Bearer registry included.
 - **Cost:** no e2e upstream runs registry:2.
 - **Revisit when:** docker_auth drops `disable_legacy_key_id`, or registry:3 stops trusting a root certificate's thumbprint.
+
+
+## D269: `docs/quickstart.md` runs as written on the DaemonSet legs, and `docs/install.md` holds both install paths (amends D55, D208)
+
+- **Decision:**
+  - **Quickstart:** `docs/quickstart.md` takes a new user from nothing to `enforce` on kind with the published chart and `docs/examples/quickstart-values.yaml`: a cluster, `helm install`, `/readyz`, a pull from a peer, an audit event, a policy and `enforce` through `helm upgrade`, and an unsigned image refused.
+  - **e2e runs the page (amends D208):** `e2e/tests/quickstart.rs` reads the page's fenced `sh` blocks and the values file with `include_str!`, and runs the blocks in order in one `bash`, in a temporary directory, against the leg's cluster. `STEPS` names each block by its first line and says what the test does with it: skip it (creating, preparing and deleting the cluster, which the leg's cluster replaces), take the values file from the checkout in place of its `curl`, run it, or run it and check its output for the result the page states. Before running, the test replaces kind's node names with the leg's and the chart's reference with the leg's chart (D208's `chart_rev`) and the leg's own values but `config` and `reflector`, which hold the image, the runtime and its mounts. It uninstalls the leg's release first, and installs it again afterwards with its saved values. `the_steps_follow_the_page`, which needs no cluster, fails when a block is added, removed or moved until `STEPS` follows.
+  - **Legs:** the suite runs on the DaemonSet legs, and returns at once on the unit's: the newest containerd on x86_64 for pull requests, the newest containerd and CRI-O on both architectures on `main`, every leg nightly (D208).
+  - **Install (amends D55):** `docs/install.md` holds the chart and the systemd unit, per runtime, then upgrade and removal; the unit installs from the release's assets, checked with `sha256sum` and `gh attestation verify` (D252). `docs/operations.md` starts after the install. `e2e/tests/operations.rs` follows the unit's steps of `docs/install.md` as written, as it followed `docs/operations.md`'s.
+- **Because:**
+  - A page that e2e runs cannot rot: a renamed value, metric, label or log field fails the leg. Running the page's own text, not a copy in the test, keeps one source.
+  - The leg's cluster stands in for the page's kind cluster: a second cluster per leg would not fit the runners' memory or D225's 21 minutes. The skipped blocks are kind's, which every leg runs anyway.
+  - One page per question: the quickstart tries the chart, `install.md` installs, `operations.md` runs; `docs/operations.md` mixed the three.
+- **Measured (2026-12-10, Docker Desktop arm64):** the suite passes in 56 s on containerd 2.4 and 55 s on CRI-O 1.37, Kubernetes 1.37, the reinstall of the leg's release included. With `mode = "audits"` in the values file, the agents' init containers fail, the page's `helm install --wait` gives up after Helm's 5 minutes, and the suite fails naming it, then gives the cluster its release back. In CI (run 48542680905), the suite took 57 s and the pull request's containerd DaemonSet leg 22:00, against 21:25 and 21:34 for the two pull requests before it and 20:49 to 23:09 on `main`: the legs were already over D225's 21 minutes, inside the job's 30.
+- **Cost:** the suite pulls `busybox:1.37` from Docker Hub, the page's image, on every DaemonSet leg. A page edit that adds or moves a block needs a test edit.
+- **Revisit when:** a DaemonSet leg nears its job's 30 minutes, Docker Hub limits the runners' pulls, or the quickstart needs a block the leg's cluster cannot run.

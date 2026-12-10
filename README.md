@@ -19,17 +19,19 @@ It is inspired by [Spegel](https://github.com/spegel-org/spegel), which it is be
 - Linux on x86_64 or aarch64
 - containerd or CRI-O, and Kubernetes, at a minor [`docs/support.md`](docs/support.md#runtimes) lists, with what each lacks
 - a kubeadm cluster
-- systemd, or Kubernetes through the [Helm chart](docs/operations.md#install)
+- systemd, or Kubernetes through the [Helm chart](docs/install.md#helm-chart)
 
 ## Documentation
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): how it works, and the words it uses.
+- [`docs/quickstart.md`](docs/quickstart.md): a kind cluster whose nodes pull from each other and refuse an unsigned image, in ten minutes.
+- [`docs/install.md`](docs/install.md): the chart and the systemd unit, per runtime; upgrades and removal.
 - [`docs/configuration.md`](docs/configuration.md): the settings each task needs, with examples.
 - [`docs/policy.md`](docs/policy.md): the policy file, with an example of each kind of signer.
-- [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, alerts, upgrades.
+- [`docs/operations.md`](docs/operations.md): turning on the gate, break glass, rejection reasons, alerts.
 - [`docs/security.md`](docs/security.md): what it trusts, and the risks it accepts.
-- [`docs/support.md`](docs/support.md): which versions get fixes and upgrade to which, the supported runtimes and Kubernetes, and the known limits.
 - [`docs/compatibility.md`](docs/compatibility.md): what a release may change, and how a name is deprecated.
+- [`docs/support.md`](docs/support.md): which versions get fixes and upgrade to which, the supported runtimes and Kubernetes, and the known limits.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): how it works, and the words it uses.
 - [`docs/decisions/`](docs/decisions/README.md): every design choice and its reason.
 - [`SECURITY.md`](SECURITY.md): reporting a vulnerability.
 
