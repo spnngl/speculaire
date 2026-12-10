@@ -1,4 +1,4 @@
-// A test fixture: `reflect.proto` of v0.1.3, the latest release, whose messages the tests read this version's with,
+// A test fixture: `reflect.proto` of v0.2.0, the latest release, whose messages the tests read this version's with,
 // and the other way round (D219, D263). The release after one that changed `reflect.proto` refreshes it.
 //
 // The reflector API (D2, D97, D105): agents announce what they hold, and look up who holds a digest.
@@ -6,9 +6,9 @@
 // A connection is mutual TLS with ALPN `speculaire-reflect/1`. Each side sends frames: a 4-byte big-endian length,
 // then that many bytes of one message, `AgentMessage` from the agent and `ReflectorMessage` from the reflector. The
 // reflector reads its frames in order and answers each before it reads the next. Between answers it sends
-// `Prewarm` and `PrewarmList` unasked, to an agent whose `Hello` says protocol version 2 or later (D183, D184).
+// `Prewarm` and `PrewarmList` unasked (D183, D184).
 //
-// Changes are additive only: a reflector accepts its own protocol version and the previous one.
+// Changes are additive only: a reflector accepts every protocol version from 2, v0.1.0's, to its own (D263).
 syntax = "proto3";
 
 package speculaire.reflect.v1;
