@@ -1,6 +1,6 @@
-# Every leg of D63's matrix, on both architectures, with the agents as the chart's pods (D208): pull requests and main
-# run the newest only (ci.yml). On IPv4: the dual-stack pass stays with the unit on main (D190). A failed run opens one
-# issue labelled `e2e-nightly`, or comments on the open one.
+# Every leg of D63's matrix, on both architectures, every suite: with the agents as the chart's pods (D208), on IPv4,
+# and as the unit, in both passes (D190). ci.yml leaves out the suites and the pass D272 moved here. A failed run opens
+# one issue labelled `e2e-nightly`, or comments on the open one.
 name: e2e-nightly
 
 on:
@@ -55,9 +55,18 @@ jobs:
     with:
       install: daemonset
 
+  e2e-unit:
+    needs: musl
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      install: unit
+      dual: true
+
   # On the default branch only: a run dispatched from another branch tests that branch.
   report:
-    needs: [musl, e2e]
+    needs: [musl, e2e, e2e-unit]
     if: failure() && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-26.04
     timeout-minutes: 5

@@ -824,7 +824,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Cost:** a row the suites stop exercising fails every leg until a case emits it again or this decision excludes it. A family seen under any label passes, so a label value never set goes unnoticed. A stop that bypasses the helpers, or a crash, loses the families since the last scrape.
 - **Revisit when:** a suite stops an agent other than through the helpers, or a metric is emitted only on some runtime versions of a leg.
 
-## D190: Pull requests run the e2e suites in the IPv4 pass only; main runs both passes (amends D94, D113, D159; amended by D208)
+## D190: Pull requests run the e2e suites in the IPv4 pass only; main runs both passes (amends D94, D113, D159; amended by D208, D272)
 
 - **Decision:**
   - On a pull request, each of D113's 4 legs runs D94's IPv4 pass and D182's catalog check, and skips the dual-stack pass: the step's `if` is `github.event_name != 'pull_request'`. A push to `main` runs both passes on all 14 legs.
@@ -909,7 +909,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** `just bench` (D35) shows a pull slower for it, or mimalloc stops asking for huge pages by default.
 
 
-## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269)
+## D208: e2e runs the agents as the chart's pods too: 1 DaemonSet leg on pull requests, 4 on main, 14 nightly (amends D59, D63, D94, D113, D190; amended by D225, D269, D272)
 
 - **Decision:**
   - **Mode:** `SPECULAIRE_E2E_INSTALL=daemonset` (`unit` by default) makes every `just e2e*` recipe act on a cluster whose name and scrape directory end in `-ds`. `e2e-up` writes each node's `/etc/speculaire/config.toml` and copies the binary as for the unit, since the suites run the CLI on nodes; then labels the control plane and the first worker `speculaire.e2e/reflector`, the reflectors' nodes of D94, Envoy kept, and runs `helm install --wait` of `charts/speculaire` with `e2e/chart/values.yaml`: `config.source: host`, the node's trust store, which holds the public upstream's CA, and the reflectors' label. On CRI-O, `e2e/chart/crio.yaml` mounts the private upstream's auth file, and each node sets `auto_reload_registries = true` in `/etc/crio/crio.conf.d/10-e2e-auto-reload.conf` (D201).
@@ -971,7 +971,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
   - Two clean `cargo auditable` builds of the aarch64 binary give the same SHA-256 (D27).
 - **Revisit when:** a memory-safety advisory hits a crate or C library the agent runs, or the workspace allows `unsafe_code`.
 
-## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208; amended by D226, D271)
+## D225: The zones suite labels the kind nodes into two zones (amends D159, D196, D208; amended by D226, D271, D272)
 
 - **Decision:**
   - **Zones:** `e2e/tests/zones.rs` labels the nodes `topology.kubernetes.io/zone` with `kubectl label` while the agents run: the reflectors' nodes `west`, the second worker `east` or none. Each labelled agent then reloads with `zone = ""` and again with `"auto"`, which reads its `Node` at once (D223), instead of waiting up to 66 s for its next read. A guard removes every label, puts each node's config back and has each agent read again, pass or fail; each test first checks that no node has a label.
@@ -1356,7 +1356,7 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Revisit when:** a DaemonSet leg nears its job's 30 minutes, Docker Hub limits the runners' pulls, or the quickstart needs a block the leg's cluster cannot run.
 
 
-## D271: The pull requests' DaemonSet leg leaves out the prewarm and verify suites too (amends D225)
+## D271: The pull requests' DaemonSet leg leaves out the prewarm and verify suites too (amends D225; amended by D272)
 
 - **Decision:** the pull requests' DaemonSet leg runs with `SPECULAIRE_E2E_SKIP="zones prewarm verify"`. `main`'s DaemonSet legs and the nightly's run every suite, and the pull requests' unit legs run all three.
 - **Because:**
@@ -1365,3 +1365,19 @@ Index: `docs/decisions/README.md`. CI and release conventions are researched in 
 - **Measured:** suites on the containerd DaemonSet leg of x86_64 (runs 48533843966, 48542680905, 48558256336 on pull requests, 48565506445 on `main`): `prewarm` 141–145 s, `gate` 131–143 s, `verify` 114–123 s, `configmap` 103–114 s, `outage` 92–111 s, `artifacts` 72–106 s; the leg took 21:24, 22:00 and 21:24 on the pull requests. Leaving out `prewarm` and `verify` saves about 4.3 minutes, for about 17 to 17.7. The pull requests' unit legs took 13.9–17.4 min, inside their 18.
 - **Cost:** a prewarm or verify bug that only the chart's pods show reaches `main` before CI sees it.
 - **Revisit when:** the leg passes 21 minutes again, or a change to the chart touches the prewarm or the trust roots the verify suite reads.
+
+
+
+## D272: The dual-stack pass and the prewarm and zones suites run nightly; the DaemonSet legs leave out relay too (amends D190, D208, D225, D271)
+
+- **Decision:**
+  - **Unit legs:** pull requests' and `main`'s run the IPv4 pass alone, with `SPECULAIRE_E2E_SKIP="prewarm zones"`, and `previous` too on pull requests (D239).
+  - **DaemonSet legs:** pull requests' and `main`'s run with `SPECULAIRE_E2E_SKIP="zones prewarm verify relay"`.
+  - **Nightly:** `e2e-nightly.yml` runs the 14 legs as the unit too, in both passes (D190), besides its 14 DaemonSet legs: every suite runs there.
+- **Because:**
+  - D94's, D130's and D225's revisits fired (#429): `main`'s legs passed their budgets, 18 min for the unit's and 21 for the DaemonSet's, and D94 named the move, the dual-stack pass and the slowest peer suites to a nightly run.
+  - Leaving out suites shortens a leg; the job count does not. `prewarm` is the slowest suite on every leg, its waits the protocol's own (D190); `zones` is the next peer suite. `relay` takes 223–256 s on CRI-O's DaemonSet legs, twice the unit's, and `verify` twice the unit's too: the unit legs run both, and nothing in them depends on how the agent is started.
+  - Every suite still runs on every leg each night, whose failure opens an issue (D208): a bug they alone see waits a day, not a release.
+- **Measured:** `main` runs 48602306850, 48631633536, 48653921193 and pull request runs 48602709216, 48607532385, 48647659254, 48659906052, each suite's time from its `Running` line to the next. Legs, minutes, then without the dual-stack pass and the suites above, median in brackets: `main`'s unit 18.0–23.7 (20.3), 11.2–15.3 (12.6), the dual-stack pass 3.8–5.5 of it; `main`'s DaemonSet 21.0–26.1 (23.9), 15.3–18.0 (16.6); the pull requests' unit 14.0–17.9 (15.5), 11.0–14.6 (12.3); their DaemonSet 17.6–19.2 (19.0), 17.4–18.9 (18.7). Suites, seconds, containerd then CRI-O: `prewarm` 136–148 on every leg; `zones` 44–67; on the unit `relay` 12–15 then 76–124 and `verify` 51–64 then 66–100; on the DaemonSet `relay` 14–18 then 223–256 and `verify` 113–125.
+- **Cost:** a prewarm, zone or IPv6 bug reaches `main` and waits for the nightly. The nightly's unit legs take what `main`'s took, up to 30 min once (run 48597106787, a slow arm64 runner), against the job's 30.
+- **Revisit when:** a leg passes its budget again, the pull requests' DaemonSet leg passing 19.5 min first, or a nightly unit leg reaches its job's timeout.
