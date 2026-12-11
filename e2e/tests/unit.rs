@@ -166,13 +166,18 @@ fn the_journal_holds_structured_entries_and_nothing_at_warning() {
     if !cluster.has_unit() {
         return;
     }
-    // containerd 2.3's NRI names no image: the gate warns of the identity gap at each registration (D15, D170).
+    // containerd 2.3's NRI names no image: the gate warns of the identity gap at each registration (D15, D170). A host's
+    // first failure to answer discovery warns (D277): `artifacts.rs` cuts a node off from upstream, and a runner's
+    // resolver fails for a moment (D207).
     let expected = |entry: &[&str]| {
-        cluster.runtime() == Runtime::Containerd
-            && cluster.release().starts_with("2.3.")
-            && entry.iter().any(|l| {
-                l.trim_start().starts_with("MESSAGE=") && l.ends_with("(identity gap, D15)")
-            })
+        entry.iter().any(|l| {
+            let l = l.trim_start();
+            l == "MESSAGE=upstream does not answer for artifacts"
+                || (cluster.runtime() == Runtime::Containerd
+                    && cluster.release().starts_with("2.3.")
+                    && l.starts_with("MESSAGE=")
+                    && l.ends_with("(identity gap, D15)"))
+        })
     };
     for node in cluster.nodes().unwrap() {
         let node = node.name;

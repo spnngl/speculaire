@@ -59,7 +59,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - A separate filter keeps a `log.filter` change from silently dropping the audit trail.
 - **Revisit when:** someone needs OpenTelemetry traces or log export; add `tracing-opentelemetry` as a layer behind a cargo feature.
 
-## D39: Shutdown withdraws first, drains, saves, and leaves NRI last (amended by D69, D103, D177, D188)
+## D39: Shutdown withdraws first, drains, saves, and leaves NRI last (amended by D69, D103, D177, D188, D276)
 
 - **Decision:** on SIGTERM, the agent:
   1. sends `STOPPING=1` to systemd, and `/readyz` returns 503;
@@ -464,7 +464,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - The kubelet sends a hung process `SIGTERM` and waits the pod's grace before `SIGKILL`: the agent ran again 49.5 s after `kill -STOP`, then 34.9 s with the probe's 5 s. A hung agent cannot drain, and `shutdown.drain_timeout` is 10 s, so 5 s costs a live agent the probe misjudged its drain and at most the last second of its cache, which it saves once a second (D31).
 - **Revisit when:** the chart's default seccomp profile is the agent's own, or a runtime mounts nothing of other containers below its socket's directory.
 
-## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223, D260, D262)
+## D212: The chart's uninstall runs `unconfigure` on every node first, and a protocol upgrade takes two `helm upgrade` (amends D32, D40, D55, D84; amended by D223, D260, D262, D276)
 
 - **Decision:**
   - **Uninstall:** a `pre-delete` hook. A `DaemonSet` per component, `<component>-unconfigure`, on the nodes of that component, with the agent's image, mounts, tolerations and tolerate annotation, runs `unconfigure` in its init container, then `speculaire sleep`. A pod runs `speculaire wait-daemonset` on both, as a hook ServiceAccount whose Role may `get` them and `list` the namespace's pods. Both subcommands are hidden. Hook weights: the account, its Role and RoleBinding -1, the `DaemonSet`s 0, the pod 1; delete policy `before-hook-creation,hook-succeeded`.
@@ -548,7 +548,7 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - Users upgrade from the previous release; a file of an older one would fail on each removal D251 allows from 0.N+2.
 - **Revisit when:** the first alias lands (D259), or a release must load the config of a release before the previous one.
 
-## D262: Every later release reads the node state an earlier one left, from 0.1.3 on, or discards it with a metric; `unconfigure` removes what any wrote (amends D31, D55, D121, D212, D259)
+## D262: Every later release reads the node state an earlier one left, from 0.1.3 on, or discards it with a metric; `unconfigure` removes what any wrote (amends D31, D55, D121, D212, D259; amended by D276)
 
 - **Decision:**
   - **Formats:** each file speculaire keeps on a node has a format version, its own or its standard's: the verdict cache's header (D165), the artifact store's `VERSION` file, the TUF specification's, X.509's for the mirror's certificates; the blob cache is bytes named by their digest. [`docs/compatibility.md` § Node state](../compatibility.md#node-state) lists each path, its writer, format and version, and what a later release does with an earlier file.
@@ -563,3 +563,14 @@ The agent process on a node: its settings, and how it installs into and leaves c
   - 0.1.3 wrote no `VERSION`, and its records are those of format `1`: reading them keeps an upgrade from refetching every artifact.
   - `configure` edits files the admin owns (D55). Files the released binary wrote, kept in the tree, test the next version's `configure` and `unconfigure` against what nodes hold, not against what the current code writes.
 - **Revisit when:** a node-state file is not something the node can fetch again, or a downgrade must keep the state.
+
+## D276: The agent removes its state when it stops after `unconfigure` (amends D39, D212, D262)
+
+- **Decision:** once a stop has ended every task (D39), the agent removes `verify.tuf_cache`, `verify.cache`, `artifacts.directory` and `blob_cache.directory`, files and directories, when `mirror.directory` holds none of the mirror's certificates. A path already gone is no error; any other failure warns, and the rest is still removed. It logs `unconfigured: removed the agent's state` for each path removed. The directories that hold them, `/var/lib/speculaire` and `/run/speculaire` by default, stay, as do the admin's files. `e2e/tests/lifecycle.rs` checks the four default paths gone from every node within 60 s of `helm uninstall`.
+- **Because:**
+  - `helm uninstall` left every node's caches, the blob cache on CRI-O included, though the chart's removal promised the node as before the install (#479). The hook runs `unconfigure` while the agents still run (D212); only the agent knows when it wrote its last file, which the hook's pod cannot.
+  - Only `unconfigure` takes the certificates out, and the agent refuses to start without them (D55). A restart, a rolling upgrade or a reboot keeps them, and so the caches D262 reads.
+  - The paths come from the config, each already the agent's alone: the stores empty their own directories (D262). The removal deletes nothing else the config does not name.
+  - The unit's removal also runs `unconfigure` before it stops the agent (`docs/install.md` § Removal), so one rule serves both.
+- **Cost:** the empty mount points stay on the node: the kubelet creates `hostPath` directories and never removes them (`docs/support.md` § Known limits).
+- **Revisit when:** the agent keeps state the node cannot fetch again, or the chart removes node directories itself.

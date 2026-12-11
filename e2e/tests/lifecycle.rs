@@ -10,11 +10,11 @@
 )]
 
 use std::collections::BTreeSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use e2e::daemonset::{NAMESPACE, RELEASE};
 use e2e::upstream::{AGENT_IMAGE, Kind};
-use e2e::{Cluster, Runtime, validator};
+use e2e::{Cluster, Runtime, until, validator};
 
 /// The reflectors' tag of the upgrade: [`AGENT_IMAGE`] under another tag.
 const REFLECTOR_TAG: &str = "e2e-reflector";
@@ -23,6 +23,10 @@ const REFLECTOR_TAG: &str = "e2e-reflector";
 const LEFT: &str = "grep -rl ':7480' /etc/containerd /etc/containers 2>/dev/null; \
      ls -d /etc/containers/registries.conf.d/99-speculaire.conf /etc/containers/certs.d/127.0.0.1:7480 \
      /var/lib/speculaire/mirror 2>/dev/null; true";
+/// The shell command that prints the agent's state at the default paths, which it deletes as it stops after
+/// `unconfigure` (D276). The artifact store exists from the agent's start.
+const STATE: &str = "ls -d /var/lib/speculaire/tuf /var/lib/speculaire/artifacts /var/lib/speculaire/blobs \
+     /run/speculaire/cache.bin 2>/dev/null; true";
 /// The containerd filter of the images the agent pinned (D191).
 const PINNED: &str = r#"labels."speculaire.prewarm"==pinned"#;
 
@@ -53,6 +57,11 @@ fn the_chart_upgrades_one_component_and_uninstalls_to_the_node_before_it() {
             cluster.exec(node, &["sh", "-c", LEFT]).unwrap(),
             "",
             "{node}: configured"
+        );
+        assert_ne!(
+            cluster.exec(node, &["sh", "-c", STATE]).unwrap(),
+            "",
+            "{node}: state"
         );
     }
 
@@ -192,6 +201,17 @@ fn uninstall(cluster: &Cluster, nodes: &[String]) {
             cluster.exec(node, &["sh", "-c", LEFT]).unwrap(),
             "",
             "{node}: left"
+        );
+        // Helm waits on the DaemonSet, not on its pods, whose agents delete their state as they stop.
+        until(
+            Duration::from_secs(60),
+            || {
+                format!(
+                    "{node}: state left: {}",
+                    cluster.exec(node, &["sh", "-c", STATE]).unwrap()
+                )
+            },
+            || cluster.exec(node, &["sh", "-c", STATE]).unwrap().is_empty(),
         );
         if cluster.runtime() == Runtime::Containerd {
             let marked = cluster

@@ -657,49 +657,98 @@ impl std::io::Write for Capture {
     }
 }
 
-#[tokio::test]
-async fn an_upstream_that_does_not_answer_is_an_info_line_and_no_warning() {
-    let capture = Capture::default();
-    let sink = capture.clone();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_ansi(false)
-            .with_writer(move || sink.clone())
-            .finish(),
-    );
-    // A second dispatcher keeps the callsites' interest `sometimes`, so that one another test's thread hits first
-    // still records here (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:565`).
-    let _other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let closed = TcpListener::bind("127.0.0.1:0")
+impl Capture {
+    /// Records this thread's events until the guard drops.
+    fn install(&self) -> (tracing::subscriber::DefaultGuard, tracing::Dispatch) {
+        let sink = self.clone();
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_ansi(false)
+                .with_writer(move || sink.clone())
+                .finish(),
+        );
+        // A second dispatcher keeps the callsites' interest `sometimes`, so that one another test's thread hits first
+        // still records here (tracing-core 0.1.36 `src/callsite.rs:319`, `:546`, `:565`).
+        let other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        (guard, other)
+    }
+
+    /// The lines that say a host does not answer.
+    fn unanswered(&self) -> Vec<String> {
+        let printed = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        printed
+            .lines()
+            .filter(|line| line.contains("upstream does not answer for artifacts"))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// An address nothing listens on.
+async fn closed() -> String {
+    TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap()
         .local_addr()
-        .unwrap();
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn an_upstream_that_does_not_answer_warns_once_then_is_an_info_line() {
+    let capture = Capture::default();
+    let _installed = capture.install();
+    let closed = closed().await;
     let test = Test::with(Limits::new(1024), |_| {
-        vec![Endpoint::new(false, closed.to_string())]
+        vec![Endpoint::new(false, closed.clone())]
     })
     .await;
 
-    let refused = test.discover(&digest_of(b"root")).await;
+    for root in [b"root".as_slice(), b"another root"] {
+        let refused = test.discover(&digest_of(root)).await;
+        assert!(
+            matches!(
+                refused,
+                Err(Error::Unverifiable {
+                    reason: Reason::Unreachable,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+    }
 
+    let lines = capture.unanswered();
+    assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(
-        matches!(
-            refused,
-            Err(Error::Unverifiable {
-                reason: Reason::Unreachable,
-                ..
-            })
-        ),
-        "{refused:?}"
+        lines[0].contains(" WARN ") && lines[0].contains(&closed),
+        "{lines:?}"
     );
-    let printed = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-    let line = printed
-        .lines()
-        .find(|line| line.contains("upstream does not answer for artifacts"))
-        .unwrap_or_else(|| panic!("{printed}"));
-    assert!(line.contains(" INFO "), "{line}");
-    assert!(!printed.contains(" WARN "), "{printed}");
+    assert!(lines[1].contains(" INFO "), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_candidate_that_does_not_answer_warns_though_the_next_answers() {
+    let capture = Capture::default();
+    let _installed = capture.install();
+    let closed = closed().await;
+    let first = Endpoint::new(false, closed.clone());
+    let test = Test::with(Limits::new(1024), |registry| {
+        vec![first, registry.endpoint()]
+    })
+    .await;
+    let root = test.root();
+
+    test.discover(&root).await.unwrap();
+
+    let lines = capture.unanswered();
+    assert!(
+        lines
+            .first()
+            .is_some_and(|line| line.contains(" WARN ") && line.contains(&closed)),
+        "{lines:?}"
+    );
 }
 
 #[tokio::test]
