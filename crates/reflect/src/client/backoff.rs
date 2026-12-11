@@ -1,4 +1,4 @@
-//! The delays before an agent opens a stream again (D33).
+//! The delays before an agent opens a stream again (D33, D275).
 
 use std::time::Duration;
 
@@ -6,8 +6,11 @@ use std::time::Duration;
 const SPREAD: Duration = Duration::from_secs(5);
 /// The first bound of the backoff, doubled at each failure.
 const FIRST: Duration = Duration::from_secs(1);
-/// The largest bound of the backoff.
-const CAP: Duration = Duration::from_secs(60);
+/// The largest bound of the backoff: twice [`SPREAD`], so that agents waiting out a long outage reach the reflector
+/// back no faster than its dropped streams after a restart do (D275).
+const CAP: Duration = Duration::from_secs(10);
+/// The largest bound after the reflector refused the connection for a cause another attempt does not fix (D275).
+const REFUSED_CAP: Duration = Duration::from_secs(60);
 
 /// The delays of one stream's retries: random within bounds, from a generator that tests seed.
 #[derive(Debug)]
@@ -31,9 +34,11 @@ impl Backoff {
         self.draw(SPREAD)
     }
 
-    /// The wait after an attempt that failed: full jitter below a bound that doubles from [`FIRST`] up to [`CAP`].
-    pub(crate) fn failed(&mut self) -> Duration {
-        let bound = FIRST.saturating_mul(1 << self.failures.min(6)).min(CAP);
+    /// The wait after an attempt that failed: full jitter below a bound that doubles from [`FIRST`] up to [`CAP`], or
+    /// up to [`REFUSED_CAP`] when the reflector refused it for a cause another attempt does not fix (`lasting`).
+    pub(crate) fn failed(&mut self, lasting: bool) -> Duration {
+        let cap = if lasting { REFUSED_CAP } else { CAP };
+        let bound = FIRST.saturating_mul(1 << self.failures.min(6)).min(cap);
         self.failures = self.failures.saturating_add(1);
         self.draw(bound)
     }
@@ -70,22 +75,40 @@ mod tests {
     }
 
     #[test]
-    fn failures_wait_below_a_bound_that_doubles_from_one_second_to_sixty() {
+    fn failures_wait_below_a_bound_that_doubles_from_one_second_to_ten() {
         let mut backoff = Backoff::new(11);
-        let bounds = [1, 2, 4, 8, 16, 32, 60, 60, 60];
+        let bounds = [1, 2, 4, 8, 10, 10, 10];
         for _ in 0..200 {
             backoff.succeeded();
             for bound in bounds {
-                let delay = backoff.failed();
+                let delay = backoff.failed(false);
                 assert!(delay <= Duration::from_secs(bound), "{delay:?} > {bound} s");
             }
         }
         // Full jitter: the waits below the cap span it.
-        let waits: Vec<Duration> = (0..200).map(|_| backoff.failed()).collect();
-        assert!(waits.iter().any(|w| *w < Duration::from_secs(10)));
-        assert!(waits.iter().any(|w| *w > Duration::from_secs(50)));
+        let waits: Vec<Duration> = (0..200).map(|_| backoff.failed(false)).collect();
+        assert!(waits.iter().any(|w| *w < Duration::from_secs(2)));
+        assert!(waits.iter().any(|w| *w > Duration::from_secs(8)));
         // A drop starts the backoff over.
         backoff.dropped();
-        assert!(backoff.failed() <= FIRST);
+        assert!(backoff.failed(false) <= FIRST);
+    }
+
+    #[test]
+    fn refusals_wait_below_a_bound_that_doubles_from_one_second_to_sixty() {
+        let mut backoff = Backoff::new(13);
+        let bounds = [1, 2, 4, 8, 16, 32, 60, 60, 60];
+        for _ in 0..200 {
+            backoff.succeeded();
+            for bound in bounds {
+                let delay = backoff.failed(true);
+                assert!(delay <= Duration::from_secs(bound), "{delay:?} > {bound} s");
+            }
+        }
+        let waits: Vec<Duration> = (0..200).map(|_| backoff.failed(true)).collect();
+        assert!(waits.iter().any(|w| *w < Duration::from_secs(10)));
+        assert!(waits.iter().any(|w| *w > Duration::from_secs(50)));
+        // A failure after refusals waits within its own cap.
+        assert!(backoff.failed(false) <= CAP);
     }
 }

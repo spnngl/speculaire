@@ -82,6 +82,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **Registry config:** a change more than four directories below a watched root is read on SIGHUP only (D91). Two writes to one file within a tick of the kernel's coarse clock look like one: the second is read at the next change or on SIGHUP (D93, D96). A credential file that does not parse hides the logins of the files after it (D92).
 - **`zone = "auto"`:** an agent whose `Node` has no zone label asks the API server for it once a minute (D223).
 - **Reflector memory:** at 10,000 agents a reflector needs a memory limit above 384 MiB (D206).
+- **A reflector down for long:** each agent tries it about every 5 s, and after a minute logs a `warn` at each failure (D275).
 - **More than 4 CPUs:** the agent runs 4 worker threads, so concurrent pulls and a reflector's streams share 4 cores (D245).
 - **Native histograms** appear only in the protobuf exposition: a scraper that asks for text, or a backend without native histograms, sees counters and gauges only (D34).
 - **The heap has no allocator hardening:** plain mimalloc, without secure mode (D217).

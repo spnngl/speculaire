@@ -122,6 +122,27 @@ pub enum CallError {
     },
 }
 
+impl CallError {
+    /// Whether the reflector refused the connection for a cause another attempt does not fix, so the next waits up to
+    /// a minute: any reason but its stop and the node's newer connection, a reason this agent does not know included
+    /// (D275).
+    const fn lasting(&self) -> bool {
+        let Self::Refused { reason, .. } = self else {
+            return false;
+        };
+        match reason {
+            proto::Reason::Stopping | proto::Reason::Superseded => false,
+            proto::Reason::Unspecified
+            | proto::Reason::Identity
+            | proto::Reason::Version
+            | proto::Reason::Size
+            | proto::Reason::Digests
+            | proto::Reason::Address
+            | proto::Reason::Malformed => true,
+        }
+    }
+}
+
 impl From<proto::Refused> for CallError {
     fn from(refused: proto::Refused) -> Self {
         Self::Refused {
@@ -401,7 +422,8 @@ async fn supervise(shared: Arc<Shared>, stop: CancellationToken) {
                 REFRESH
             }
             Err(err) => {
-                let wait = backoff.failed();
+                let wait =
+                    backoff.failed(matches!(&err, MembersError::Call(call) if call.lasting()));
                 if outage.failed() {
                     warn!(error = %err, retry = ?wait, "the reflectors' load balancer fails; the last list of members stays");
                 } else {
@@ -594,6 +616,47 @@ mod tests {
         // A success ends it.
         outage.ended();
         assert!(!outage.failed());
+    }
+
+    #[test]
+    fn only_a_refusal_another_attempt_does_not_fix_lasts() {
+        let refused = |reason| CallError::Refused {
+            reason,
+            message: String::new(),
+        };
+        assert!(refused(proto::Reason::Version).lasting());
+        assert!(refused(proto::Reason::Unspecified).lasting());
+        assert!(!refused(proto::Reason::Stopping).lasting());
+        assert!(!refused(proto::Reason::Superseded).lasting());
+        assert!(!CallError::Timeout.lasting());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn through_a_long_outage_each_wait_stays_within_ten_seconds_and_warns_after_sixty() {
+        let mut backoff = backoff::Backoff::new(3);
+        let mut outage = Outage::default();
+        let start = tokio::time::Instant::now();
+        let mut warned = None;
+        // Ten minutes of attempts that each fail once the dial times out.
+        while start.elapsed() < Duration::from_secs(600) {
+            tokio::time::advance(DIAL).await;
+            if outage.failed() {
+                warned.get_or_insert(start.elapsed());
+            }
+            let wait = backoff.failed(false);
+            assert!(
+                wait <= Duration::from_secs(10),
+                "{wait:?} after {:?}",
+                start.elapsed()
+            );
+            tokio::time::advance(wait).await;
+        }
+        // The first failure starts the outage, and the first after sixty seconds of it warns.
+        let warned = warned.unwrap();
+        assert!(
+            (Duration::from_secs(65)..=Duration::from_secs(80)).contains(&warned),
+            "{warned:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -76,7 +76,7 @@ pub(super) async fn run(member: Member, shared: Arc<Shared>, stop: CancellationT
             shared.dropped.notify_one();
             backoff.dropped()
         } else {
-            backoff.failed()
+            backoff.failed(matches!(&ended, Ended::Call(err) if err.lasting()))
         };
         if outage.failed() {
             warn!(node = %member.node, address = %member.address, error = %ended, retry = ?wait, "no stream to the reflector");

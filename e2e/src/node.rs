@@ -476,8 +476,8 @@ impl Cluster {
 
     /// Waits until the node's agent streams to every reflector, so that its lookups and announcements reach them all.
     ///
-    /// An agent whose dials to a stopped reflector failed waits up to 60 s before the next (D33), then 5 s for the dial:
-    /// 90 s covers both.
+    /// An agent whose dials to a stopped reflector failed waits up to 10 s before the next (D275), then 5 s for the dial:
+    /// 90 s covers both on a busy runner.
     ///
     /// # Errors
     ///
