@@ -153,7 +153,7 @@ Shown in `kubectl describe pod` under `CreateContainerError`. One more comes fro
 
 ## Reflector refusals
 
-A reflector ends an agent's `Announce` stream with a `Refused` frame naming the reason (D105), and counts it in `speculaire_reflector_announce_rejected_total{reason}`; its `warn` log names the node and the cause (D97). The agent reconnects (D33), and is refused again until the cause is fixed.
+A reflector ends an agent's `Announce` stream with a `Refused` frame naming the reason (D105), and counts it in `speculaire_reflector_announce_rejected_total{reason}`; its `warn` log names the node and the cause (D97). The agent tries again after a backoff that grows to a minute (D275), and is refused again until the cause is fixed.
 
 | Reason | Meaning | Action |
 |---|---|---|

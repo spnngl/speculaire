@@ -162,7 +162,7 @@ fn an_agent_started_without_reflectors_opens_its_peer_api_once_one_starts() {
     assert!(!nodes.listens(&nodes.a), "A's peer API listens");
 
     nodes.cluster.start_agent(&nodes.c).unwrap();
-    // Asking the balancer again waits up to 60 s after failures (D33).
+    // Asking the balancer again waits up to 10 s after failures (D275).
     let took = nodes.wait_listens(&nodes.a, Duration::from_secs(90));
     println!("A's peer API opened {took:?} after C's reflector was ready");
     nodes.rmi(&[&nodes.a], &image);

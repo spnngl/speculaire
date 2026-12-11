@@ -27,7 +27,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Reflector RSS exceeds 1 GiB.
   - Keeping `reflector.members` in sync by hand becomes painful. Then derive it from control-plane `Node` objects.
 
-## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224, D274)
+## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224, D274, D275)
 
 - **Decision:**
   - After a stream drops, the agent waits a random delay between 0 and 5 s, then retries with exponential backoff and full jitter, from 1 s up to 60 s.
@@ -476,3 +476,19 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
 - **Measured:** `load.yml` on this change (run 48752877798): one reflector met on the first restart on arm, 41.5 s, and in 3 zones on both, 42.7 / 37.6 s, each after a first fill of 30.3 s. x86 without zones drew a slow runner, first fill 37.3 s, and missed twice, 70.4 then 70.8 s: a runner slow all along slows both restarts, and still fails the run.
 - **Cost:** a run that misses once takes one more restart and resync, and a regression that adds only a few seconds may pass on a lucky second restart.
 - **Revisit when:** both resyncs miss on more than one night in seven, or warnings come in most nights.
+
+## D275: A failed reconnect waits at most 10 s, and a lasting refusal up to a minute (amends D33, D98)
+
+- **Decision:**
+  - A failed attempt, to a member or to the load balancer, waits with full jitter below a bound that doubles from 1 s to 10 s (`backoff::CAP`), not to 60 s.
+  - A refusal another attempt does not fix keeps D33's 1 s to 60 s (`CallError::lasting`): every `Refused` reason but `stopping` and `superseded`, a reason the agent does not know included.
+  - A failure still logs at `warn` once the member, or the load balancer, has failed for 60 s (D98): that counts time, not attempts.
+- **Because:**
+  - The user chose this, option a, on 2026-12-11.
+  - In run 48752877798, x86 without zones, the agents still away after the restart had seen their dials time out against the busy reflector, and waited 39.6 to 54.0 s before asking again: the resync's tail was the backoff's 60 s bound.
+  - With waits drawn below 10 s, the agents waiting out an outage reach the reflector back at most at N per 5 s: 2k connections a second at D33's 10k agents, the rate its 0 to 5 s spread already brings to a restarted reflector. While it is down, each tries a member every 5 s on average, not every 30 s, and the kernel refuses each dial.
+  - The reflector sheds no load: no connection cap, no `503` or `Retry-After`; it only refuses a stream and names why (D105). A misconfigured fleet, such as agents upgraded before the reflectors (`version`), costs it one try a minute per agent, as before; `unspecified` lasts so that a reason added later, such as one to shed load, slows older agents too.
+  - Resetting the backoff when another member answers does nothing for one reflector, whose load balancer is the same reflector.
+- **Measured:** `load.yml` on this change, runs 48772239353 and 48775172336: every resync met on its first restart. x86 without zones drew a slow runner in the second, first fill 42.2 s, and resynced in 51.0 s; in run 48752877798, before, one with a first fill of 37.3 s took 70.4 then 70.8 s. The rest took 27.3 to 47.1 s. A resync's time past its first fill, the tail, averaged 7.7 s and at most 12.3 s over the eight resyncs, against 17.1 s and at most 33.1 s over the eight of runs 48641053808 and 48752877798.
+- **Cost:** while a reflector stays down, each agent tries it about every 5 s, not 30 s, and after 60 s logs a `warn` at each failure.
+- **Revisit when:** the reflector sheds load, which the agents then follow; or a resync of the `load` workflow's x86 job without zones misses 60 s again.

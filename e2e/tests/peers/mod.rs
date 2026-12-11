@@ -21,7 +21,7 @@ pub(crate) struct Nodes {
 
 impl Nodes {
     /// The nodes, once every agent streams to every reflector: a suite before may have left a reflector stopped long
-    /// enough that the agents' next dial to it is up to a minute away (D33).
+    /// enough that the agents' next dial to it is up to 10 s away (D275).
     pub(crate) fn new() -> Self {
         let cluster = Cluster::from_env();
         let (a, b, c) = (
