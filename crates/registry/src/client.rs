@@ -45,6 +45,10 @@ const QUERY_VALUE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUM
 
 type HyperClient = Hyper<Connector, Full<Bytes>>;
 
+/// How long a hyper client no request used is kept once a client for another key is made. Longer than the pools'
+/// idle timeout, so the client dropped holds no idle connection.
+const UNUSED: Duration = Duration::from_secs(600);
+
 /// What to ask: `GET` or `HEAD` of a path of the registry's API.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -109,10 +113,10 @@ pub enum Error {
 /// What tells two hyper clients apart: the fingerprint of a trust, and a dial timeout (D119).
 type ClientKey = ([u8; 32], Option<Duration>);
 
-/// The client: connections kept by trust and dial timeout, and the tokens in use.
+/// The client: connections kept by trust and dial timeout, each with its last use, and the tokens in use.
 #[derive(Default)]
 pub struct Client {
-    clients: Mutex<HashMap<ClientKey, HyperClient>>,
+    clients: Mutex<HashMap<ClientKey, (HyperClient, Instant)>>,
     tokens: Tokens,
 }
 
@@ -136,15 +140,13 @@ impl Client {
         credentials: &Credentials,
         request: &Request,
     ) -> Result<Response, Error> {
-        let client = self.hyper(endpoint)?;
+        let now = Instant::now();
+        let client = self.hyper(endpoint, now)?;
         let key = Key {
             authority: endpoint.authority.clone(),
             scope: format!("repository:{}:pull", request.repository),
         };
-        let mut authorization = self
-            .tokens
-            .get(&key, Instant::now())
-            .map(|token| bearer(&token));
+        let mut authorization = self.tokens.get(&key, now).map(|token| bearer(&token));
         let mut retried = false;
         loop {
             let response = follow(&client, endpoint, request, authorization.as_ref()).await?;
@@ -296,15 +298,19 @@ impl Client {
     }
 
     /// The hyper client for the trust and dial timeout of `endpoint`, made on first use.
-    fn hyper(&self, endpoint: &Endpoint) -> Result<HyperClient, Error> {
+    fn hyper(&self, endpoint: &Endpoint, now: Instant) -> Result<HyperClient, Error> {
         let key = (connect::fingerprint(&endpoint.tls), endpoint.dial_timeout);
         let mut clients = self
             .clients
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(client) = clients.get(&key) {
+        if let Some((client, used)) = clients.get_mut(&key) {
+            *used = now;
             return Ok(client.clone());
         }
+        // A reload that changes a trust or a dial timeout leaves the old key unused: without this, a rotated client
+        // certificate would add a client for the agent's life. A request in flight holds its own clone.
+        clients.retain(|_, (_, used)| now.saturating_duration_since(*used) < UNUSED);
         let config = connect::config(&endpoint.tls).map_err(|source| Error::Tls {
             authority: endpoint.authority.clone(),
             source,
@@ -312,7 +318,7 @@ impl Client {
         let client = Hyper::builder(TokioExecutor::new())
             .pool_idle_timeout(Duration::from_secs(30))
             .build(Connector::new(config, endpoint.dial_timeout));
-        clients.insert(key, client.clone());
+        clients.insert(key, (client.clone(), now));
         Ok(client)
     }
 }
@@ -562,5 +568,29 @@ mod tests {
         assert!(value.is_sensitive());
         assert_eq!(format!("{value:?}"), "Sensitive");
         assert!(bearer(&password).is_sensitive());
+    }
+
+    #[test]
+    fn a_client_no_request_used_goes_when_another_is_made() {
+        let endpoint = |dial_timeout| Endpoint {
+            tls: speculaire_runtime::registries::Tls {
+                skip_verify: true,
+                ..Default::default()
+            },
+            dial_timeout,
+            ..Endpoint::new(true, "registry.example")
+        };
+        let client = Client::new();
+        let start = Instant::now();
+        // Each reload changes one host's key, as a rotated certificate does; another host is asked all along.
+        for reload in 1..=10 {
+            let now = start + UNUSED * reload;
+            client.hyper(&endpoint(None), now).unwrap();
+            client
+                .hyper(&endpoint(Some(Duration::from_secs(reload.into()))), now)
+                .unwrap();
+            let clients = client.clients.lock().unwrap();
+            assert_eq!(clients.len(), 2, "after reload {reload}");
+        }
     }
 }

@@ -369,11 +369,12 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Decision:**
   - The containerd `Registries` gives each candidate of a host its positive `dial_timeout` as `Endpoint::dial_timeout`. The upstream client bounds the TCP connect to it, name resolution included, by that time; without one, by its own 15 s. The whole open, TLS included, stays within 15 s, or within a longer `dial_timeout`.
   - A token endpoint is reached through the client of the endpoint whose challenge named it, so within its `dial_timeout`.
-  - The client keeps one connection pool per trust and `dial_timeout`, not per trust alone (D88).
+  - The client keeps one connection pool per trust and `dial_timeout`, not per trust alone (D88). When it makes one, it drops those no request used for 10 minutes, longer than a pool keeps an idle connection: a reload that rotates a certificate leaves its old pool unused.
   - A `dial_timeout` of zero, Go's dialer without a limit, keeps the client's own 15 s. CRI-O has no such setting: its endpoints have none.
 - **Because:**
   - containerd gives a host with a `dial_timeout` its own transport, whose `net.Dialer` has that `Timeout` (v2.3.7 `core/remotes/docker/config/hosts.go:186-191`), and fetches its tokens with that client (`:209`). A mirror set to fail over within 200 ms waited 15 s for a dead host before the next one.
   - The pool is hyper's, keyed by the URI alone, and its connector has no endpoint: the timeout must key the client.
+  - The client sees endpoints, not reloads: an unused pool is the sign of a replaced trust. Kept, each rotation of a client certificate added a pool and its rustls config for the agent's life.
 - **Revisit when:** containerd applies `dial_timeout` beyond the TCP connect, or hosts with many distinct timeouts make the pools per key costly.
 
 ## D123: Peers that hold a tag resolve it, unless `mirror.resolve_tags` is off (amends D6, D66, D82, D85, D88, D99, D100, D102; amended by D127)
