@@ -17,6 +17,7 @@ pub mod profile;
 mod pulls;
 mod refetch;
 mod serve;
+mod state;
 pub mod status;
 mod systemd;
 pub mod telemetry;

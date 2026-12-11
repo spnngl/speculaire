@@ -47,6 +47,7 @@ use crate::node::Node;
 use crate::prewarm::Resolver;
 use crate::pulls::Prewarm;
 use crate::refetch::Refetch;
+use crate::state::State;
 use crate::status::{self, Status};
 use crate::{listen, open_files, systemd, telemetry, trust, zone};
 
@@ -78,9 +79,14 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     let trust = trust::Source::read(&config.verify)?;
     let node = Node::new(&config);
     let node = preflight(&node, config.gate.wait.get())?;
-    runtime.block_on(serve(
+    let state = State::new(&config);
+    let served = runtime.block_on(serve(
         path, signals, watch, config, logs, node, policy, trust,
-    ))
+    ));
+    // The tasks still writing state end with the runtime (D276).
+    drop(runtime);
+    state.remove_if_unconfigured();
+    served
 }
 
 /// The runtime's worker threads: one per CPU, at most [`WORKERS_MAX`] (D245).

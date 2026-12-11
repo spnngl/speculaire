@@ -639,7 +639,9 @@ fn the_pod_log_holds_json_entries_and_nothing_at_warning() {
     let Some(cluster) = chart() else {
         return;
     };
-    // containerd 2.3's NRI names no image: the gate warns of the identity gap at each registration (D15, D170).
+    // containerd 2.3's NRI names no image: the gate warns of the identity gap at each registration (D15, D170). A host's
+    // first failure to answer discovery warns (D277): `artifacts.rs` cuts a node off from upstream, and a runner's
+    // resolver fails for a moment (D207).
     let gap = cluster.runtime() == Runtime::Containerd && cluster.release().starts_with("2.3.");
     for node in cluster.nodes().unwrap() {
         let node = node.name;
@@ -648,6 +650,7 @@ fn the_pod_log_holds_json_entries_and_nothing_at_warning() {
             .iter()
             .filter(|e| e.level >= Some(Level::Warn))
             .filter(|e| !(gap && e.message.ends_with("(identity gap, D15)")))
+            .filter(|e| e.message != "upstream does not answer for artifacts")
             .map(ToString::to_string)
             .collect();
         assert!(warnings.is_empty(), "{node}:\n{}", warnings.join("\n"));

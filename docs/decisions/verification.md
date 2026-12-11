@@ -519,7 +519,7 @@ How artifacts become verdicts. Index: `docs/decisions/README.md`.
 - **Measured (M6 step 12, kind on arm64, Kubernetes 1.37):** the agent restarted during a rollout of two pods of `runnable` loads the file once, and no pod meets `verification pending`, on containerd 2.4 and CRI-O 1.37. The gate suite, with the restart, takes 68.7 s on containerd 2.4 (66.5 s before) and 81.0 s on CRI-O 1.37 (76.2 s before).
 - **Revisit when:** encoding the caches shows in a profile of a busy node, or a key other than a verdict needs saving on its own change.
 
-## D207: An upstream that does not answer a discovery request is an `info` line, not a warning (amends D121, D128)
+## D207: An upstream that does not answer a discovery request is an `info` line, not a warning (amends D121, D128; amended by D277)
 
 - **Decision:** a discovery request that no candidate of its source answers, by a DNS, connect, TLS or timeout failure, logs `upstream does not answer for artifacts` at `info`, naming the path and the last candidate's error, and counts `speculaire_artifact_fetches_total{source="upstream",result="error"}` as before. Warnings stay for what asking again does not fix: a digest mismatch, a blob over `sbom.max_size`, an answer that is no index, a store failure.
 - **Because:**

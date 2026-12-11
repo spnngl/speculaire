@@ -49,7 +49,7 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
   - Ports avoid 5000, which local kind registries commonly use.
 - **Revisit when:** a benchmark shows loopback TLS costing more than 10% of the agent's serving CPU.
 
-## D17: Upstream access reuses containerd's registry config (amended by D66, D78, D88, D89, D121)
+## D17: Upstream access reuses containerd's registry config (amended by D66, D78, D88, D89, D121, D277)
 
 - **Decision:**
   - Artifact discovery, referrers and prewarm resolution reuse containerd's *registry config*, in containerd's own formats.
@@ -543,3 +543,17 @@ Image content flow between containerd, the local mirror, peers and upstream. Ind
 - **Cost:** a peer's wrong blob fails each pull of it on a containerd node until containerd's next garbage collection, about a second; a second pod pulling the same image on the node within that window fails too. CRI-O keeps no partial blob (D67).
 - **Measured:** the test 5 times on kind, arm64, containerd 2.4.3, unit mode: each first pull failed with `unexpected commit digest`, `ctr content active` listed the layer's ingest until 65–243 ms after it, and each retry then came from C.
 - **Revisit when:** containerd discards an ingest whose digest mismatches at `Commit`, or kubelet's first image back-off falls under a second.
+
+## D277: The chart's agent resolves the registry config's hosts with the node's resolver, and a host that does not answer warns at its first failure (amends D17, D207)
+
+- **Decision:**
+  - **Resolver:** the chart's pods mount the node's `/etc/resolv.conf`, read-only, over the one the runtime gives them, and keep `dnsPolicy: ClusterFirst`. The agent then resolves each host of the registry config (D17) as the runtime does, a systemd-resolved stub on `127.0.0.53` and its per-link domains included. Under the unit the agent already runs on the node's resolver.
+  - **Warning:** discovery logs `upstream does not answer for artifacts` for each candidate that fails a request by a DNS, connect, TLS or timeout failure, naming the host, the path and the error, at `warn` the first time for a host and at most once an hour after, else at `info`. The candidate that answers next does not hide it. The counter is unchanged (D207).
+  - **e2e:** the journal checks of `e2e/tests/unit.rs` and `e2e/tests/pod.rs` let the line's warnings through, as `e2e/tests/artifacts.rs` cuts a node off from upstream. The chart's render tests hold the mount; a pod check waits for `chart_rev` to reach it (D208).
+- **Because:**
+  - On the host network, `ClusterFirst` gives a pod the kubelet's `resolvConf`, not cluster DNS. On a systemd-resolved node that is `/run/systemd/resolve/resolv.conf`, the uplink's servers, which skip the per-link routing that sends `~svc.cluster.local` to a node-local cache: an in-cluster mirror that containerd reaches through the stub did not resolve in the pod, `Name does not resolve` (#480). `None` with `dnsConfig` would hard-code the node's servers in the chart.
+  - The runtime mounts the sandbox's `resolv.conf` only where the pod mounts nothing at `/etc/resolv.conf`: containerd v2.3.0 `internal/cri/server/container_create.go:1176`; CRI-O v1.37.0 adds its base mounts at `server/container_create.go:965` and the pod's at `:1055`, each replacing the mount at the same destination (`internal/factory/container/container.go:189-190`).
+  - A host-network pod shares the node's loopback, so the stub answers it. The agent pulls nothing through cluster DNS, which CoreDNS, pulling through the agent, cannot serve before it runs.
+  - D207 made every failure an `info` line, so a host the agent never resolved stayed out of the journal at the default filter (D37) while every `Unverifiable` verdict pointed elsewhere. A blip warns once per host, an outage once an hour.
+- **Cost:** a pod keeps the file it started with when the node replaces `/etc/resolv.conf` by a rename, as DHCP clients do; a restart reads the new one (`docs/support.md` § Known limits).
+- **Revisit when:** the kubelet gives host-network pods the node's own `/etc/resolv.conf`, or the agent pulls through cluster DNS.

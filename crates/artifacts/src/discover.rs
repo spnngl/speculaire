@@ -36,9 +36,11 @@ use crate::store::{self, Artifact, Discovering, Kind, Store};
 
 mod pauses;
 mod peers;
+mod unanswered;
 
 use pauses::Pauses;
 pub use peers::Local;
+use unanswered::Unanswered;
 
 /// How long a root whose artifacts are unreachable, or not kept, waits before it is discovered again (D121).
 pub const RETRY: Duration = Duration::from_secs(600);
@@ -116,6 +118,7 @@ pub struct Discovery {
     platform: Host,
     limits: Limits,
     pauses: Pauses,
+    unanswered: Unanswered,
 }
 
 /// The source a root's manifest came from, and the `upstream` label of its requests.
@@ -161,6 +164,7 @@ impl Discovery {
             platform,
             limits,
             pauses: Pauses::default(),
+            unanswered: Unanswered::default(),
         }
     }
 
@@ -761,7 +765,6 @@ impl Discovery {
             repository: upstream.source.repository.clone(),
             headers: vec![(ACCEPT, HeaderValue::from_static(accept))],
         };
-        let mut last = None;
         let mut limited = None;
         for endpoint in &upstream.source.candidates {
             let host = &endpoint.authority;
@@ -783,15 +786,19 @@ impl Discovery {
                     let until = self.pauses.refused(host, refusal, Instant::now());
                     limited = Some(Paused::new(host, until).earliest(limited));
                 }
-                Err(e) => last = Some(e),
+                // Discovery asks again whatever ends it (D134, D151), so a host's failures are `info` lines; its first
+                // is a warning, then one an hour at most, as the runtime may reach a host the agent cannot (D207).
+                Err(error) => {
+                    if self.unanswered.warns(host, Instant::now()) {
+                        warn!(host, path, %error, "upstream does not answer for artifacts");
+                    } else {
+                        info!(host, path, %error, "upstream does not answer for artifacts");
+                    }
+                }
             }
         }
         if let Some(limited) = limited {
             return Err(limited);
-        }
-        // Discovery asks again whatever ends it (D134, D151): a network failure is no warning (D207).
-        if let Some(e) = last {
-            info!(path, error = %e, "upstream does not answer for artifacts");
         }
         metrics::fetched(&upstream.label, Outcome::Error);
         Ok(None)

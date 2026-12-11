@@ -81,7 +81,7 @@ Source: this table, from [`crates/mirror/src/peer.rs`](../crates/mirror/src/peer
 
 ## Node state
 
-The files speculaire keeps on a node across restarts and upgrades. Each later release reads what an earlier one wrote, from 0.1.3 on, or discards it on purpose and counts it; none refuses to start on it (D262). No release reads what a later one wrote: an unknown format is discarded like a damaged file.
+The files speculaire keeps on a node across restarts and upgrades. Each later release reads what an earlier one wrote, from 0.1.3 on, or discards it on purpose and counts it; none refuses to start on it (D262). No release reads what a later one wrote: an unknown format is discarded like a damaged file. The agent deletes the four paths of its own as it stops after `unconfigure` (D276).
 
 | Path, default | Written by | Format | Version | A later release on an earlier file |
 | --- | --- | --- | --- | --- |

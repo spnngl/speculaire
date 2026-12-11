@@ -73,6 +73,7 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **CRI-O:** the blob cache takes up to `blob_cache.max_size` of disk beside CRI-O's storage, and 10 to 18 ms of CPU per MB relayed (D67).
 - **CRI-O:** it watches `registries.conf.d` only if the directory existed when it started, else reads `configure`'s drop-in at its next restart. A pull within 200 ms of `unconfigure` fails over to its next source (D201).
 - **Registries learn the agent's version** from its `User-Agent` (D111).
+- **The chart's agent** keeps the node's `/etc/resolv.conf` as it started: a node that replaces the file by a rename, as DHCP clients do, reaches the agent at its next restart (D277).
 - **Prewarm:** a node downloads layers it already runs, and on containerd keeps each twice, as a blob and as a snapshot (D195). Upstream pulls of each image grow with the zones, `prewarm.seeds` per zone (D220).
 
 ### Node and cluster
@@ -87,4 +88,5 @@ Each line is a limit a decision accepts; the decision says why. A change that ad
 - **Native histograms** appear only in the protobuf exposition: a scraper that asks for text, or a backend without native histograms, sees counters and gauges only (D34).
 - **The heap has no allocator hardening:** plain mimalloc, without secure mode (D217).
 - **A renamed metric** is exported under both names, doubling its series, until the old name goes two minors later (D251).
+- **Removal** leaves the empty directories `/var/lib/speculaire` and `/run/speculaire` on each node; the agent deletes what it kept in them (D276).
 - **The chart** runs the image its version pins: a release reaches chart users once spnngl/images and spnngl/charts have each merged its bump (D213, D228).

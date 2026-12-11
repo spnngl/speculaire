@@ -126,7 +126,7 @@ A reflector counts each refused stream in `speculaire_reflector_announce_rejecte
 | Check | Cause | Fix |
 |---|---|---|
 | `unverifiable: trust root: …`; `speculaire_trust_root_expiry_timestamp_seconds` is 0; the warning `no trust root` | The node reaches neither `verify.tuf_url` nor a valid TUF cache (D143) | Open the node's way to `verify.tuf_url`, or pin `verify.trusted_root` |
-| `unverifiable: artifacts unreachable`; the info log `upstream does not answer for artifacts` | Neither peers nor upstream served the signatures (D207) | Check the node's network and registry credentials; an image pullable only with a pod's pull secret stays unverifiable (D17) |
+| `unverifiable: artifacts unreachable`; the log `upstream does not answer for artifacts`, a warning at a host's first failure | Neither peers nor upstream served the signatures (D207, D277) | Check the node's network and registry credentials, and that the logged host resolves on the node; an image pullable only with a pod's pull secret stays unverifiable (D17) |
 | `unverifiable: upstream rate limited: <host>` | The registry answered `429` (D38, D128) | Add registry credentials, or wait for `Retry-After` |
 | Exit 2 | The config or the registry config cannot be used | `speculaire check-config` names the problem |
 
