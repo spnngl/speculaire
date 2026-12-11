@@ -27,7 +27,7 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Reflector RSS exceeds 1 GiB.
   - Keeping `reflector.members` in sync by hand becomes painful. Then derive it from control-plane `Node` objects.
 
-## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224)
+## D33: Reconnects are jittered, and reflector scale is load-tested (amends D2; amended by D98, D104, D202, D206, D224, D274)
 
 - **Decision:**
   - After a stream drops, the agent waits a random delay between 0 and 5 s, then retries with exponential backoff and full jitter, from 1 s up to 60 s.
@@ -462,3 +462,17 @@ The control-plane index of which nodes hold which digests. Index: `docs/decision
   - Messages of one protocol version differ only by fields added since, which one fixture per version covers; a fixture per release would grow with every release.
 - **Cost:** every message and field stays in the protocol while the floor holds: dropping one is a breaking release.
 - **Revisit when:** a change cannot be additive, which raises the floor.
+
+## D274: A missed resync gets a second restart, and fails the load run only when both miss (amends D33)
+
+- **Decision:**
+  - D33's resync target stays 60 s. When the first restart misses it, `speculaire_load::run` restarts the reflector once more and times that resync too (`report::again`).
+  - The run fails on the resync only when both miss. A miss then a meet passes, its row in the report, and so the job summary, a warning; the row shows both times either way (`report::resynced`).
+- **Because:**
+  - The user chose this, option A, on 2026-12-11.
+  - Over 23 `load.yml` runs from 2026-11-24 to 2026-12-10, resyncs took 30 to 65 s on x86 and 22 to 62 s on arm. Runs 48592574521 and 48322528851 missed with x86 resyncs of 63 to 65 s, and no code changed between a 45.7 s pass and a 63.4 s miss.
+  - Every miss came on a slow runner: the first fill took 32.5 s or more, against about 30.3 s normally. About 98.5% of the agents are back by about 38 s; the last few take up to 25 s more as their reconnect backoff grows (D33).
+  - A regression slows every restart, so it still fails the run; noise that slows one restart no longer does.
+- **Measured:** `load.yml` on this change (run 48752877798): one reflector met on the first restart on arm, 41.5 s, and in 3 zones on both, 42.7 / 37.6 s, each after a first fill of 30.3 s. x86 without zones drew a slow runner, first fill 37.3 s, and missed twice, 70.4 then 70.8 s: a runner slow all along slows both restarts, and still fails the run.
+- **Cost:** a run that misses once takes one more restart and resync, and a regression that adds only a few seconds may pass on a lucky second restart.
+- **Revisit when:** both resyncs miss on more than one night in seven, or warnings come in most nights.

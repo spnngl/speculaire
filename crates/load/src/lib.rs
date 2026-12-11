@@ -10,7 +10,8 @@
 //!    lookup p99 from their native histograms and their RSS from `/proc`. With [`Scenario::prewarm`], the steady
 //!    phase starts a wave of one image on both and lasts until every agent announced it (D185). Every lookup's answer
 //!    is checked for zone order (D221) until the agents stop;
-//! 3. stops the deltas and, with one reflector, restarts it with SIGTERM and times until it holds every digest again;
+//! 3. stops the deltas and, with one reflector, restarts it with SIGTERM and times until it holds every digest again,
+//!    and restarts it once more when that missed its target (D274);
 //! 4. stops the agents, then the reflectors, which must exit with success.
 //!
 //! It runs on Linux only: the RSS comes from `/proc/<pid>/status`.
@@ -209,9 +210,11 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
     deltas.abort();
     // The swaps in flight land, and the reflectors' count of pairs is exact again.
     settled(&reflectors, scenario.agents, pairs).await?;
-    let mut peak = peak_rss(&reflectors)?;
-    // The resync is the run of one reflector's: two restarted share the runner with twice the streams (D193).
-    if !scenario.prewarm {
+    let mut peak = 0;
+    // The resync is the run of one reflector's: two restarted share the runner with twice the streams (D193). Each
+    // stop ends the reflector's peak, so it is read before.
+    while !scenario.prewarm && report::again(&m.resync, settings.targets.resync) {
+        peak = peak.max(peak_rss(&reflectors)?);
         let stopping = Instant::now();
         for reflector in reflectors {
             reflector.stop().await?;
@@ -220,9 +223,8 @@ pub async fn run(settings: &Settings) -> anyhow::Result<Report> {
         tracing::info!(took = ?restart - stopping, peak, "the reflector stopped; starting it again");
         reflectors = start(&settings.reflector, &nodes).await?;
         tracing::info!(took = ?restart.elapsed(), "the reflector is ready");
-        m.resync = settled(&reflectors, scenario.agents, pairs)
-            .await?
-            .map(|_| restart.elapsed());
+        let resync = settled(&reflectors, scenario.agents, pairs).await?;
+        m.resync.push(resync.map(|_| restart.elapsed()));
     }
     lookups.abort();
     m.misordered = Some(counts.misordered.load(Ordering::Relaxed));

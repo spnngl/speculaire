@@ -25,8 +25,9 @@ pub struct Measured {
     pub misordered: Option<u64>,
     /// From the first agent's start to the reflectors holding every agent's digests.
     pub first_fill: Option<Duration>,
-    /// From the reflector's restart to it holding every agent's digests again; with one reflector only.
-    pub resync: Option<Duration>,
+    /// From each restart of the reflector to it holding every agent's digests again, `None` when it never did; a
+    /// second restart when the first missed its target (D274). With one reflector only.
+    pub resync: Vec<Option<Duration>>,
     /// What the prewarm wave did, with [`Scenario::prewarm`].
     pub wave: Option<Wave>,
 }
@@ -49,6 +50,8 @@ pub struct Report {
 enum Verdict {
     Met,
     Missed,
+    /// Missed once, then met on a second try: a warning, not a failure (D274).
+    Retried,
     /// A goal, reported and never failing (D33).
     Goal(bool),
 }
@@ -117,11 +120,16 @@ impl Report {
         if scenario.prewarm {
             rows.extend(wave_rows(measured.wave.as_ref()));
         } else {
+            let resyncs = measured
+                .resync
+                .iter()
+                .map(|&r| duration(r).unwrap_or_else(|| "not resynced".to_owned()));
             rows.push(Row {
                 measure: "Resync after a reflector restart",
-                value: duration(measured.resync),
+                value: (!measured.resync.is_empty())
+                    .then(|| resyncs.collect::<Vec<_>>().join(", then ")),
                 target: format!("≤ {:?}", targets.resync),
-                verdict: at_most(measured.resync, targets.resync),
+                verdict: resynced(&measured.resync, targets.resync),
             });
         }
         rows
@@ -155,6 +163,7 @@ impl Report {
             let result = match row.verdict {
                 Verdict::Met => "met",
                 Verdict::Missed => "**missed**",
+                Verdict::Retried => "**warning**: met on a second restart",
                 Verdict::Goal(true) => "goal met",
                 Verdict::Goal(false) => "goal missed (reported only)",
             };
@@ -224,6 +233,21 @@ fn wave_rows(wave: Option<&Wave>) -> [Row; 3] {
     ]
 }
 
+/// How the resyncs fare against `target`: met by the first, or by the second after a miss, which only warns (D274).
+fn resynced(resyncs: &[Option<Duration>], target: Duration) -> Verdict {
+    let met = |resync: &Option<Duration>| resync.is_some_and(|r| r <= target);
+    match resyncs {
+        [first, ..] if met(first) => Verdict::Met,
+        [_, second] if met(second) => Verdict::Retried,
+        _ => Verdict::Missed,
+    }
+}
+
+/// Whether the reflector restarts again after `resyncs`: until one meets `target`, twice at most (D274).
+pub(crate) fn again(resyncs: &[Option<Duration>], target: Duration) -> bool {
+    resyncs.len() < 2 && resynced(resyncs, target) == Verdict::Missed
+}
+
 fn verdict(met: bool) -> Verdict {
     if met { Verdict::Met } else { Verdict::Missed }
 }
@@ -251,7 +275,7 @@ mod tests {
             failed_lookups: Some(0),
             misordered: Some(0),
             first_fill: Some(Duration::from_secs(12)),
-            resync: Some(Duration::from_secs(60)),
+            resync: vec![Some(Duration::from_secs(60))],
             wave: None,
         }
     }
@@ -278,13 +302,14 @@ mod tests {
 
     #[test]
     fn each_target_missed_fails_the_run() {
-        let misses: [fn(&mut Measured); 8] = [
+        let misses: [fn(&mut Measured); 9] = [
             |m| m.misordered = Some(1),
             |m| m.misordered = None,
             |m| m.peak_rss = Some((1 << 30) + 1),
             |m| m.lookup_p99 = Some(Duration::from_micros(501)),
-            |m| m.resync = None,
-            |m| m.resync = Some(Duration::from_millis(60_001)),
+            |m| m.resync = vec![],
+            |m| m.resync = vec![Some(Duration::from_millis(60_001))],
+            |m| m.resync = vec![Some(Duration::from_millis(60_001)), None],
             |m| m.lookups_per_second = Some(4749.0),
             |m| m.deltas_per_second = None,
         ];
@@ -297,6 +322,51 @@ mod tests {
             assert!(markdown.contains("**missed**"), "{markdown}");
             assert!(markdown.contains("**A target was missed.**"), "{markdown}");
         }
+    }
+
+    #[test]
+    fn a_missed_resync_restarts_once_more_and_fails_only_when_both_miss() {
+        let target = Duration::from_mins(1);
+        let (met, missed) = (Some(target), Some(target + Duration::from_millis(1)));
+        let cases = [
+            (vec![], Verdict::Missed, true),
+            (vec![met], Verdict::Met, false),
+            (vec![missed], Verdict::Missed, true),
+            (vec![None], Verdict::Missed, true),
+            (vec![missed, met], Verdict::Retried, false),
+            (vec![None, met], Verdict::Retried, false),
+            (vec![missed, missed], Verdict::Missed, false),
+            (vec![missed, None], Verdict::Missed, false),
+        ];
+        for (resyncs, verdict, again) in cases {
+            assert_eq!(resynced(&resyncs, target), verdict, "{resyncs:?}");
+            assert_eq!(super::again(&resyncs, target), again, "{resyncs:?}");
+        }
+    }
+
+    #[test]
+    fn a_resync_met_on_the_second_restart_passes_with_a_warning() {
+        let mut measured = meeting();
+        measured.resync = vec![
+            Some(Duration::from_millis(63_400)),
+            Some(Duration::from_millis(45_700)),
+        ];
+        let retried = report(measured);
+        assert!(retried.passed());
+        let markdown = retried.markdown();
+        assert!(
+            markdown.contains(
+                "| Resync after a reflector restart | 63.4s, then 45.7s | ≤ 60s | **warning**: met on a second restart |"
+            ),
+            "{markdown}"
+        );
+        measured = meeting();
+        measured.resync = vec![Some(Duration::from_millis(64_700)), None];
+        let markdown = report(measured).markdown();
+        assert!(
+            markdown.contains("| 64.7s, then not resynced | ≤ 60s | **missed** |"),
+            "{markdown}"
+        );
     }
 
     #[test]
