@@ -48,7 +48,7 @@ chart_rev := "b14192497faed7f58958da74fe7df046e730082b"
 envoy := "v1.36.2@sha256:4972515dd9a069b44beb43cebba7851596e72a8c61cd7a7c33d8f48efc5280ba"
 # The image that builds and runs the Go oracle (D29).
 # renovate: datasource=docker depName=docker.io/library/golang
-golang := "1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
+golang := "1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1"
 # The commit of the distribution-spec conformance suite that `just conformance` runs (D85); the mirror serves its pull half.
 # renovate: datasource=git-refs depName=https://github.com/opencontainers/distribution-spec
 conformance_rev := "97274622c11112caa21efb8c52acca3c6b8fa7f1"
